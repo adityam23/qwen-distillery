@@ -23,10 +23,10 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0017](0017-evaluation.md) | Evaluation | Accepted |
 | [0018](0018-observability.md) | Observability | Accepted |
 | [0019](0019-secrets.md) | Secrets | Accepted |
-| [0020](0020-storage-infrastructure-and-model-weights.md) | Storage, infrastructure hosting and model weights | Accepted |
+| [0020](0020-storage-infrastructure-and-model-weights.md) | Storage, infrastructure hosting and model weights | Accepted (MinIO choice superseded by [0026](0026-self-hosted-s3-store-rustfs.md)) |
 | [0021](0021-notifications.md) | Notifications | Accepted |
 | [0022](0022-cli.md) | Command-line interface | Accepted |
 | [0023](0023-engineering-standards.md) | Engineering standards | Accepted |
 | [0024](0024-roadmap-and-deferred-work.md) | Roadmap and deferred work | Accepted |
 | [0025](0025-python-version.md) | Python version | Accepted |
-
+| [0026](0026-self-hosted-s3-store-rustfs.md) | Self-hosted S3 store: RustFS replaces MinIO | Accepted |

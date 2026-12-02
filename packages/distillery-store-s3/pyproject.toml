@@ -1,7 +1,7 @@
 [project]
 name = "distillery-store-s3"
 version = "0.0.0"
-description = "S3-compatible artifact store (Cloudflare R2, MinIO)."
+description = "S3-compatible artifact store (Cloudflare R2, RustFS, …)."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
