@@ -1,0 +1,23 @@
+# ADR-0012: Checkpointing and resume
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+
+## Context
+
+Interruptible instances, budget stops and degradation exits are normal events. A topped-up run may resume on a different backend or GPU count, so checkpoints must not be tied to the sharding layout that wrote them.
+
+## Decision
+
+- **Format:** checkpoints are always saved in a **sharding-independent format**. For LoRA and adapters this is HF safetensors of the adapter plus optimizer and scheduler state. For full SFT this is PyTorch Distributed Checkpoint (DCP), which supports load-time resharding, for model and optimizer state. Each engine adapter declares its format, and the conformance suite tests a resume onto a different GPU count.
+- **Cadence:** periodic checkpoints at an interval chosen by the planner so that the expected loss from a preemption stays under a configured share of stage cost; plus on every graceful exit.
+- **Retention:** the store always keeps the **best** checkpoint (by intermediate eval score) and the **latest** checkpoint. Older ones are deleted after the next successful upload.
+- **Export:** the exported artifact is always the **best** checkpoint (ADR-0017).
+- **Trainer state:** step, data-loader position, RNG states and the WSD schedule phase are saved with every checkpoint, so resume continues the same data order.
+- **RL rollouts:** saving the in-flight rollout batch is desirable. If an engine cannot do it cheaply, the current rollout batch is discarded on resume; this is acceptable.
+- **Generation stages:** samples are persisted as they arrive (ADR-0013), so generation effectively checkpoints continuously.
+
+## Consequences
+
+- DCP checkpoints for full SFT of large students are big. Upload time feeds into the reserve computation (ADR-0011).
+- Resume onto different hardware changes effective batch configuration; the adapter must preserve the global batch size by recomputing gradient accumulation.
