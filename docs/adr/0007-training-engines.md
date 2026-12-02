@@ -1,6 +1,6 @@
 # ADR-0007: Training engines
 
-- **Status:** Accepted
+- **Status:** Accepted; remote Ray roles over the tailnet from Runpod pods amended by [ADR-0030](0030-m1-spike-results.md)
 - **Date:** 2026-12-02
 
 ## Context

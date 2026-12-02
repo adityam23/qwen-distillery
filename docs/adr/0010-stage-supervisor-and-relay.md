@@ -1,6 +1,6 @@
 # ADR-0010: Stage supervisor and relay protocol
 
-- **Status:** Accepted
+- **Status:** Accepted; relay placement and relay credentials amended by [ADR-0028](0028-run-watcher.md)
 - **Date:** 2026-12-02
 
 ## Context
@@ -68,6 +68,6 @@ The relay needs credentials that can create machines. They are fetched at relay 
 
 ## Consequences
 
-- Correctness depends on conditional writes in the ArtifactStore (ADR-0020); this must be verified for R2 and MinIO in the M1 spike.
+- Correctness depends on conditional writes in the ArtifactStore (ADR-0020); this must be verified for each store by the conformance suite of [ADR-0026](0026-self-hosted-s3-store-rustfs.md).
 - A later VPS controller reuses the same relay code and state files; it only adds watching for stalled runs.
 - Because supervisors are the single Tracker writer and buffer locally, a VPS outage degrades observability but never kills a run.

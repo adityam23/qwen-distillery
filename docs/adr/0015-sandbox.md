@@ -1,6 +1,6 @@
 # ADR-0015: Sandbox
 
-- **Status:** Accepted
+- **Status:** Accepted; `local` isolation on Runpod amended by [ADR-0029](0029-local-sandbox-isolation-on-runpod.md)
 - **Date:** 2026-12-02
 
 ## Context

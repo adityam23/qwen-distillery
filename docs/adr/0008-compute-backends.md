@@ -1,6 +1,6 @@
 # ADR-0008: Compute backends
 
-- **Status:** Accepted
+- **Status:** Accepted; the SkyPilot-for-Runpod choice is superseded by [ADR-0027](0027-runpod-backend.md)
 - **Date:** 2026-12-02
 
 ## Context

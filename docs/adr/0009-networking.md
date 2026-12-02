@@ -1,6 +1,6 @@
 # ADR-0009: Networking
 
-- **Status:** Accepted
+- **Status:** Accepted; tailnet traffic from Runpod pods amended by [ADR-0030](0030-m1-spike-results.md)
 - **Date:** 2026-12-02
 
 ## Context
