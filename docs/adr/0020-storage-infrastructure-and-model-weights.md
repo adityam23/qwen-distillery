@@ -1,6 +1,6 @@
 # ADR-0020: Storage, infrastructure hosting and model weights
 
-- **Status:** Accepted
+- **Status:** Accepted; the MinIO choice is superseded by [ADR-0026](0026-self-hosted-s3-store-rustfs.md)
 - **Date:** 2026-12-02
 
 ## Context
