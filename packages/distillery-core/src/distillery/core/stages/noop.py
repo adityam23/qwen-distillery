@@ -58,7 +58,14 @@ class NoopProgram:
         return timedelta(seconds=params.steps * params.step_seconds)
 
     def command(self, context_file: Path) -> list[str]:
-        return [sys.executable, "-m", "distillery.core.stages.noop", "--context", str(context_file)]
+        return [
+            sys.executable,
+            "-m",
+            "distillery.core.stages",
+            self.kind.value,
+            "--context",
+            str(context_file),
+        ]
 
 
 def _read_commands(stdin: TextIO, commands: "queue.Queue[CommandName]") -> None:
@@ -122,7 +129,3 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     context = StageContext.model_validate_json(Path(args.context).read_bytes())
     return run(context, sys.stdin)
-
-
-if __name__ == "__main__":
-    sys.exit(main())

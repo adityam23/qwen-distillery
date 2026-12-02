@@ -1,7 +1,8 @@
 """What the CLI commands do, as core services (ADR-0022). The CLI only parses and prints."""
 
 import secrets
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from distillery.core.api.backend import Backend, NodeHandle
@@ -99,6 +100,24 @@ class RunService:
     def view(self, run_id: RunId) -> RunView:
         repo = self._repo(run_id)
         return RunView(plan=repo.plan(), state=repo.state(), active=run_id in self._active.list())
+
+    def wait(
+        self,
+        run_id: RunId,
+        *,
+        poll: float = 5,
+        on_change: Callable[[RunView], None] = lambda _: None,
+    ) -> RunView:
+        """Poll the run until the watcher settles it, reporting every change of its state."""
+        last: RunState | None = None
+        while True:
+            view = self.view(run_id)
+            if view.state != last:
+                on_change(view)
+                last = view.state
+            if not view.active:
+                return view
+            time.sleep(poll)
 
     def active_run(self) -> RunId | None:
         active = self._active.list()
