@@ -20,6 +20,7 @@ from distillery.core.api.store import (
     PreconditionFailedError,
 )
 from distillery.core.clock import Clock, system_clock
+from distillery.core.run.active import ActiveRuns
 from distillery.core.run.ledger import LedgerEntry
 from distillery.core.run.log import AppendLog
 from distillery.core.run.plan import Plan
@@ -78,9 +79,11 @@ class RunRepository:
         return f"{self._root}state.json"
 
     def create(self, plan: Plan) -> RunState:
-        """Write ``plan`` and its initial state. Safe to repeat with the same plan after a crash
-        part-way through; raises ``RunExistsError`` for a different plan or a run that already
-        has state."""
+        """Write ``plan`` and its initial state, and mark the run active.
+
+        Safe to repeat with the same plan after a crash part-way through; raises
+        ``RunExistsError`` for a different plan or a run that already has state.
+        """
         if plan.run_id != self.run_id:
             raise ValueError(f"plan is for run {plan.run_id!r}, not {self.run_id!r}")
         try:
@@ -93,6 +96,7 @@ class RunRepository:
             self._store.put(self._state_key, _dump(state), if_none_match=True)
         except PreconditionFailedError:
             raise RunExistsError(self.run_id) from None
+        ActiveRuns(self._store).add(self.run_id)
         return state
 
     def plan(self) -> Plan:

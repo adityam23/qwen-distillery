@@ -15,6 +15,8 @@ class EventType(StrEnum):
     RUN_STARTED = "run_started"
     RUN_SUCCEEDED = "run_succeeded"
     RUN_FAILED = "run_failed"
+    RUN_STOPPED = "run_stopped"
+    """The run ended early with stages that ``distillery resume`` can continue."""
     STAGE_STATUS_CHANGED = "stage_status_changed"
     STAGE_SHORTENED = "stage_shortened"
     """The overrun policy shortened a stage to fit its budget (ADR-0011)."""

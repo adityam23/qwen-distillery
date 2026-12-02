@@ -6,6 +6,14 @@ The conformance suites that real implementations must pass live in
 
 from distillery.core.testing.backend import FakeBackend, NodeLauncher, NullLauncher
 from distillery.core.testing.clock import ManualClock
+from distillery.core.testing.launcher import InProcessLauncher
 from distillery.core.testing.store import InMemoryStore
 
-__all__ = ["FakeBackend", "InMemoryStore", "ManualClock", "NodeLauncher", "NullLauncher"]
+__all__ = [
+    "FakeBackend",
+    "InMemoryStore",
+    "InProcessLauncher",
+    "ManualClock",
+    "NodeLauncher",
+    "NullLauncher",
+]
