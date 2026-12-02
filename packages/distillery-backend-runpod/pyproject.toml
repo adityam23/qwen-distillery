@@ -1,7 +1,7 @@
 [project]
-name = "distillery-backend-skypilot"
+name = "distillery-backend-runpod"
 version = "0.0.0"
-description = "SkyPilot compute backend (Runpod and clouds)."
+description = "Runpod compute backend (ADR-0027)."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"

@@ -8,9 +8,10 @@ requires-python = ">=3.12"
 dependencies = [
     "distillery-core",
     "distillery-cli",
+    "distillery-watcher",
     "distillery-engine-axolotl",
     "distillery-engine-verl",
-    "distillery-backend-skypilot",
+    "distillery-backend-runpod",
     "distillery-store-s3",
     "distillery-tracker-mlflow",
     "distillery-secrets-infisical",
@@ -40,9 +41,10 @@ members = ["packages/*"]
 [tool.uv.sources]
 distillery-core = { workspace = true }
 distillery-cli = { workspace = true }
+distillery-watcher = { workspace = true }
 distillery-engine-axolotl = { workspace = true }
 distillery-engine-verl = { workspace = true }
-distillery-backend-skypilot = { workspace = true }
+distillery-backend-runpod = { workspace = true }
 distillery-store-s3 = { workspace = true }
 distillery-tracker-mlflow = { workspace = true }
 distillery-secrets-infisical = { workspace = true }
@@ -116,11 +118,12 @@ root_packages = ["distillery"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Core depends on no plugin and not on the CLI"
+name = "Core depends on no plugin, the CLI or the watcher"
 type = "forbidden"
 source_modules = ["distillery.core"]
 forbidden_modules = [
     "distillery.cli",
+    "distillery.watcher",
     "distillery.engines",
     "distillery.backends",
     "distillery.stores",
@@ -178,9 +181,9 @@ modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "CLI discovers plugins through entry points, never imports them"
+name = "CLI and watcher discover plugins through entry points, never import them"
 type = "forbidden"
-source_modules = ["distillery.cli"]
+source_modules = ["distillery.cli", "distillery.watcher"]
 forbidden_modules = [
     "distillery.engines",
     "distillery.backends",
@@ -193,3 +196,8 @@ forbidden_modules = [
     "distillery.models",
     "distillery.domains",
 ]
+
+[[tool.importlinter.contracts]]
+name = "CLI and watcher are independent of each other"
+type = "independence"
+modules = ["distillery.cli", "distillery.watcher"]

@@ -4,7 +4,7 @@ requires-python = ">=3.12"
 
 [manifest]
 members = [
-    "distillery-backend-skypilot",
+    "distillery-backend-runpod",
     "distillery-cli",
     "distillery-core",
     "distillery-domain-coding",
@@ -17,6 +17,7 @@ members = [
     "distillery-store-s3",
     "distillery-teacher-openai",
     "distillery-tracker-mlflow",
+    "distillery-watcher",
     "qwen-distillery-workspace",
 ]
 
@@ -177,9 +178,9 @@ wheels = [
 ]
 
 [[package]]
-name = "distillery-backend-skypilot"
+name = "distillery-backend-runpod"
 version = "0.0.0"
-source = { editable = "packages/distillery-backend-skypilot" }
+source = { editable = "packages/distillery-backend-runpod" }
 dependencies = [
     { name = "distillery-core" },
 ]
@@ -310,6 +311,17 @@ requires-dist = [{ name = "distillery-core", editable = "packages/distillery-cor
 name = "distillery-tracker-mlflow"
 version = "0.0.0"
 source = { editable = "packages/distillery-tracker-mlflow" }
+dependencies = [
+    { name = "distillery-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "distillery-core", editable = "packages/distillery-core" }]
+
+[[package]]
+name = "distillery-watcher"
+version = "0.0.0"
+source = { editable = "packages/distillery-watcher" }
 dependencies = [
     { name = "distillery-core" },
 ]
@@ -781,7 +793,7 @@ name = "qwen-distillery-workspace"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "distillery-backend-skypilot" },
+    { name = "distillery-backend-runpod" },
     { name = "distillery-cli" },
     { name = "distillery-core" },
     { name = "distillery-domain-coding" },
@@ -794,6 +806,7 @@ dependencies = [
     { name = "distillery-store-s3" },
     { name = "distillery-teacher-openai" },
     { name = "distillery-tracker-mlflow" },
+    { name = "distillery-watcher" },
 ]
 
 [package.dev-dependencies]
@@ -808,7 +821,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "distillery-backend-skypilot", editable = "packages/distillery-backend-skypilot" },
+    { name = "distillery-backend-runpod", editable = "packages/distillery-backend-runpod" },
     { name = "distillery-cli", editable = "packages/distillery-cli" },
     { name = "distillery-core", editable = "packages/distillery-core" },
     { name = "distillery-domain-coding", editable = "packages/distillery-domain-coding" },
@@ -821,6 +834,7 @@ requires-dist = [
     { name = "distillery-store-s3", editable = "packages/distillery-store-s3" },
     { name = "distillery-teacher-openai", editable = "packages/distillery-teacher-openai" },
     { name = "distillery-tracker-mlflow", editable = "packages/distillery-tracker-mlflow" },
+    { name = "distillery-watcher", editable = "packages/distillery-watcher" },
 ]
 
 [package.metadata.requires-dev]
