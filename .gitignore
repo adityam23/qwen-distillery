@@ -1,1 +1,21 @@
+# Private grilling log (spec lives in docs/adr/)
 docs/DECISIONS.md
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets (ADR-0019: never committed)
+.env
+.env.*

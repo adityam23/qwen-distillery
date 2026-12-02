@@ -1,0 +1,195 @@
+# Workspace root. Not a distributable package: it pins the workspace members together
+# for development and holds the shared tool configuration (ADR-0003, ADR-0023).
+
+[project]
+name = "qwen-distillery-workspace"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "distillery-core",
+    "distillery-cli",
+    "distillery-engine-axolotl",
+    "distillery-engine-verl",
+    "distillery-backend-skypilot",
+    "distillery-store-s3",
+    "distillery-tracker-mlflow",
+    "distillery-secrets-infisical",
+    "distillery-notifier-ntfy",
+    "distillery-teacher-openai",
+    "distillery-sandbox",
+    "distillery-models-qwen",
+    "distillery-domain-coding",
+]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.1",
+    "pre-commit>=4.0",
+    "pyright>=1.1.390",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.9",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+distillery-core = { workspace = true }
+distillery-cli = { workspace = true }
+distillery-engine-axolotl = { workspace = true }
+distillery-engine-verl = { workspace = true }
+distillery-backend-skypilot = { workspace = true }
+distillery-store-s3 = { workspace = true }
+distillery-tracker-mlflow = { workspace = true }
+distillery-secrets-infisical = { workspace = true }
+distillery-notifier-ntfy = { workspace = true }
+distillery-teacher-openai = { workspace = true }
+distillery-sandbox = { workspace = true }
+distillery-models-qwen = { workspace = true }
+distillery-domain-coding = { workspace = true }
+
+# --- ruff -------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["packages/*/src", "packages/*/tests", "tests"]
+# Accepted ADRs are immutable (ADR-0001); their code sketches are not linted.
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",   # pycodestyle, pyflakes
+    "I",             # isort
+    "N",             # pep8-naming
+    "UP",            # pyupgrade
+    "B",             # bugbear
+    "A",             # builtins shadowing
+    "C4",            # comprehensions
+    "SIM",           # simplify
+    "RUF",           # ruff-specific
+    "PT",            # pytest style
+    "TID",           # tidy imports
+    "ARG",           # unused arguments
+    "PTH",           # pathlib
+    "ERA",           # commented-out code
+]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.isort]
+known-first-party = ["distillery"]
+
+# --- pyright ----------------------------------------------------------------
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+include = ["packages", "tests"]
+
+# --- pytest / coverage ------------------------------------------------------
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config"]
+testpaths = ["tests", "packages"]
+
+[tool.coverage.run]
+branch = true
+source = ["distillery.core"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = true
+
+# --- import-linter (layering rules from ADR-0003) ---------------------------
+
+[tool.importlinter]
+root_packages = ["distillery"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core depends on no plugin and not on the CLI"
+type = "forbidden"
+source_modules = ["distillery.core"]
+forbidden_modules = [
+    "distillery.cli",
+    "distillery.engines",
+    "distillery.backends",
+    "distillery.stores",
+    "distillery.trackers",
+    "distillery.secrets",
+    "distillery.notifiers",
+    "distillery.teachers",
+    "distillery.sandbox",
+    "distillery.models",
+    "distillery.domains",
+]
+
+[[tool.importlinter.contracts]]
+name = "Core depends on no heavy runtime library"
+type = "forbidden"
+source_modules = ["distillery.core"]
+forbidden_modules = ["torch", "mlflow", "sky", "boto3", "ray", "transformers", "vllm"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Plugins use only the public core API"
+type = "forbidden"
+source_modules = [
+    "distillery.engines",
+    "distillery.backends",
+    "distillery.stores",
+    "distillery.trackers",
+    "distillery.secrets",
+    "distillery.notifiers",
+    "distillery.teachers",
+    "distillery.sandbox",
+    "distillery.models",
+    "distillery.domains",
+]
+forbidden_modules = ["distillery.core"]
+ignore_imports = ["** -> distillery.core.api", "** -> distillery.core.api.**"]
+# Plugins do not import the API yet; keep the exemption without failing on it.
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Plugins are independent of each other"
+type = "independence"
+modules = [
+    "distillery.engines.axolotl",
+    "distillery.engines.verl",
+    "distillery.backends",
+    "distillery.stores",
+    "distillery.trackers",
+    "distillery.secrets",
+    "distillery.notifiers",
+    "distillery.teachers",
+    "distillery.sandbox",
+    "distillery.models",
+    "distillery.domains",
+]
+
+[[tool.importlinter.contracts]]
+name = "CLI discovers plugins through entry points, never imports them"
+type = "forbidden"
+source_modules = ["distillery.cli"]
+forbidden_modules = [
+    "distillery.engines",
+    "distillery.backends",
+    "distillery.stores",
+    "distillery.trackers",
+    "distillery.secrets",
+    "distillery.notifiers",
+    "distillery.teachers",
+    "distillery.sandbox",
+    "distillery.models",
+    "distillery.domains",
+]
