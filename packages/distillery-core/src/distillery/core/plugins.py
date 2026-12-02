@@ -1,30 +1,13 @@
 """Plugin discovery through Python entry points (ADR-0005).
 
-Each entry point names a ``Plugin``: the model of its config section and a factory that
-turns a validated section into an implementation.
+Each entry point names a ``Plugin`` (``distillery.core.api.plugin``).
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from enum import StrEnum
 from importlib.metadata import entry_points
 
 from pydantic import BaseModel
 
-
-class PluginGroup(StrEnum):
-    BACKENDS = "distillery.backends"
-    STORES = "distillery.stores"
-
-
-@dataclass(frozen=True, slots=True)
-class Plugin[C: BaseModel, T]:
-    config_model: type[C]
-    create: Callable[[C], T]
-
-    def build(self, settings: dict[str, object]) -> T:
-        """Validate ``settings`` against the config model and create the implementation."""
-        return self.create(self.config_model.model_validate(settings))
+from distillery.core.api.plugin import Plugin, PluginGroup
 
 
 class UnknownPluginError(LookupError):

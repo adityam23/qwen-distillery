@@ -24,6 +24,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "boto3-stubs-lite[s3]>=1.44",
     "import-linter>=2.1",
     "pre-commit>=4.0",
     "pyright>=1.1.390",
@@ -100,7 +101,10 @@ include = ["packages", "tests"]
 # --- pytest / coverage ------------------------------------------------------
 
 [tool.pytest.ini_options]
-addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config"]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-m", "not integration"]
+markers = [
+    "integration: needs a live service, such as an S3 server (run with `make test-integration`)",
+]
 testpaths = ["tests", "packages"]
 
 [tool.coverage.run]

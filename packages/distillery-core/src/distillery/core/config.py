@@ -14,8 +14,9 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from distillery.core.api.backend import Backend
+from distillery.core.api.plugin import PluginGroup
 from distillery.core.api.store import ArtifactStore
-from distillery.core.plugins import PluginGroup, load_plugin
+from distillery.core.plugins import load_plugin
 from distillery.core.run.plan import StageGraph
 
 

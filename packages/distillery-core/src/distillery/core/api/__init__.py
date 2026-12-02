@@ -18,6 +18,7 @@ from distillery.core.api.backend import (
 )
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
+from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.stage import NonSemantic, StageKind, StageStatus
 from distillery.core.api.store import (
     ArtifactStore,
@@ -46,6 +47,8 @@ __all__ = [
     "ObjectInfo",
     "ObjectNotFoundError",
     "Offer",
+    "Plugin",
+    "PluginGroup",
     "PreconditionFailedError",
     "ResourceRequirement",
     "RunEvent",

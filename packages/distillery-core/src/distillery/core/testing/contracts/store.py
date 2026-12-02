@@ -4,6 +4,9 @@ Subclass ``ArtifactStoreContract`` and provide a ``store`` fixture that yields a
 or a store under a prefix nothing else writes to, given by the ``prefix`` fixture.
 """
 
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC
 from io import BytesIO
 
@@ -16,10 +19,29 @@ from distillery.core.api.store import (
     PreconditionFailedError,
 )
 
+RACERS = 16
+ROUNDS = 5
+
 
 def _read(store: ArtifactStore, key: str) -> bytes:
     body, _ = store.get(key)
     return body.read()
+
+
+def _race(attempt: Callable[[int], object]) -> list[int]:
+    """Run ``attempt(i)`` for ``RACERS`` threads released at once; return the winners."""
+    barrier = threading.Barrier(RACERS)
+
+    def run(i: int) -> int | None:
+        barrier.wait()
+        try:
+            attempt(i)
+        except PreconditionFailedError:
+            return None
+        return i
+
+    with ThreadPoolExecutor(RACERS) as pool:
+        return [i for i in pool.map(run, range(RACERS)) if i is not None]
 
 
 class ArtifactStoreContract:
@@ -75,7 +97,7 @@ class ArtifactStoreContract:
         assert _read(store, f"{prefix}a") == b"two"
 
     def test_if_match_fails_on_missing_key(self, store: ArtifactStore, prefix: str) -> None:
-        with pytest.raises((PreconditionFailedError, ObjectNotFoundError)):
+        with pytest.raises(PreconditionFailedError):
             store.put(f"{prefix}a", BytesIO(b"x"), if_match=ETag('"0"'))
         with pytest.raises(ObjectNotFoundError):
             store.head(f"{prefix}a")
@@ -86,6 +108,25 @@ class ArtifactStoreContract:
         with pytest.raises(PreconditionFailedError):
             store.put(f"{prefix}a", BytesIO(b"writer-2"), if_match=base)
         assert _read(store, f"{prefix}a") == b"writer-1"
+
+    @pytest.mark.parametrize("round_", range(ROUNDS))
+    def test_concurrent_creates_have_one_winner(
+        self, store: ArtifactStore, prefix: str, round_: int
+    ) -> None:
+        key = f"{prefix}create-{round_}"
+        winners = _race(lambda i: store.put(key, BytesIO(f"w{i}".encode()), if_none_match=True))
+        assert len(winners) == 1
+        assert _read(store, key) == f"w{winners[0]}".encode()
+
+    @pytest.mark.parametrize("round_", range(ROUNDS))
+    def test_concurrent_compare_and_swap_has_one_winner(
+        self, store: ArtifactStore, prefix: str, round_: int
+    ) -> None:
+        key = f"{prefix}cas-{round_}"
+        base = store.put(key, BytesIO(b"base"))
+        winners = _race(lambda i: store.put(key, BytesIO(f"w{i}".encode()), if_match=base))
+        assert len(winners) == 1
+        assert _read(store, key) == f"w{winners[0]}".encode()
 
     def test_list_returns_prefix_matches_in_key_order(
         self, store: ArtifactStore, prefix: str
