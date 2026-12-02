@@ -29,7 +29,7 @@ Run-state correctness depends on conditional writes (ADR-0010, ADR-0020), so the
   - concurrent creates and concurrent compare-and-swap on one key, each with exactly one winner;
   - `If-None-Match` on multipart-upload completion;
   - `If-Match` on delete.
-- The suite runs against R2 before the first real run, and against any other store a user configures.
+- v1 runs on RustFS. Cloudflare R2 stays in the design and is set up after v1; the suite runs against it then, as it does against any other store a user configures.
 - The plugin treats both **412 Precondition Failed** and **404 NoSuchKey** (returned by `If-Match` on a missing key, as AWS S3 also does) as a failed precondition.
 
 ## Spike result
@@ -38,6 +38,6 @@ RustFS 1.0.7 passed all 19 checks of the conformance suite: create-only and comp
 
 ## Consequences
 
-- R2 is still unverified until its credentials are available; until then, only RustFS is a proven run-state store.
+- Until R2 is added after v1, RustFS is the only proven run-state store.
 - Swapping the self-hosted server again is a configuration change, not a code change, because the plugin is server-agnostic and the conformance suite decides eligibility.
 - The package descriptions that mention MinIO are updated to say "S3-compatible (Cloudflare R2, RustFS, …)".
