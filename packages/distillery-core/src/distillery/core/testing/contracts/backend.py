@@ -21,7 +21,7 @@ from distillery.core.api.backend import (
     NodeTags,
     ResourceRequirement,
 )
-from distillery.core.api.ids import AttemptId, RunId, StageKey
+from distillery.core.api.ids import AttemptId, RunId, StageName
 
 _LIVE = {NodeStatus.PENDING, NodeStatus.RUNNING}
 
@@ -37,7 +37,7 @@ class BackendContract:
             command=("sleep", "600"),
             tags=NodeTags(
                 run_id=RunId("contract-run"),
-                stage_key=StageKey("contract-stage"),
+                stage=StageName("contract-stage"),
                 attempt_id=AttemptId("1"),
             ),
         )

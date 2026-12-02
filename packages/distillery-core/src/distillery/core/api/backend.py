@@ -12,7 +12,7 @@ from typing import Protocol
 from pydantic import Field
 
 from distillery.core.api._model import ApiModel
-from distillery.core.api.ids import AttemptId, RunId, StageKey
+from distillery.core.api.ids import AttemptId, RunId, StageName
 
 
 class BackendCapabilities(ApiModel):
@@ -56,7 +56,7 @@ class NodeTags(ApiModel):
     """Identifies which run, stage and attempt a node belongs to (ADR-0027)."""
 
     run_id: RunId
-    stage_key: StageKey
+    stage: StageName
     attempt_id: AttemptId
 
 
