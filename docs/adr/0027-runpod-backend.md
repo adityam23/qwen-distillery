@@ -18,7 +18,7 @@ Runpod behaviours that shape the design:
 
 - A preempted spot pod is **stopped**, not terminated. Its container disk is wiped, its `/workspace` volume is kept (and billed while stopped), and it can only be resumed on the same host. Runpod documents no warning before preemption.
 - Creating a pod asks for one exact GPU type; there is no fallback, and a request with no stock fails.
-- Every pod receives `RUNPOD_POD_ID` and a pod-scoped `RUNPOD_API_KEY` in its environment.
+- Every pod receives `RUNPOD_POD_ID` and a pod-scoped `RUNPOD_API_KEY` in its environment. A check on a Community Cloud pod showed that this key can read and terminate its own pod, but cannot create pods, list the account's pods or read the GPU catalog.
 - Runpod's cached models are a Serverless feature; Pods cannot use them.
 - Instant Clusters (several co-located pods) are on-demand only.
 
@@ -67,7 +67,7 @@ Pods download model weights from our S3 store, falling back to Hugging Face (ADR
 
 ### Cleanup and runaway protection
 
-- **Self-destruct timer:** the supervisor ends its own pod when the stage's budgeted time plus the reserve (ADR-0011) has passed, using the pod-scoped `RUNPOD_API_KEY`. Whether that key can terminate the pod or only stop it is checked while building the backend; if it can only stop, the watcher terminates stopped pods.
+- **Self-destruct timer:** the supervisor terminates its own pod when the stage's budgeted time plus the reserve (ADR-0011) has passed, using the pod-scoped `RUNPOD_API_KEY`. This works without the watcher, so a runaway pod ends even if the watcher is down.
 - **Tags:** every pod is named and tagged with its run, stage and attempt.
 - **Orphan cleanup:** the watcher and `distillery gc` list tagged pods and terminate any that no live attempt in `state.json` owns.
 
