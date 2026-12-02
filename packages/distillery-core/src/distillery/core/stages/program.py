@@ -1,6 +1,7 @@
 """How the supervisor starts the process for a stage kind."""
 
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -22,6 +23,10 @@ class StageProgram(Protocol):
     @property
     def params_model(self) -> type[BaseModel]:
         """Validates the stage's settings from the plan, and marks non-semantic ones."""
+        ...
+
+    def estimate_duration(self, params: BaseModel) -> timedelta:
+        """How long the stage is expected to run with ``params``, without node start-up."""
         ...
 
     def command(self, context_file: Path) -> list[str]:

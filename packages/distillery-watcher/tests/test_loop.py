@@ -1,15 +1,16 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from distillery.core.api import Offer, RunId, StageKind, StageName, StageStatus
-from distillery.core.run import ActiveRuns, Plan, RunRepository, StageGraph, StageSpec
+from distillery.core.planner import make_plan
+from distillery.core.run import ActiveRuns, RunRepository, StageGraph, StageSpec
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import FakeBackend, InMemoryStore, InProcessLauncher
-from distillery.core.watch import RunWatcher, WatcherSettings
+from distillery.core.watch import RunWatcher
 from distillery.watcher import watch
 
 
@@ -31,19 +32,16 @@ def test_watch_relays_a_run_until_stopped(tmp_path: Path) -> None:
         )
     )
     first, second = StageName("first"), StageName("second")
-    plan = Plan(
-        run_id=RunId("r1"),
-        created_at=datetime(2026, 1, 1, tzinfo=UTC),
-        graph=StageGraph(
-            stages=(
-                StageSpec(name=first, kind=StageKind.NOOP, params={"steps": 2}),
-                StageSpec(name=second, kind=StageKind.NOOP, needs=(first,)),
-            )
-        ),
+    graph = StageGraph(
+        stages=(
+            StageSpec(name=first, kind=StageKind.NOOP, params={"steps": 2}),
+            StageSpec(name=second, kind=StageKind.NOOP, needs=(first,)),
+        )
     )
+    plan = make_plan(graph, run_id=RunId("r1"), image="img", backend=backend)
     repo = RunRepository(store, plan.run_id)
     repo.create(plan)
-    watcher = RunWatcher(store, backend, WatcherSettings(image="distillery@sha256:abc"))
+    watcher = RunWatcher(store, backend)
 
     async def scenario() -> None:
         stop = asyncio.Event()
