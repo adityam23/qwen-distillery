@@ -1,0 +1,34 @@
+"""How the supervisor starts the process for a stage kind."""
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Protocol
+
+from pydantic import BaseModel
+
+from distillery.core.api.stage import StageKind
+from distillery.core.stages.noop import NoopProgram
+
+
+class StageProgram(Protocol):
+    @property
+    def kind(self) -> StageKind: ...
+
+    @property
+    def implementation_version(self) -> str:
+        """Changes whenever the program's results could change. Part of the stage key."""
+        ...
+
+    @property
+    def params_model(self) -> type[BaseModel]:
+        """Validates the stage's settings from the plan, and marks non-semantic ones."""
+        ...
+
+    def command(self, context_file: Path) -> list[str]:
+        """The command line that runs the stage with the given context file."""
+        ...
+
+
+def default_programs() -> Mapping[StageKind, StageProgram]:
+    """The stage programs built into the core."""
+    return {StageKind.NOOP: NoopProgram()}

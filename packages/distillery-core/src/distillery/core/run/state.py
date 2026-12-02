@@ -1,5 +1,6 @@
 """The mutable state of a run, kept in ``runs/<run_id>/state.json`` (ADR-0004, ADR-0010)."""
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Literal
 
@@ -12,6 +13,11 @@ from distillery.core.run.plan import Plan
 
 class UnknownStageError(KeyError):
     """The run has no stage of that name."""
+
+
+class StaleAttemptError(Exception):
+    """The attempt is no longer the stage's current attempt, or the stage is not in the
+    status the change expected. Another actor changed the stage first."""
 
 
 class Attempt(ApiModel):
@@ -59,3 +65,31 @@ class RunState(ApiModel):
         """A copy of this state with ``name`` replaced by ``state``."""
         self.stage(name)
         return self.model_copy(update={"stages": {**self.stages, name: state}})
+
+    def transition(
+        self,
+        stage: StageName,
+        *,
+        attempt_id: AttemptId,
+        expected: Collection[StageStatus],
+        to: StageStatus,
+        now: datetime,
+    ) -> "RunState":
+        """Move ``stage`` to ``to`` on behalf of ``attempt_id``.
+
+        Raises ``StaleAttemptError`` unless ``attempt_id`` is the stage's current attempt and
+        the stage is in one of the ``expected`` statuses. Moving to a status that is not active
+        ends the attempt, with ``to`` as its outcome.
+        """
+        current = self.stage(stage)
+        attempt = current.current_attempt
+        if attempt is None or attempt.attempt_id != attempt_id or current.status not in expected:
+            raise StaleAttemptError(f"{stage}/{attempt_id} is not in {sorted(expected)}")
+        if not to.is_active:
+            attempt = attempt.model_copy(update={"ended_at": now, "outcome": to})
+        return self.with_stage(
+            stage,
+            current.model_copy(
+                update={"status": to, "attempts": (*current.attempts[:-1], attempt)}
+            ),
+        )

@@ -1,0 +1,102 @@
+"""Stage outputs and the cache index (ADR-0004).
+
+A stage's outputs are uploaded to ``artifacts/<stage_key>/files/``, then committed by writing
+``cache/<stage_key>.json`` with if-none-match. That manifest is the commit point: outputs
+without one are an unfinished upload, and a later stage with the same key reuses them.
+"""
+
+import hashlib
+from collections.abc import Iterable
+from datetime import datetime
+from io import BytesIO
+from pathlib import Path
+
+from distillery.core.api._model import ApiModel
+from distillery.core.api.ids import RunId, StageKey, StageName
+from distillery.core.api.stage import StageKind
+from distillery.core.api.store import ArtifactStore, ObjectNotFoundError, PreconditionFailedError
+from distillery.core.clock import Clock, system_clock
+from distillery.core.run.files import FileEntry, download_tree, upload_tree
+
+
+class ArtifactManifest(ApiModel):
+    stage_key: StageKey
+    kind: StageKind
+    content_hash: str
+    """Hash of the file list and file hashes. Later stages' keys are built from it."""
+    files: tuple[FileEntry, ...]
+    input_hashes: tuple[str, ...]
+    """Content hashes of the inputs this output was made from (lineage)."""
+    run_id: RunId
+    stage: StageName
+    """The run and stage that produced it. Later runs may reuse it from the cache."""
+    created_at: datetime
+
+
+class ArtifactCache:
+    def __init__(self, store: ArtifactStore, clock: Clock = system_clock) -> None:
+        self._store = store
+        self._clock = clock
+
+    def get(self, stage_key: StageKey) -> ArtifactManifest | None:
+        """The committed outputs of ``stage_key``, or ``None`` on a cache miss."""
+        try:
+            body, _ = self._store.get(_manifest_key(stage_key))
+        except ObjectNotFoundError:
+            return None
+        return ArtifactManifest.model_validate_json(body.read())
+
+    def commit(
+        self,
+        stage_key: StageKey,
+        local: Path,
+        *,
+        kind: StageKind,
+        input_hashes: Iterable[str],
+        run_id: RunId,
+        stage: StageName,
+    ) -> ArtifactManifest:
+        """Upload ``local`` as the outputs of ``stage_key`` and commit them.
+
+        If another attempt committed the same key first, its manifest is returned: equal keys
+        mean equal work, so either result is valid.
+        """
+        files = upload_tree(self._store, local, _files_prefix(stage_key))
+        manifest = ArtifactManifest(
+            stage_key=stage_key,
+            kind=kind,
+            content_hash=_content_hash(files),
+            files=files,
+            input_hashes=tuple(sorted(input_hashes)),
+            run_id=run_id,
+            stage=stage,
+            created_at=self._clock(),
+        )
+        try:
+            self._store.put(
+                _manifest_key(stage_key),
+                BytesIO(manifest.model_dump_json(indent=2).encode()),
+                if_none_match=True,
+            )
+        except PreconditionFailedError:
+            existing = self.get(stage_key)
+            if existing is None:  # pragma: no cover - the manifest is never deleted
+                raise
+            return existing
+        return manifest
+
+    def download(self, manifest: ArtifactManifest, local: Path) -> None:
+        download_tree(self._store, _files_prefix(manifest.stage_key), local)
+
+
+def _manifest_key(stage_key: StageKey) -> str:
+    return f"cache/{stage_key}.json"
+
+
+def _files_prefix(stage_key: StageKey) -> str:
+    return f"artifacts/{stage_key}/files/"
+
+
+def _content_hash(files: Iterable[FileEntry]) -> str:
+    listing = "\n".join(f"{f.path}\0{f.sha256}" for f in files)
+    return hashlib.sha256(listing.encode()).hexdigest()

@@ -1,22 +1,37 @@
 """Run state in the ArtifactStore: plan, state, events and cost ledger (ADR-0004)."""
 
+from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest
+from distillery.core.run.checkpoints import Checkpoints
+from distillery.core.run.files import FileEntry
 from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, total_usd
 from distillery.core.run.log import AppendLog
 from distillery.core.run.plan import Plan, StageGraph, StageSpec
 from distillery.core.run.repository import (
+    Lease,
     RunExistsError,
     RunNotFoundError,
     RunRepository,
     StateConflictError,
 )
 from distillery.core.run.stage_key import semantic_params, stage_key
-from distillery.core.run.state import Attempt, RunState, StageState, UnknownStageError
+from distillery.core.run.state import (
+    Attempt,
+    RunState,
+    StageState,
+    StaleAttemptError,
+    UnknownStageError,
+)
 
 __all__ = [
     "AppendLog",
+    "ArtifactCache",
+    "ArtifactManifest",
     "Attempt",
+    "Checkpoints",
     "CostBasis",
     "CostCategory",
+    "FileEntry",
+    "Lease",
     "LedgerEntry",
     "Plan",
     "RunExistsError",
@@ -26,6 +41,7 @@ __all__ = [
     "StageGraph",
     "StageSpec",
     "StageState",
+    "StaleAttemptError",
     "StateConflictError",
     "UnknownStageError",
     "semantic_params",

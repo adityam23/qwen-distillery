@@ -1,0 +1,267 @@
+"""The stage supervisor: the one long-lived platform process on a stage node (ADR-0010).
+
+It claims its attempt, keeps the heartbeat lease fresh, downloads inputs and the latest
+checkpoint, runs the stage program as a child process, uploads checkpoints as the child
+reports them, and commits the outputs. Store and backend calls are synchronous (ADR-0005) and
+run in threads so the heartbeat never waits on them.
+
+Every write to ``state.json`` is a transition on behalf of this attempt. If another actor has
+moved the stage on (for example the watcher declared this node lost), the transition raises
+``StaleAttemptError`` and the supervisor stops its child and gives up.
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from typing import Final
+
+from pydantic import ValidationError
+
+from distillery.core.api.backend import NodeTags
+from distillery.core.api.stage import StageKind, StageStatus
+from distillery.core.api.store import ArtifactStore
+from distillery.core.clock import Clock, system_clock
+from distillery.core.run.artifacts import ArtifactCache
+from distillery.core.run.checkpoints import Checkpoints
+from distillery.core.run.plan import StageSpec
+from distillery.core.run.repository import RunRepository
+from distillery.core.run.state import RunState, StaleAttemptError
+from distillery.core.stages.program import StageProgram, default_programs
+from distillery.core.stages.protocol import (
+    CheckpointSaved,
+    Command,
+    CommandName,
+    Progress,
+    StageContext,
+    parse_message,
+)
+
+_log = logging.getLogger(__name__)
+
+_ACTIVE: Final = frozenset(s for s in StageStatus if s.is_active)
+
+
+@dataclass(frozen=True, slots=True)
+class SupervisorSettings:
+    heartbeat_interval: timedelta = timedelta(seconds=30)
+    """How often the lease is rewritten and ``stop_requested`` is checked."""
+    max_crash_retries: int = 2
+    """How often a crashed stage process is restarted from its last checkpoint before the
+    attempt fails."""
+
+
+class _InputMissingError(Exception):
+    pass
+
+
+class Supervisor:
+    def __init__(
+        self,
+        store: ArtifactStore,
+        tags: NodeTags,
+        workdir: Path,
+        *,
+        programs: Mapping[StageKind, StageProgram] | None = None,
+        settings: SupervisorSettings | None = None,
+        clock: Clock = system_clock,
+    ) -> None:
+        self._tags = tags
+        self._workdir = workdir
+        self._programs = programs if programs is not None else default_programs()
+        self._settings = settings or SupervisorSettings()
+        self._repo = RunRepository(store, tags.run_id, clock=clock)
+        self._cache = ArtifactCache(store, clock)
+        self._checkpoints = Checkpoints(store, tags.run_id, tags.stage)
+        self._clock = clock
+        self._exit_reason: StageStatus | None = None
+        self._exit_sent = False
+        self._process: asyncio.subprocess.Process | None = None
+        self._latest_checkpoint: Path | None = None
+        self._background: set[asyncio.Task[None]] = set()
+        self.last_progress: Progress | None = None
+
+    async def run(self) -> StageStatus:
+        """Run the attempt to its end and return the status it ended in.
+
+        Raises ``StaleAttemptError`` if the attempt is not, or stops being, the stage's
+        current attempt.
+        """
+        await self._move(StageStatus.BOOTSTRAPPING, expected={StageStatus.PROVISIONING})
+        heartbeat = asyncio.create_task(self._heartbeat())
+        try:
+            return await self._supervise()
+        finally:
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
+            await self._kill_child()
+
+    def request_exit(self, reason: StageStatus) -> None:
+        """Ask the stage to checkpoint and exit, ending the attempt as ``reason``.
+
+        Used for a user stop, and later for budget and degradation exits and SIGTERM. Must be
+        called from the supervisor's event loop. Only the first request counts.
+        """
+        if self._exit_reason is not None:
+            return
+        self._exit_reason = reason
+        task = asyncio.create_task(self._begin_exit())
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def _supervise(self) -> StageStatus:
+        plan = await asyncio.to_thread(self._repo.plan)
+        state = await asyncio.to_thread(self._repo.state)
+        spec = plan.graph.stage(self._tags.stage)
+        stage_key = state.stage(spec.name).stage_key
+        try:
+            if stage_key is None:
+                raise _InputMissingError(f"stage {spec.name!r} has no stage key")
+            inputs, input_hashes = await asyncio.to_thread(self._download_inputs, spec, state)
+        except _InputMissingError as error:
+            _log.error("cannot start %s: %s", spec.name, error)
+            return await self._end(StageStatus.FAILED)
+        resume_dir = self._workdir / "resume"
+        if await asyncio.to_thread(self._checkpoints.download_latest, resume_dir) is not None:
+            self._latest_checkpoint = resume_dir
+        await self._move(StageStatus.RUNNING, expected={StageStatus.BOOTSTRAPPING})
+
+        program = self._programs[spec.kind]
+        crashes = 0
+        while self._exit_reason is None:
+            context = StageContext(
+                params=spec.params,
+                inputs=inputs,
+                output_dir=self._workdir / "output",
+                checkpoint_dir=self._workdir / "checkpoints",
+                resume_from=self._latest_checkpoint,
+            )
+            code = await self._run_child(program, context)
+            if self._exit_reason is not None:
+                break
+            if code == 0:
+                await self._move(StageStatus.FINALIZING, expected={StageStatus.RUNNING})
+                await asyncio.to_thread(
+                    self._cache.commit,
+                    stage_key,
+                    context.output_dir,
+                    kind=spec.kind,
+                    input_hashes=input_hashes,
+                    run_id=self._tags.run_id,
+                    stage=spec.name,
+                )
+                return await self._end(StageStatus.SUCCEEDED)
+            crashes += 1
+            _log.warning("stage process exited with %s (crash %s)", code, crashes)
+            if crashes > self._settings.max_crash_retries:
+                return await self._end(StageStatus.FAILED)
+        return await self._end(self._exit_reason)
+
+    def _download_inputs(
+        self, spec: StageSpec, state: RunState
+    ) -> tuple[dict[str, Path], list[str]]:
+        inputs: dict[str, Path] = {}
+        hashes: list[str] = []
+        for need in spec.needs:
+            key = state.stage(need).stage_key
+            manifest = self._cache.get(key) if key is not None else None
+            if manifest is None:
+                raise _InputMissingError(f"no committed output for input {need!r}")
+            inputs[need] = self._workdir / "inputs" / need
+            self._cache.download(manifest, inputs[need])
+            hashes.append(manifest.content_hash)
+        return inputs, hashes
+
+    async def _run_child(self, program: StageProgram, context: StageContext) -> int:
+        context_file = self._workdir / "context.json"
+        context_file.parent.mkdir(parents=True, exist_ok=True)
+        context_file.write_text(context.model_dump_json())
+        process = await asyncio.create_subprocess_exec(
+            *program.command(context_file),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        self._process = process
+        self._exit_sent = False
+        if self._exit_reason is not None:
+            await self._begin_exit()
+        assert process.stdout is not None
+        async for line in process.stdout:
+            await self._handle(line)
+        code = await process.wait()
+        self._process = None
+        return code
+
+    async def _handle(self, line: bytes) -> None:
+        try:
+            message = parse_message(line)
+        except ValidationError:
+            _log.warning("ignoring malformed stage message %r", line)
+            return
+        if isinstance(message, CheckpointSaved):
+            await asyncio.to_thread(self._checkpoints.save, message.step, message.path)
+            self._latest_checkpoint = message.path
+        else:
+            self.last_progress = message
+
+    async def _begin_exit(self) -> None:
+        """Pass the exit request to the running stage process, once per process. Without a
+        process, the supervise loop sees the request before it starts one."""
+        if self._process is None or self._exit_sent:
+            return
+        self._exit_sent = True
+        await self._send(CommandName.CHECKPOINT_AND_EXIT)
+        try:
+            await self._move(StageStatus.CHECKPOINTING, expected={StageStatus.RUNNING})
+        except StaleAttemptError:
+            # The stage already left ``running``; the final transition records the outcome.
+            _log.debug("not marking checkpointing", exc_info=True)
+
+    async def _send(self, command: CommandName) -> None:
+        process = self._process
+        if process is None or process.stdin is None or process.returncode is not None:
+            return
+        try:
+            process.stdin.write(Command(command=command).model_dump_json().encode() + b"\n")
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            _log.debug("stage process closed its stdin")
+
+    async def _heartbeat(self) -> None:
+        interval = self._settings.heartbeat_interval.total_seconds()
+        while True:
+            try:
+                await asyncio.to_thread(
+                    self._repo.write_lease, self._tags.stage, self._tags.attempt_id
+                )
+                state = await asyncio.to_thread(self._repo.state)
+                if state.stop_requested:
+                    self.request_exit(StageStatus.STOPPED_USER)
+            except Exception:
+                # A store outage must not kill the stage; the lease simply ages.
+                _log.warning("heartbeat failed", exc_info=True)
+            await asyncio.sleep(interval)
+
+    async def _kill_child(self) -> None:
+        process = self._process
+        if process is not None and process.returncode is None:
+            process.kill()
+            await process.wait()
+
+    async def _end(self, status: StageStatus) -> StageStatus:
+        await self._move(status, expected=_ACTIVE)
+        return status
+
+    async def _move(self, to: StageStatus, *, expected: Collection[StageStatus]) -> None:
+        tags, now = self._tags, self._clock()
+        await asyncio.to_thread(
+            self._repo.update,
+            lambda state: state.transition(
+                tags.stage, attempt_id=tags.attempt_id, expected=expected, to=to, now=now
+            ),
+        )
+        await asyncio.to_thread(self._repo.record_status, tags.stage, tags.attempt_id, to)

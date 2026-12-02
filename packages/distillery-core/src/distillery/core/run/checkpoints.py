@@ -1,0 +1,53 @@
+"""A stage's checkpoints in the store (ADR-0012).
+
+Each checkpoint is uploaded to ``runs/<run>/stages/<stage>/checkpoints/<step>/``, then
+``latest.json`` is pointed at it, then the previous checkpoint is deleted. A new attempt of the
+stage continues from ``latest.json``. Keeping the best checkpoint by eval score comes with eval.
+"""
+
+from io import BytesIO
+from pathlib import Path
+
+from pydantic import Field
+
+from distillery.core.api._model import ApiModel
+from distillery.core.api.ids import RunId, StageName
+from distillery.core.api.store import ArtifactStore, ObjectNotFoundError
+from distillery.core.run.files import delete_tree, download_tree, upload_tree
+
+
+class CheckpointPointer(ApiModel):
+    step: int = Field(ge=0)
+
+
+class Checkpoints:
+    def __init__(self, store: ArtifactStore, run_id: RunId, stage: StageName) -> None:
+        self._store = store
+        self._root = f"runs/{run_id}/stages/{stage}/checkpoints/"
+
+    def latest(self) -> int | None:
+        """The step of the latest checkpoint, or ``None`` if there is none."""
+        try:
+            body, _ = self._store.get(f"{self._root}latest.json")
+        except ObjectNotFoundError:
+            return None
+        return CheckpointPointer.model_validate_json(body.read()).step
+
+    def save(self, step: int, local: Path) -> None:
+        """Upload the checkpoint in ``local`` and make it the latest."""
+        previous = self.latest()
+        upload_tree(self._store, local, self._prefix(step))
+        pointer = CheckpointPointer(step=step)
+        self._store.put(f"{self._root}latest.json", BytesIO(pointer.model_dump_json().encode()))
+        if previous is not None and previous != step:
+            delete_tree(self._store, self._prefix(previous))
+
+    def download_latest(self, local: Path) -> int | None:
+        """Download the latest checkpoint into ``local`` and return its step."""
+        step = self.latest()
+        if step is not None:
+            download_tree(self._store, self._prefix(step), local)
+        return step
+
+    def _prefix(self, step: int) -> str:
+        return f"{self._root}{step:012d}/"

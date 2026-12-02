@@ -9,6 +9,7 @@ from typing import Literal, Self
 from pydantic import Field, JsonValue, model_validator
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.backend import ResourceRequirement
 from distillery.core.api.ids import NAME_PATTERN, RunId, StageName
 from distillery.core.api.stage import StageKind
 
@@ -22,6 +23,8 @@ class StageSpec(ApiModel):
     """The stage's resolved settings, as JSON."""
     needs: tuple[StageName, ...] = ()
     """Stages whose outputs this stage consumes."""
+    resources: ResourceRequirement = ResourceRequirement(gpu_count=0)
+    """What one node for this stage needs. Filled in by the planner."""
     placement_group: str | None = None
     """Stages in the same group run one after another on the same node. ``None`` means a node
     of its own."""

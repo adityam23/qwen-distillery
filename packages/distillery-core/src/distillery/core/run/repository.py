@@ -1,14 +1,18 @@
 """Reads and writes a run's state in the ArtifactStore (ADR-0004).
 
 Layout under ``runs/<run_id>/``: ``plan.json`` (written once), ``state.json`` (changed only by
-conditional write through ``RunRepository.update``), ``events/`` and ``ledger/`` (append-only).
+conditional write through ``RunRepository.update``), ``events/`` and ``ledger/`` (append-only),
+and ``leases/<stage>.json`` (heartbeats).
 """
 
 from collections.abc import Callable
+from datetime import datetime
 from io import BytesIO
 
-from distillery.core.api.events import RunEvent
-from distillery.core.api.ids import RunId
+from distillery.core.api._model import ApiModel
+from distillery.core.api.events import EventType, RunEvent
+from distillery.core.api.ids import AttemptId, RunId, StageName
+from distillery.core.api.stage import StageStatus
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
@@ -20,6 +24,18 @@ from distillery.core.run.ledger import LedgerEntry
 from distillery.core.run.log import AppendLog
 from distillery.core.run.plan import Plan
 from distillery.core.run.state import RunState
+
+
+class Lease(ApiModel):
+    """The heartbeat of a stage's current attempt (ADR-0010).
+
+    Rewritten by the node that runs the attempt, without a conditional write. Liveness is
+    judged by the store's last-modified time of the lease, never by ``written_at``.
+    """
+
+    attempt_id: AttemptId
+    written_at: datetime
+    """The node's own clock. For people reading the lease, not for liveness decisions."""
 
 
 class RunNotFoundError(LookupError):
@@ -46,6 +62,7 @@ class RunRepository:
         max_update_tries: int = 5,
     ) -> None:
         self._store = store
+        self._clock = clock
         self.run_id = run_id
         self._root = f"runs/{run_id}/"
         self._max_update_tries = max_update_tries
@@ -104,6 +121,38 @@ class RunRepository:
                 continue
             return new
         raise StateConflictError(f"{self._state_key} changed {self._max_update_tries} times")
+
+    def record_status(
+        self, stage: StageName, attempt_id: AttemptId | None, status: StageStatus
+    ) -> None:
+        """Append a ``stage_status_changed`` event."""
+        self.events.append(
+            RunEvent(
+                time=self._clock(),
+                type=EventType.STAGE_STATUS_CHANGED,
+                run_id=self.run_id,
+                stage=stage,
+                attempt_id=attempt_id,
+                status=status,
+            )
+        )
+
+    def write_lease(self, stage: StageName, attempt_id: AttemptId) -> None:
+        lease = Lease(attempt_id=attempt_id, written_at=self._clock())
+        self._store.put(self._lease_key(stage), BytesIO(lease.model_dump_json().encode()))
+
+    def read_lease(self, stage: StageName) -> tuple[Lease, datetime] | None:
+        """The stage's lease and the store's last-modified time of it, or ``None``."""
+        key = self._lease_key(stage)
+        try:
+            info = self._store.head(key)
+            body, _ = self._store.get(key)
+        except ObjectNotFoundError:
+            return None
+        return Lease.model_validate_json(body.read()), info.last_modified
+
+    def _lease_key(self, stage: StageName) -> str:
+        return f"{self._root}leases/{stage}.json"
 
     def _read(self, key: str) -> tuple[bytes, ETag]:
         try:
