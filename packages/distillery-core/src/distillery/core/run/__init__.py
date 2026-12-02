@@ -6,6 +6,7 @@ from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.files import FileEntry
 from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, total_usd
 from distillery.core.run.log import AppendLog
+from distillery.core.run.orphans import find_orphans, terminate_orphans
 from distillery.core.run.plan import Plan, StageGraph, StageSpec
 from distillery.core.run.repository import (
     Lease,
@@ -46,7 +47,9 @@ __all__ = [
     "StaleAttemptError",
     "StateConflictError",
     "UnknownStageError",
+    "find_orphans",
     "semantic_params",
     "stage_key",
+    "terminate_orphans",
     "total_usd",
 ]

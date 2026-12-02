@@ -155,6 +155,23 @@ class RunState(ApiModel):
             ),
         )
 
+    def requeue_lost(
+        self, stage: StageName, *, attempt_id: AttemptId, outcome: StageStatus, now: datetime
+    ) -> "RunState":
+        """End the current attempt, whose node was lost, as ``outcome`` and put the stage back
+        to ``pending``, so it starts again from its last checkpoint."""
+        current = self.stage(stage)
+        attempt = current.current_attempt
+        if attempt is None or attempt.attempt_id != attempt_id or not current.status.is_active:
+            raise StaleAttemptError(f"{stage}/{attempt_id} is not an active attempt")
+        ended = attempt.model_copy(update={"ended_at": now, "outcome": outcome})
+        return self.with_stage(
+            stage,
+            current.model_copy(
+                update={"status": StageStatus.PENDING, "attempts": (*current.attempts[:-1], ended)}
+            ),
+        )
+
     def note_waiting(self, stage: StageName, *, now: datetime) -> "RunState":
         """Record that a ``pending`` stage found no capacity, if not recorded already."""
         current = self._expect_pending(stage)

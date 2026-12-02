@@ -1,0 +1,52 @@
+"""Orphan nodes: tagged nodes that no live attempt owns (ADR-0027)."""
+
+from distillery.core.api.backend import Backend, NodeHandle
+from distillery.core.api.ids import RunId
+from distillery.core.api.store import ArtifactStore
+from distillery.core.run.repository import RunNotFoundError, RunRepository
+from distillery.core.run.state import RunState
+
+
+def find_orphans(store: ArtifactStore, backend: Backend) -> list[NodeHandle]:
+    """Nodes whose attempt is unknown, has ended, or runs on a different node.
+
+    Nodes are listed before any state is read. Because an attempt is written to ``state.json``
+    before its node is provisioned, a node that is being started is never taken for an orphan.
+    """
+    nodes = backend.nodes()
+    states: dict[RunId, RunState | None] = {}
+    orphans: list[NodeHandle] = []
+    for node in nodes:
+        run_id = node.tags.run_id
+        if run_id not in states:
+            states[run_id] = _state_or_none(store, run_id)
+        if not _is_owned(node, states[run_id]):
+            orphans.append(node)
+    return orphans
+
+
+def terminate_orphans(store: ArtifactStore, backend: Backend) -> list[NodeHandle]:
+    """Terminate every orphan node and return the ones terminated."""
+    orphans = find_orphans(store, backend)
+    for node in orphans:
+        backend.terminate(node)
+    return orphans
+
+
+def _state_or_none(store: ArtifactStore, run_id: RunId) -> RunState | None:
+    try:
+        return RunRepository(store, run_id).state()
+    except RunNotFoundError:
+        return None
+
+
+def _is_owned(node: NodeHandle, state: RunState | None) -> bool:
+    if state is None or node.tags.stage not in state.stages:
+        return False
+    attempt = state.stages[node.tags.stage].current_attempt
+    return (
+        attempt is not None
+        and attempt.attempt_id == node.tags.attempt_id
+        and attempt.ended_at is None
+        and (attempt.node is None or attempt.node.node_id == node.node_id)
+    )
