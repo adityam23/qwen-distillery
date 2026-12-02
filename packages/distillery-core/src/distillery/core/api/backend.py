@@ -1,0 +1,129 @@
+"""The Backend interface for compute providers (ADR-0005, ADR-0008, ADR-0027).
+
+Every implementation must pass the conformance suite in
+``distillery.core.testing.contracts.backend``.
+"""
+
+from datetime import timedelta
+from decimal import Decimal
+from enum import StrEnum
+from typing import Protocol
+
+from pydantic import Field
+
+from distillery.core.api._model import ApiModel
+from distillery.core.api.ids import AttemptId, RunId, StageKey
+
+
+class BackendCapabilities(ApiModel):
+    """What a backend can do. The planner only places a stage where these fit."""
+
+    joins_mesh: bool
+    interruptible: bool
+    privileged: bool
+    max_session: timedelta | None = None
+    """Longest a node may run, or ``None`` for no limit."""
+
+
+class ResourceRequirement(ApiModel):
+    """The resources a stage needs from one node."""
+
+    gpu_count: int = Field(ge=0)
+    min_gpu_memory_gb: int = Field(default=0, ge=0)
+    min_vcpus: int = Field(default=1, ge=1)
+    min_memory_gb: int = Field(default=1, ge=1)
+    disk_gb: int = Field(default=10, ge=1)
+    gpu_types: frozenset[str] = frozenset()
+    """If not empty, only these GPU types are acceptable (the user pinned them)."""
+    excluded_gpu_types: frozenset[str] = frozenset()
+
+
+class Offer(ApiModel):
+    """A live price for one kind of node, as returned by ``Backend.offers``."""
+
+    backend: str
+    offer_id: str
+    """Backend-specific identity of the offer, opaque to the core."""
+    gpu_type: str | None
+    gpu_count: int = Field(ge=0)
+    gpu_memory_gb: int = Field(ge=0)
+    price_per_hour: Decimal = Field(ge=0)
+    """For interruptible offers, the bid this offer would place."""
+    interruptible: bool
+
+
+class NodeTags(ApiModel):
+    """Identifies which run, stage and attempt a node belongs to (ADR-0027)."""
+
+    run_id: RunId
+    stage_key: StageKey
+    attempt_id: AttemptId
+
+
+class NodeLaunch(ApiModel):
+    """What to start on a new node. Carries no secret values (ADR-0019)."""
+
+    image: str
+    command: tuple[str, ...]
+    env: dict[str, str] = Field(default_factory=dict[str, str])
+    tags: NodeTags
+
+
+class NodeHandle(ApiModel):
+    """A reference to a provisioned node."""
+
+    backend: str
+    node_id: str
+    tags: NodeTags
+
+
+class NodeStatus(StrEnum):
+    """Provider-side state of a node. Liveness of the stage itself is judged by its
+    heartbeat lease, not by this status (ADR-0027)."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    PREEMPTED = "preempted"
+    STOPPED = "stopped"
+    TERMINATED = "terminated"
+    """Terminated by anyone, or no longer known to the provider."""
+    FAILED = "failed"
+
+
+class BackendError(Exception):
+    """Base class of Backend errors."""
+
+
+class NoCapacityError(BackendError):
+    """The offer has no stock left."""
+
+
+class Backend(Protocol):
+    """A compute provider."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def capabilities(self) -> BackendCapabilities: ...
+
+    def offers(self, requirement: ResourceRequirement) -> list[Offer]:
+        """Return live offers that satisfy ``requirement``, cheapest first."""
+        ...
+
+    def provision(self, offer: Offer, launch: NodeLaunch) -> NodeHandle:
+        """Start a node for ``offer``. Raises ``NoCapacityError`` if it is out of stock."""
+        ...
+
+    def status(self, node: NodeHandle) -> NodeStatus:
+        """Return the node's provider-side state."""
+        ...
+
+    def terminate(self, node: NodeHandle) -> None:
+        """Terminate the node and release everything it bills for. Idempotent."""
+        ...
+
+    def nodes(self, run_id: RunId | None = None) -> list[NodeHandle]:
+        """Return the tagged nodes that are not terminated, optionally for one run only.
+        Used for orphan cleanup."""
+        ...

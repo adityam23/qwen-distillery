@@ -1,0 +1,11 @@
+"""In-memory fakes of every interface, for tests (ADR-0005).
+
+The conformance suites that real implementations must pass live in
+``distillery.core.testing.contracts`` and need the ``testing`` extra (pytest).
+"""
+
+from distillery.core.testing.backend import FakeBackend, NodeLauncher, NullLauncher
+from distillery.core.testing.clock import ManualClock
+from distillery.core.testing.store import InMemoryStore
+
+__all__ = ["FakeBackend", "InMemoryStore", "ManualClock", "NodeLauncher", "NullLauncher"]
