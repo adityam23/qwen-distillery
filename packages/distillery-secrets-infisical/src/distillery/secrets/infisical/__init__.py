@@ -1,0 +1,1 @@
+"""Infisical secret provider."""
