@@ -12,7 +12,7 @@ ADR-0024 listed seven assumptions to check at the start of M1 before building on
 
 | # | Assumption | Result | Follow-up |
 |---|---|---|---|
-| 1 | Conditional writes on the S3 stores | **Pass** on RustFS (19 of 19 checks). R2 not yet tested. | ADR-0026; the conformance suite runs against R2 before the first real run. |
+| 1 | Conditional writes on the S3 stores | **Pass** on RustFS (19 of 19 checks). R2 not yet tested. | ADR-0026; v1 runs on RustFS, and R2 is tested when it is added after v1. |
 | 2 | SkyPilot supports Runpod spot instances and live prices | **Fail.** No spot prices, no Community Cloud, catalog snapshot only. | Own `runpod` backend, ADR-0027. |
 | 3 | User namespaces for nsjail or bubblewrap in Runpod containers | **Fail.** Docker's default seccomp and AppArmor block them. Landlock ABI 4 and self-installed seccomp are available. | Landlock-based `local` sandbox, ADR-0029. |
 | 4 | Tailscale userspace networking in Runpod containers | **Pass,** with a limit (below). An ephemeral tagged node joined, connected directly (no relay), reached the one allowed service, and was refused everything else by the tailnet policy. | This ADR. |
@@ -43,6 +43,7 @@ Pods do not get a model cache. Weights come from our S3 store with a Hugging Fac
 - **M1** builds the `runpod` backend (ADR-0027) instead of a SkyPilot backend, uses RustFS instead of MinIO (ADR-0026), and includes the run watcher (ADR-0028).
 - The **long-running controller** is no longer deferred: it is the run watcher.
 - Newly **deferred**, recorded so v1 does not block them:
+  - Cloudflare R2 as a store (after v1, once it passes the conformance suite);
   - network volumes for weights and checkpoints;
   - resuming a preempted spot pod on the same host;
   - Runpod Instant Clusters for multi-node stages;
