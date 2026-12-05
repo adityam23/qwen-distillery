@@ -223,6 +223,13 @@ def test_foreign_pod_names_do_not_parse(name: str) -> None:
     assert parse_pod_name(name) is None
 
 
+def test_provision_pulls_with_the_configured_registry_credential(runpod: FakeRunpod) -> None:
+    backend = runpod.backend(registry="cred1")
+    backend.provision(backend.offers(ONE_GPU)[0], LAUNCH)
+    (body,) = runpod.created
+    assert body["registry"] == "cred1"
+
+
 def test_pod_names_round_trip() -> None:
     assert parse_pod_name(pod_name(TAGS)) == TAGS
 

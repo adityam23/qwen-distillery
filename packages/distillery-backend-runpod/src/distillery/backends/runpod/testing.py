@@ -46,8 +46,8 @@ class FakeRunpod:
     def rest(self) -> RestApi:
         return RestApi(httpx.Client(base_url=_URL, transport=httpx.MockTransport(self._handle)))
 
-    def backend(self) -> RunpodBackend:
-        return RunpodBackend(self.rest())
+    def backend(self, *, registry: str | None = None) -> RunpodBackend:
+        return RunpodBackend(self.rest(), registry=registry)
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         if self.failure is not None:
