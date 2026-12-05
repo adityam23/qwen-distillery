@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Self
+from typing import Final, Self
 
 from pydantic import model_validator
 
@@ -44,3 +44,31 @@ class RunEvent(ApiModel):
         if (self.type is EventType.STAGE_STATUS_CHANGED) != (self.status is not None):
             raise ValueError("only stage_status_changed events carry a status")
         return self
+
+    @property
+    def name(self) -> str:
+        """What notifier filters match: the type, or ``stage_<status>`` for a status change,
+        such as ``run_failed`` or ``stage_stalled``."""
+        if self.status is not None:
+            return f"stage_{self.status}"
+        return self.type.value
+
+
+EVENT_NAMES: Final = frozenset(
+    {t.value for t in EventType if t is not EventType.STAGE_STATUS_CHANGED}
+    | {f"stage_{s}" for s in StageStatus}
+)
+"""Every ``RunEvent.name``."""
+
+DEFAULT_NOTIFIED: Final = frozenset(
+    {
+        "run_succeeded",
+        "run_failed",
+        "run_stopped",
+        "stage_shortened",
+        f"stage_{StageStatus.STALLED}",
+        f"stage_{StageStatus.STOPPED_BUDGET}",
+        f"stage_{StageStatus.STOPPED_DEGRADED}",
+    }
+)
+"""The events a notifier sends unless configured otherwise (ADR-0021)."""

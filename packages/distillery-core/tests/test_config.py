@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from distillery.core.api import Plugin, PluginGroup, StageKind, StageName
+from distillery.core.api import DEFAULT_NOTIFIED, Plugin, PluginGroup, StageKind, StageName
 from distillery.core.config import (
     ConfigError,
     UserConfig,
@@ -17,7 +17,12 @@ from distillery.core.config import (
 )
 from distillery.core.node import STORE_ENV
 from distillery.core.plugins import UnknownPluginError, load_plugin
-from distillery.core.testing import FakeBackend, InMemorySecrets, InMemoryStore
+from distillery.core.testing import (
+    FakeBackend,
+    InMemorySecrets,
+    InMemoryStore,
+    RecordingNotifier,
+)
 
 _MODULE = "fake_distillery_plugins"
 
@@ -43,13 +48,14 @@ class _SecretsConfig(BaseModel):
 
 @pytest.fixture(autouse=True)
 def fake_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Entry points for a ``keyring`` secret provider, a ``memory`` store, a ``fake`` backend and
-    one that is not a Plugin."""
+    """Entry points for a ``keyring`` secret provider, a ``memory`` store, a ``fake`` backend,
+    a ``record`` notifier and one that is not a Plugin."""
     module = types.ModuleType(_MODULE)
     module.__dict__.update(
         SECRETS=Plugin(_SecretsConfig, lambda c: InMemorySecrets(c.values)),
         STORE=Plugin(_MemoryConfig, lambda _: InMemoryStore()),
         BACKEND=Plugin(_FakeConfig, lambda c: FakeBackend(name=c.name)),
+        NOTIFIER=Plugin(_MemoryConfig, lambda _: RecordingNotifier()),
         BROKEN=object(),
     )
     monkeypatch.setitem(sys.modules, _MODULE, module)
@@ -58,6 +64,7 @@ def fake_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
         EntryPoint("memory", f"{_MODULE}:STORE", PluginGroup.STORES.value),
         EntryPoint("fake", f"{_MODULE}:BACKEND", PluginGroup.BACKENDS.value),
         EntryPoint("broken", f"{_MODULE}:BROKEN", PluginGroup.BACKENDS.value),
+        EntryPoint("record", f"{_MODULE}:NOTIFIER", PluginGroup.NOTIFIERS.value),
     ]
 
     def entry_points(group: str) -> EntryPoints:
@@ -275,3 +282,40 @@ def test_nodes_build_their_store_from_the_environment() -> None:
 def test_nodes_without_a_store_environment(environ: dict[str, str], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         store_from_env(environ)
+
+
+def test_notifiers_are_built_with_their_event_filters(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(
+            tmp_path,
+            "store: {kind: memory}\nbackend: {kind: fake, name: lab}\nnotifiers:\n"
+            "  - {kind: record}\n"
+            "  - {kind: record, events: all}\n"
+            "  - {kind: record, events: [run_failed, stage_stalled], token: secret://TOKEN}\n",
+        )
+    )
+    notifiers = config.make_notifiers(NODE_SECRETS)
+    assert [n.name for n in notifiers] == ["record"] * 3
+    assert all(isinstance(n.notifier, RecordingNotifier) for n in notifiers)
+    assert [n.events for n in notifiers] == [
+        DEFAULT_NOTIFIED,
+        None,
+        frozenset({"run_failed", "stage_stalled"}),
+    ]
+
+
+def test_notifiers_default_to_none(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(tmp_path, "store: {kind: memory}\nbackend: {kind: fake, name: lab}\n")
+    )
+    assert config.make_notifiers(NODE_SECRETS) == []
+
+
+def test_unknown_notifier_events_are_refused(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "store: {kind: memory}\nbackend: {kind: fake, name: lab}\n"
+        "notifiers: [{kind: record, events: [run_exploded]}]\n",
+    )
+    with pytest.raises(ConfigError, match=r"unknown events \['run_exploded'\]"):
+        UserConfig.load(path)

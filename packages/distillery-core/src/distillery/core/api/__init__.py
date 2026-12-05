@@ -16,8 +16,9 @@ from distillery.core.api.backend import (
     Offer,
     ResourceRequirement,
 )
-from distillery.core.api.events import EventType, RunEvent
+from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventType, RunEvent
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
+from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.secrets import (
     SECRET_NAME_PATTERN,
@@ -38,6 +39,8 @@ from distillery.core.api.store import (
 )
 
 __all__ = [
+    "DEFAULT_NOTIFIED",
+    "EVENT_NAMES",
     "NAME_PATTERN",
     "SECRET_NAME_PATTERN",
     "SECRET_SCHEME",
@@ -54,6 +57,7 @@ __all__ = [
     "NodeStatus",
     "NodeTags",
     "NonSemantic",
+    "Notifier",
     "ObjectInfo",
     "ObjectNotFoundError",
     "Offer",
