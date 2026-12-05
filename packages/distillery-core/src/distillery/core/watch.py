@@ -270,17 +270,10 @@ class RunWatcher:
 
     def _stage_key(self, plan: Plan, spec: StageSpec, state: RunState) -> StageKey:
         program = self._programs[spec.kind]
-        input_hashes: list[str] = []
-        for need in spec.needs:
-            need_key = state.stage(need).stage_key
-            manifest = self._cache.get(need_key) if need_key is not None else None
-            if manifest is None:
-                raise RuntimeError(f"{need!r} succeeded but its output is not committed")
-            input_hashes.append(manifest.content_hash)
         return stage_key(
             spec.kind,
             program.params_model.model_validate(spec.params),
-            input_hashes,
+            [manifest.content_hash for manifest in self._cache.inputs(spec, state).values()],
             program.implementation_version,
             plan.image,
         )

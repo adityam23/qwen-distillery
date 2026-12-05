@@ -18,6 +18,8 @@ from distillery.core.api.store import ArtifactStore, ObjectNotFoundError, Precon
 from distillery.core.clock import Clock, system_clock
 from distillery.core.run import layout
 from distillery.core.run.files import FileEntry, download_tree, upload_tree
+from distillery.core.run.plan import StageSpec
+from distillery.core.run.state import RunState
 
 
 class ArtifactManifest(ApiModel):
@@ -34,6 +36,10 @@ class ArtifactManifest(ApiModel):
     created_at: datetime
 
 
+class InputMissingError(Exception):
+    """A stage needs another stage's outputs, and they are not committed."""
+
+
 class ArtifactCache:
     def __init__(self, store: ArtifactStore, clock: Clock = system_clock) -> None:
         self._store = store
@@ -46,6 +52,20 @@ class ArtifactCache:
         except ObjectNotFoundError:
             return None
         return ArtifactManifest.model_validate_json(body.read())
+
+    def inputs(self, spec: StageSpec, state: RunState) -> dict[StageName, ArtifactManifest]:
+        """The committed outputs of each stage ``spec`` needs, in the order of its needs.
+
+        Raises ``InputMissingError`` if one is not committed.
+        """
+        inputs: dict[StageName, ArtifactManifest] = {}
+        for need in spec.needs:
+            key = state.stage(need).stage_key
+            manifest = self.get(key) if key is not None else None
+            if manifest is None:
+                raise InputMissingError(f"no committed output for input {need!r}")
+            inputs[need] = manifest
+        return inputs
 
     def commit(
         self,

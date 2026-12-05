@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from distillery.core.api import RunId, StageKey, StageKind, StageName
-from distillery.core.run import ArtifactCache, ArtifactManifest, Checkpoints
+from distillery.core.run import ArtifactCache, ArtifactManifest, Checkpoints, Plan, RunState
+from distillery.core.run.artifacts import InputMissingError
 from distillery.core.run.files import download_tree
 from distillery.core.run.layout import RunLayout
 from distillery.core.testing import InMemoryStore
@@ -39,6 +40,20 @@ def test_commit_then_get_and_download(tmp_path: Path) -> None:
     assert cache.get(KEY) == manifest
     cache.download(manifest, tmp_path / "copy")
     assert (tmp_path / "copy" / "sub" / "b.txt").read_text() == "B"
+
+
+def test_a_stages_inputs_are_the_committed_outputs_of_its_needs(tmp_path: Path, plan: Plan) -> None:
+    cache = ArtifactCache(InMemoryStore())
+    first, second = plan.graph.stages
+    state = RunState.for_plan(plan)
+    assert cache.inputs(first, state) == {}
+    with pytest.raises(InputMissingError, match="no committed output for input 'first'"):
+        cache.inputs(second, state)
+    state = state.complete_from_cache(first.name, stage_key=KEY)
+    with pytest.raises(InputMissingError):
+        cache.inputs(second, state)
+    manifest = _commit(cache, _tree(tmp_path / "out", {"a": "x"}))
+    assert cache.inputs(second, state) == {first.name: manifest}
 
 
 def test_content_hash_depends_on_content(tmp_path: Path) -> None:

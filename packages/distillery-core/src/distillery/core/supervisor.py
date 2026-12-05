@@ -35,9 +35,8 @@ from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import StageRunInfo, Tracker
 from distillery.core.clock import Clock, system_clock
 from distillery.core.config import ConfigError, store_from_env, tracker_from_env
-from distillery.core.run.artifacts import ArtifactCache
+from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, InputMissingError
 from distillery.core.run.checkpoints import Checkpoints
-from distillery.core.run.plan import StageSpec
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState, StaleAttemptError
 from distillery.core.stages.program import StageProgram, default_programs
@@ -112,10 +111,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     _log.info("%s/%s ended %s", tags.run_id, tags.stage, status)
     return 0
-
-
-class _InputMissingError(Exception):
-    pass
 
 
 class Supervisor:
@@ -199,10 +194,12 @@ class Supervisor:
             ),
         )
         try:
-            inputs, input_hashes = await asyncio.to_thread(self._download_inputs, spec, state)
-        except _InputMissingError as error:
+            manifests = await asyncio.to_thread(self._cache.inputs, spec, state)
+        except InputMissingError as error:
             _log.error("cannot start %s: %s", spec.name, error)
             return await self._end(StageStatus.FAILED)
+        inputs = await asyncio.to_thread(self._download_inputs, manifests)
+        input_hashes = [manifest.content_hash for manifest in manifests.values()]
         resume_dir = self._workdir / "resume"
         if await asyncio.to_thread(self._checkpoints.download_latest, resume_dir) is not None:
             self._latest_checkpoint = resume_dir
@@ -243,20 +240,12 @@ class Supervisor:
             raise StaleAttemptError(f"{spec.name}/{self._tags.attempt_id} was superseded")
         return await self._end(self._exit_reason)
 
-    def _download_inputs(
-        self, spec: StageSpec, state: RunState
-    ) -> tuple[dict[str, Path], list[str]]:
+    def _download_inputs(self, manifests: Mapping[StageName, ArtifactManifest]) -> dict[str, Path]:
         inputs: dict[str, Path] = {}
-        hashes: list[str] = []
-        for need in spec.needs:
-            key = state.stage(need).stage_key
-            manifest = self._cache.get(key) if key is not None else None
-            if manifest is None:
-                raise _InputMissingError(f"no committed output for input {need!r}")
+        for need, manifest in manifests.items():
             inputs[need] = self._workdir / "inputs" / need
             self._cache.download(manifest, inputs[need])
-            hashes.append(manifest.content_hash)
-        return inputs, hashes
+        return inputs
 
     async def _run_child(self, program: StageProgram, context: StageContext) -> int:
         context_file = self._workdir / "context.json"
