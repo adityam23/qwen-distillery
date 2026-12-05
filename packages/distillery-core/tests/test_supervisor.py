@@ -20,7 +20,7 @@ from distillery.core.api import (
     StageStatus,
 )
 from distillery.core.config import store_from_env
-from distillery.core.node import STORE_ENV
+from distillery.core.node import STORE_ENV, supervisor_command
 from distillery.core.planner import make_plan
 from distillery.core.run import (
     ArtifactCache,
@@ -360,6 +360,11 @@ def test_cancelling_the_supervisor_kills_the_stage_like_a_preemption(
     assert repo.state().stage(FIRST).status is StageStatus.RUNNING
 
 
+def _node_args(workdir: Path) -> list[str]:
+    """What the watcher starts a node with for attempt ``a1`` of ``first``, without the program."""
+    return [*supervisor_command(node_tags(RUN, FIRST, "a1"))[1:], "--workdir", str(workdir)]
+
+
 def _main(
     store: InMemoryStore,
     tmp_path: Path,
@@ -368,8 +373,7 @@ def _main(
 ) -> int:
     for name, value in node_environment(store, tracker).secret_env.items():
         monkeypatch.setenv(name, value.get_secret_value())
-    args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
-    return main(args)
+    return main(_node_args(tmp_path))
 
 
 def test_the_node_command_supervises_its_attempt(
@@ -394,8 +398,7 @@ def test_the_node_command_needs_its_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.delenv(STORE_ENV, raising=False)
-    args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
-    assert main(args) == 1
+    assert main(_node_args(tmp_path)) == 1
     assert "DISTILLERY_STORE is not set" in caplog.text
 
 

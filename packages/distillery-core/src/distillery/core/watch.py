@@ -44,7 +44,7 @@ from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import RunOutcome, Tracker
-from distillery.core.node import NodeEnvironment
+from distillery.core.node import NodeEnvironment, supervisor_command
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache
@@ -61,7 +61,6 @@ from distillery.core.run.state import (
     StaleAttemptError,
 )
 from distillery.core.stages.program import StagePrograms
-from distillery.core.supervisor import supervisor_command
 from distillery.core.tracking import end_run
 
 _log = logging.getLogger(__name__)

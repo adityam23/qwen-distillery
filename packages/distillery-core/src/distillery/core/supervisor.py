@@ -60,19 +60,6 @@ class SupervisorSettings:
     attempt fails."""
 
 
-def supervisor_command(tags: NodeTags) -> tuple[str, ...]:
-    """The command a node runs to supervise the attempt ``tags`` names."""
-    return (
-        "distillery-supervisor",
-        "--run",
-        tags.run_id,
-        "--stage",
-        tags.stage,
-        "--attempt",
-        tags.attempt_id,
-    )
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """``distillery-supervisor``: supervise one attempt on this node, against the store the
     watcher named in the environment. Exits 0 once the attempt's outcome is recorded."""
