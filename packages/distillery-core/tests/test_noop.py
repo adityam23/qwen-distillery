@@ -17,7 +17,7 @@ from distillery.core.stages import (
 from distillery.core.stages.noop import main, run
 
 
-def _context(tmp_path: Path, resume_from: Path | None = None, **params: int) -> StageContext:
+def _context(tmp_path: Path, resume_from: Path | None = None, **params: float) -> StageContext:
     return StageContext(
         params=dict(params),
         inputs={"upstream": tmp_path / "in"},
@@ -49,12 +49,13 @@ def test_commands_checkpoint_decay_and_exit(
         '{"command": "start_decay"}\nnot json\n{"command": "checkpoint"}\n'
         '{"command": "checkpoint_and_exit"}\n'
     )
-    assert run(_context(tmp_path, steps=100), stdin) == EXIT_RESUMABLE
+    context = _context(tmp_path, steps=100_000, checkpoint_every=100_000, step_seconds=0.001)
+    assert run(context, stdin) == EXIT_RESUMABLE
     captured = capsys.readouterr()
     assert "ignoring bad command" in captured.err
     saved = [m for m in _messages(captured.out) if isinstance(m, CheckpointSaved)]
     assert len(saved) == 2
-    assert saved[-1].step < 100
+    assert saved[-1].step < 100_000
 
 
 def test_resumes_from_checkpoint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

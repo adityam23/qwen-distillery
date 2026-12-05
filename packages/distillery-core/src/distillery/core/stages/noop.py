@@ -11,6 +11,7 @@ import queue
 import sys
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Final, TextIO
 
@@ -50,6 +51,11 @@ class NoopProgram:
     @property
     def params_model(self) -> type[BaseModel]:
         return NoopParams
+
+    def estimate_duration(self, params: BaseModel) -> timedelta:
+        if not isinstance(params, NoopParams):
+            raise TypeError(f"expected NoopParams, got {type(params).__name__}")
+        return timedelta(seconds=params.steps * params.step_seconds)
 
     def command(self, context_file: Path) -> list[str]:
         return [sys.executable, "-m", "distillery.core.stages.noop", "--context", str(context_file)]

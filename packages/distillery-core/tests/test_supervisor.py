@@ -2,6 +2,7 @@ import asyncio
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,14 @@ from distillery.core.api import (
     AttemptId,
     EventType,
     NodeTags,
+    Offer,
     RunId,
     StageKey,
     StageKind,
     StageName,
     StageStatus,
 )
+from distillery.core.planner import make_plan
 from distillery.core.run import (
     ArtifactCache,
     Attempt,
@@ -31,7 +34,7 @@ from distillery.core.run import (
 )
 from distillery.core.stages import StageProgram
 from distillery.core.supervisor import Supervisor, SupervisorSettings
-from distillery.core.testing import InMemoryStore
+from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock
 
 RUN, FIRST, SECOND = RunId("r1"), StageName("first"), StageName("second")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -39,16 +42,25 @@ FAST = SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20), max_cra
 
 
 def _plan(**first_params: float) -> Plan:
-    return Plan(
-        run_id=RUN,
-        created_at=T0,
-        graph=StageGraph(
-            stages=(
-                StageSpec(name=FIRST, kind=StageKind.NOOP, params={"steps": 3, **first_params}),
-                StageSpec(name=SECOND, kind=StageKind.NOOP, params={"steps": 2}, needs=(FIRST,)),
-            )
-        ),
+    backend = FakeBackend()
+    backend.add_offer(
+        Offer(
+            backend="fake",
+            offer_id="cpu",
+            gpu_type=None,
+            gpu_count=0,
+            gpu_memory_gb=0,
+            price_per_hour=Decimal("0.10"),
+            interruptible=True,
+        )
     )
+    graph = StageGraph(
+        stages=(
+            StageSpec(name=FIRST, kind=StageKind.NOOP, params={"steps": 3, **first_params}),
+            StageSpec(name=SECOND, kind=StageKind.NOOP, params={"steps": 2}, needs=(FIRST,)),
+        )
+    )
+    return make_plan(graph, run_id=RUN, image="img", backend=backend, clock=ManualClock(T0))
 
 
 def _provisioning(
@@ -182,6 +194,9 @@ class _CrashingProgram:
 
     def __init__(self) -> None:
         self.starts = 0
+
+    def estimate_duration(self, params: BaseModel) -> timedelta:
+        return timedelta(seconds=len(type(params).model_fields))
 
     def command(self, context_file: Path) -> list[str]:
         self.starts += 1

@@ -172,6 +172,16 @@ class RunState(ApiModel):
             ),
         )
 
+    def reopen(self, stage: StageName) -> "RunState":
+        """Put a resumable stage (stopped, stalled or preempted) back to ``pending``."""
+        current = self.stage(stage)
+        if not current.status.is_resumable:
+            raise StaleAttemptError(f"{stage} is {current.status}, which cannot be resumed")
+        return self.with_stage(
+            stage,
+            current.model_copy(update={"status": StageStatus.PENDING, "waiting_since": None}),
+        )
+
     def note_waiting(self, stage: StageName, *, now: datetime) -> "RunState":
         """Record that a ``pending`` stage found no capacity, if not recorded already."""
         current = self._expect_pending(stage)

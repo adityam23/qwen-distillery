@@ -3,7 +3,7 @@
 ``state.json`` is the to-do list. On every pass, for each run with an ``active/`` marker:
 
 - a ``pending`` stage whose needs have all succeeded is started: from the cache if its outputs
-  already exist, otherwise on the cheapest node a Backend offers;
+  already exist, otherwise on the cheapest offer within the plan's price cap for the stage;
 - an active attempt whose heartbeat lease has gone stale is declared lost: the stage goes back
   to ``pending`` and restarts from its last checkpoint, or fails after too many losses that
   were not preemptions;
@@ -53,8 +53,6 @@ _ACTIVE: Final = frozenset(s for s in StageStatus if s.is_active)
 
 @dataclass(frozen=True, slots=True)
 class WatcherSettings:
-    image: str
-    """The node image, pinned by digest. It is part of every stage key."""
     poll_interval: timedelta = timedelta(seconds=15)
     max_capacity_wait: timedelta = timedelta(minutes=30)
     """How long a stage waits for capacity before it is marked ``stalled``."""
@@ -73,14 +71,14 @@ class RunWatcher:
         self,
         store: ArtifactStore,
         backend: Backend,
-        settings: WatcherSettings,
+        settings: WatcherSettings | None = None,
         *,
         programs: Mapping[StageKind, StageProgram] | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._store = store
         self._backend = backend
-        self._settings = settings
+        self._settings = settings or WatcherSettings()
         self._programs = programs if programs is not None else default_programs()
         self._clock = clock
         self._active = ActiveRuns(store)
@@ -106,7 +104,7 @@ class RunWatcher:
         self._release_nodes(repo)
         for spec in plan.graph.stages:
             if _is_ready(spec, repo.state()):
-                self._start(repo, spec)
+                self._start(repo, plan, spec)
         self._settle(repo, plan)
 
     def _recover_lost(self, repo: RunRepository) -> None:
@@ -158,13 +156,14 @@ class RunWatcher:
                     lambda s, name=name, a=attempt.attempt_id: s.release_node(name, attempt_id=a)
                 )
 
-    def _start(self, repo: RunRepository, spec: StageSpec) -> None:
-        key = self._stage_key(spec, repo.state())
+    def _start(self, repo: RunRepository, plan: Plan, spec: StageSpec) -> None:
+        key = self._stage_key(plan, spec, repo.state())
         if self._cache.get(key) is not None:
             if _apply(repo, lambda s: s.complete_from_cache(spec.name, stage_key=key)):
                 repo.record_status(spec.name, None, StageStatus.SUCCEEDED)
             return
-        offers = self._backend.offers(spec.resources)
+        cap = plan.placements[spec.name].max_price_per_hour
+        offers = [o for o in self._backend.offers(spec.resources) if o.price_per_hour <= cap]
         if not offers:
             self._wait_for_capacity(repo, spec.name)
             return
@@ -177,7 +176,7 @@ class RunWatcher:
             return
         repo.record_status(spec.name, attempt_id, StageStatus.PROVISIONING)
         tags = NodeTags(run_id=repo.run_id, stage=spec.name, attempt_id=attempt_id)
-        launch = NodeLaunch(image=self._settings.image, command=supervisor_command(tags), tags=tags)
+        launch = NodeLaunch(image=plan.image, command=supervisor_command(tags), tags=tags)
         for offer in offers:
             try:
                 node = self._backend.provision(offer, launch)
@@ -202,7 +201,7 @@ class RunWatcher:
         if _apply(repo, lambda s: s.stall(stage)):
             repo.record_status(stage, None, StageStatus.STALLED)
 
-    def _stage_key(self, spec: StageSpec, state: RunState) -> StageKey:
+    def _stage_key(self, plan: Plan, spec: StageSpec, state: RunState) -> StageKey:
         program = self._programs[spec.kind]
         input_hashes: list[str] = []
         for need in spec.needs:
@@ -216,7 +215,7 @@ class RunWatcher:
             program.params_model.model_validate(spec.params),
             input_hashes,
             program.implementation_version,
-            self._settings.image,
+            plan.image,
         )
 
     def _settle(self, repo: RunRepository, plan: Plan) -> None:

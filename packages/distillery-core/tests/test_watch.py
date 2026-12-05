@@ -31,7 +31,7 @@ from distillery.core.watch import RunWatcher, WatcherSettings
 
 FIRST, SECOND = StageName("first"), StageName("second")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
-SETTINGS = WatcherSettings(image="distillery@sha256:abc", max_capacity_wait=timedelta(minutes=5))
+SETTINGS = WatcherSettings(max_capacity_wait=timedelta(minutes=5))
 
 
 def _offer(offer_id: str = "cpu", price: str = "0.10") -> Offer:
