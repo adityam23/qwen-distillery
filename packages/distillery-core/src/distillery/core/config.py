@@ -20,16 +20,25 @@ from pydantic import (
     SecretStr,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from distillery.core.api.backend import Backend
 from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventName
+from distillery.core.api.mesh import MESH_PROXY_ENV
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.secrets import SECRET_SCHEME, SecretError, SecretProvider, SecretRef
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import Tracker
-from distillery.core.node import STORE_ENV, TRACKER_ENV, NodeEnvironment
+from distillery.core.node import (
+    MESH_AUTH_KEY_ENV,
+    MESH_PROXY,
+    RESERVED_ENV,
+    STORE_ENV,
+    TRACKER_ENV,
+    NodeEnvironment,
+)
 from distillery.core.notify import FilteredNotifier
 from distillery.core.plugins import load_plugin
 from distillery.core.run.plan import StageGraph
@@ -52,6 +61,25 @@ class PluginSection(BaseModel):
         return dict(self.model_extra or {})
 
 
+class MeshSection(BaseModel):
+    """How nodes join the tailnet (ADR-0030)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    auth_key: str
+    """A ``secret://`` reference to the key nodes join with."""
+
+    @field_validator("auth_key")
+    @classmethod
+    def _reference(cls, auth_key: str) -> str:
+        SecretRef.parse(auth_key)
+        return auth_key
+
+
+type Overlay = dict[str, JsonValue]
+"""Settings laid over a plugin section: a key set to ``null`` removes it, ``kind`` stays."""
+
+
 class NodeSection(BaseModel):
     """What stage nodes run and are given."""
 
@@ -59,15 +87,31 @@ class NodeSection(BaseModel):
 
     image: str | None = None
     """The image stage nodes run, pinned by digest."""
-    store: PluginSection | None = None
-    """How nodes reach the store, when that differs from the ``store`` section (for example
-    without the laptop's AWS ``profile``)."""
-    tracker: PluginSection | None = None
-    """How nodes reach the tracker, when that differs from the ``tracker`` section (for example
-    through the node's tailnet proxy)."""
+    mesh: MeshSection | None = None
+    """Set to have nodes join the tailnet, where every plugin on the node sends its requests
+    through the node's tailnet proxy. Only backends whose nodes can join are allowed."""
+    store: Overlay | None = None
+    """Changes to the ``store`` section for nodes, for example ``{profile: null}`` to drop the
+    laptop's AWS profile."""
+    tracker: Overlay | None = None
+    """Changes to the ``tracker`` section for nodes, like ``store``."""
     env: dict[str, str] = Field(default_factory=dict[str, str])
-    """Variables every node gets, such as the store credentials and the tailnet key. Secret
-    values must be ``secret://`` references; nodes get them resolved."""
+    """Variables every node gets, such as the store credentials. Secret values must be
+    ``secret://`` references; nodes get them resolved."""
+
+    @field_validator("store", "tracker")
+    @classmethod
+    def _keeps_kind(cls, overlay: Overlay | None) -> Overlay | None:
+        if overlay is not None and "kind" in overlay:
+            raise ValueError("a node overlay cannot change the plugin kind")
+        return overlay
+
+    @field_validator("env")
+    @classmethod
+    def _unreserved(cls, env: dict[str, str]) -> dict[str, str]:
+        if reserved := sorted(RESERVED_ENV & env.keys()):
+            raise ValueError(f"{', '.join(reserved)} are set by distillery itself")
+        return env
 
 
 class NotifierSection(PluginSection):
@@ -101,6 +145,12 @@ class UserConfig(BaseModel):
     notifiers: list[NotifierSection] = Field(default_factory=list[NotifierSection])
     """Where the watcher sends run events (ADR-0021)."""
 
+    @model_validator(mode="after")
+    def _overlays_have_a_section(self) -> Self:
+        if self.node.tracker is not None and self.tracker is None:
+            raise ValueError("node.tracker changes the tracker section, which is not set")
+        return self
+
     @classmethod
     def load(cls, path: Path | None = None) -> Self:
         return _load(cls, path or default_config_path())
@@ -116,7 +166,15 @@ class UserConfig(BaseModel):
         return cast(ArtifactStore, _build(PluginGroup.STORES, self.store, secrets))
 
     def make_backend(self, secrets: SecretProvider) -> Backend:
-        return cast(Backend, _build(PluginGroup.BACKENDS, self.backend, secrets))
+        """The backend; one whose nodes cannot join the tailnet is refused if ``node.mesh`` is
+        set."""
+        backend = cast(Backend, _build(PluginGroup.BACKENDS, self.backend, secrets))
+        if self.node.mesh is not None and not backend.capabilities.joins_mesh:
+            raise ConfigError(
+                f"node.mesh is set, but nodes of the {self.backend.kind!r} backend cannot join "
+                "the tailnet"
+            )
+        return backend
 
     def make_tracker(self, secrets: SecretProvider) -> Tracker | None:
         """The tracker, if one is configured."""
@@ -136,8 +194,9 @@ class UserConfig(BaseModel):
         ]
 
     def node_environment(self, secrets: SecretProvider) -> NodeEnvironment:
-        """What the watcher passes to every node: the ``node`` section's variables and the
-        node's store and tracker sections, with their ``secret://`` references resolved."""
+        """What the watcher passes to every node: the ``node`` section's variables, the store
+        and tracker sections with the node's overlays and the tailnet key and proxy, with their
+        ``secret://`` references resolved."""
         _refuse_plaintext(dict(self.node.env), BaseModel, "node env")
         env: dict[str, str] = {}
         secret_env: dict[str, SecretStr] = {}
@@ -146,10 +205,13 @@ class UserConfig(BaseModel):
                 secret_env[name] = _secret(secrets, value, f"node env {name}")
             else:
                 env[name] = value
-        secret_env[STORE_ENV] = _node_section(
-            PluginGroup.STORES, self.node.store or self.store, secrets
-        )
-        if tracker := self.node.tracker or self.tracker:
+        if mesh := self.node.mesh:
+            secret_env[MESH_AUTH_KEY_ENV] = _secret(secrets, mesh.auth_key, "node mesh auth_key")
+            env[MESH_PROXY_ENV] = MESH_PROXY
+        store = _overlaid(self.store, self.node.store)
+        secret_env[STORE_ENV] = _node_section(PluginGroup.STORES, store, secrets)
+        if self.tracker is not None:
+            tracker = _overlaid(self.tracker, self.node.tracker)
             secret_env[TRACKER_ENV] = _node_section(PluginGroup.TRACKERS, tracker, secrets)
         return NodeEnvironment(env=env, secret_env=secret_env)
 
@@ -165,6 +227,18 @@ def store_from_env(environ: Mapping[str, str]) -> ArtifactStore:
 def tracker_from_env(environ: Mapping[str, str]) -> Tracker | None:
     """The tracker a node writes to, from ``TRACKER_ENV``; ``None`` if none is configured."""
     return cast(Tracker | None, _plugin_from_env(environ, PluginGroup.TRACKERS, TRACKER_ENV))
+
+
+def _overlaid(section: PluginSection, overlay: Overlay | None) -> PluginSection:
+    """``section`` with ``overlay`` laid over its settings."""
+    if overlay is None:
+        return section
+    settings = {
+        key: value
+        for key, value in (section.settings | overlay).items()
+        if key not in overlay or value is not None
+    }
+    return PluginSection.model_validate({"kind": section.kind, **settings})
 
 
 def _node_section(group: PluginGroup, section: PluginSection, secrets: SecretProvider) -> SecretStr:

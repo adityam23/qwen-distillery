@@ -1,7 +1,7 @@
 """The parts of MLflow's REST API (``/api/2.0/mlflow``) the tracker uses.
 
-The REST API rather than the ``mlflow`` package keeps the node image light and lets the
-tracker's requests, and only those, go through a proxy.
+The REST API rather than the ``mlflow`` package keeps the node image light and sends the
+tracker's requests through the node's tailnet proxy (``mesh_proxy``, ADR-0030).
 """
 
 from collections.abc import Mapping, Sequence
@@ -11,6 +11,7 @@ from typing import Any, Final, Self, cast
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from distillery.core.api import mesh_proxy
 from distillery.trackers.mlflow.settings import MlflowSettings
 
 _PREFIX: Final = "/api/2.0/mlflow"
@@ -50,7 +51,7 @@ class MlflowApi:
         return cls(
             httpx.Client(
                 base_url=settings.url,
-                proxy=settings.proxy_url,
+                proxy=mesh_proxy(),
                 timeout=httpx.Timeout(settings.timeout_seconds),
             )
         )

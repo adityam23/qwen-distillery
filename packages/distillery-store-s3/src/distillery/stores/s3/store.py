@@ -13,6 +13,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from pydantic import BaseModel, ConfigDict, Field
 
+from distillery.core.api.mesh import mesh_proxy
 from distillery.core.api.store import (
     ETag,
     ObjectInfo,
@@ -46,9 +47,6 @@ class S3Settings(BaseModel):
     prefix: str = ""
     """Prepended to every key, so several setups can share one bucket."""
     profile: str | None = None
-    proxy_url: str | None = None
-    """An HTTP proxy for the store's requests only, such as the local `tailscaled` proxy of a
-    node that reaches the store over the tailnet (ADR-0030). Other traffic is not proxied."""
     multipart_threshold_mb: int = Field(default=64, ge=5)
     """Objects at least this large are uploaded in parts of this size. S3 needs at least 5."""
 
@@ -156,7 +154,7 @@ def make_client(settings: S3Settings) -> "S3Client":
         region_name=settings.region,
         config=Config(
             s3={"addressing_style": "path"},
-            proxies=_proxies(settings.proxy_url),
+            proxies=_proxies(mesh_proxy()),
             retries={"mode": "standard"},
             # Every put and get is single-object; checksums the server may not support are off.
             request_checksum_calculation="when_required",

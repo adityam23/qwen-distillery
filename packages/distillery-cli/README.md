@@ -36,18 +36,13 @@ tracker:            # optional; where metrics go
   url: http://mlflow.tailnet.example:5000
 node:
   image: ghcr.io/example/distillery-node@sha256:...
-  store:            # optional; how nodes reach the store, if not as the store section says
-    kind: s3
-    bucket: distillery
-    endpoint_url: http://store.tailnet.example:9000
-  tracker:          # optional; how nodes reach the tracker, if not as the tracker section says
-    kind: mlflow
-    url: http://mlflow.tailnet.example:5000
-    proxy_url: http://localhost:1055
+  mesh:             # optional; nodes join the tailnet with this key
+    auth_key: secret://NODE_TAILNET_KEY
+  store:            # optional; changes to the store section for nodes
+    profile: null   # null removes a setting
   env:              # handed to every node; secret:// values are resolved by the watcher
     AWS_ACCESS_KEY_ID: secret://NODE_STORE_KEY_ID
     AWS_SECRET_ACCESS_KEY: secret://NODE_STORE_SECRET
-    TS_AUTHKEY: secret://NODE_TAILNET_KEY
 notifiers:          # optional; the watcher sends run events to each
   - kind: ntfy
     url: https://ntfy.tailnet.example
@@ -57,7 +52,9 @@ notifiers:          # optional; the watcher sends run events to each
 
 The file never holds secret values. A setting names a secret as `secret://NAME`, and the secret provider resolves it; values that look like credentials are refused. With the `keyring` provider, store a secret with `keyring set distillery NAME`.
 
-The `node` section is what the watcher (`distillery-watcher`) gives each node it starts: the image, the store and tracker sections the node uses (the top-level ones unless `node.store` or `node.tracker` is set), and extra environment variables. The watcher resolves their `secret://` references on its own machine and passes the values in the node's environment, so give nodes credentials of their own with the least access they need.
+The `node` section is what the watcher (`distillery-watcher`) gives each node it starts: the image, the store and tracker sections, and extra environment variables. Nodes use the top-level `store` and `tracker` sections with the settings in `node.store` and `node.tracker` laid over them; a setting set to `null` there is removed, and the plugin `kind` cannot change. The watcher resolves the `secret://` references on its own machine and passes the values in the node's environment, so give nodes credentials of their own with the least access they need.
+
+With `node.mesh`, nodes join the tailnet and every distillery plugin on a node sends its requests through the node's tailnet proxy, so the store and tracker can be tailnet hosts (ADR-0030). It needs a backend whose nodes can join the tailnet, such as `runpod`.
 
 A run file lists the stages of a run:
 

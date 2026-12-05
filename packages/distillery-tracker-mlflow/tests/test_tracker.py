@@ -175,5 +175,5 @@ def test_params_are_flattened_and_truncated() -> None:
 def test_the_mlflow_entry_point_builds_a_tracker() -> None:
     plugin = load_plugin(PluginGroup.TRACKERS, "mlflow")
     assert plugin is PLUGIN
-    tracker = plugin.build({"url": "http://mlflow.test:5000", "proxy_url": "http://localhost:1055"})
+    tracker = plugin.build({"url": "http://mlflow.test:5000"})
     assert isinstance(tracker, MlflowTracker)
