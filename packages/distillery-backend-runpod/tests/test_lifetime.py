@@ -1,10 +1,13 @@
 """The lifetime guard that makes an outlived pod delete itself."""
 
 import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 
+from distillery.backends.runpod import lifetime
 from distillery.backends.runpod.lifetime import guard, main, own_pod_deleter
 from distillery.backends.runpod.rest import RestApi, RunpodApiError
 from distillery.backends.runpod.settings import RunpodSettings
@@ -14,6 +17,13 @@ from distillery.core.api import BackendError
 
 def _python(code: str) -> list[str]:
     return [sys.executable, "-c", code]
+
+
+def _in(seconds: float) -> datetime:
+    return datetime.now(UTC) + timedelta(seconds=seconds)
+
+
+_FOREVER = _python("import time; time.sleep(60)")
 
 
 class _Deleter:
@@ -27,22 +37,34 @@ class _Deleter:
             raise RunpodApiError("DELETE /v2/pods/p: 500")
 
 
-def test_a_command_that_ends_in_time_keeps_its_exit_code() -> None:
+@pytest.mark.parametrize("code", [0, 3])
+def test_a_command_that_ends_in_time_keeps_its_exit_code_and_the_pod_is_deleted(
+    code: int,
+) -> None:
     deleter = _Deleter()
-    assert guard(_python("raise SystemExit(3)"), 30, deleter) == 3
-    assert deleter.calls == 0
+    assert guard(_python(f"raise SystemExit({code})"), _in(30), deleter) == code
+    assert deleter.calls == 1
 
 
 def test_an_outlived_command_is_stopped_and_the_pod_deleted() -> None:
     deleter = _Deleter()
-    assert guard(_python("import time; time.sleep(60)"), 0.2, deleter) == 124
+    assert guard(_FOREVER, _in(0.2), deleter) == 124
+    assert deleter.calls == 1
+
+
+def test_a_restart_past_the_deadline_deletes_the_pod_without_running(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    deleter = _Deleter()
+    command = _python(f"open({str(marker)!r}, 'w')")
+    assert guard(command, _in(-1), deleter) == 124
+    assert not marker.exists()
     assert deleter.calls == 1
 
 
 def test_a_failed_delete_is_retried() -> None:
     deleter = _Deleter(failures=2)
     waits: list[float] = []
-    guard(_python("import time; time.sleep(60)"), 0.2, deleter, retry_every=7, sleep=waits.append)
+    guard(_FOREVER, _in(0.2), deleter, retry_every=7, sleep=waits.append)
     assert deleter.calls == 3
     assert waits == [7, 7]
 
@@ -50,8 +72,7 @@ def test_a_failed_delete_is_retried() -> None:
 def test_the_guard_gives_up_after_its_attempts() -> None:
     deleter = _Deleter(failures=99)
     waits: list[float] = []
-    command = _python("import time; time.sleep(60)")
-    assert guard(command, 0.2, deleter, attempts=3, sleep=waits.append) == 124
+    assert guard(_FOREVER, _in(0.2), deleter, attempts=3, sleep=waits.append) == 124
     assert deleter.calls == 3
     assert len(waits) == 2
 
@@ -79,7 +100,7 @@ def test_transport_errors_are_retried_too() -> None:
         if len(calls) == 1:
             raise httpx.ConnectError("no route")
 
-    guard(_python("import time; time.sleep(60)"), 0.2, delete, sleep=lambda _: None)
+    guard(_python("pass"), _in(30), delete, sleep=lambda _: None)
     assert len(calls) == 2
 
 
@@ -92,17 +113,23 @@ def test_the_guard_needs_the_pod_env(missing: str) -> None:
 
 
 def test_main_runs_the_command_after_the_separator(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("RUNPOD_POD_ID", "p1")
-    monkeypatch.setenv("RUNPOD_API_KEY", "k")
-    assert main(["--seconds", "30", "--", *_python("raise SystemExit(5)")]) == 5
+    deleter = _Deleter()
+
+    def own_pod_deleter(_environ: object) -> _Deleter:
+        return deleter
+
+    monkeypatch.setattr(lifetime, "own_pod_deleter", own_pod_deleter)
+    until = _in(30).isoformat()
+    assert main(["--until", until, "--", *_python("raise SystemExit(5)")]) == 5
+    assert deleter.calls == 1
 
 
 def test_main_refuses_to_run_off_a_pod(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
     with pytest.raises(SystemExit):
-        main(["--seconds", "30", "--", "true"])
+        main(["--until", _in(30).isoformat(), "--", "true"])
 
 
 def test_main_needs_a_command() -> None:
     with pytest.raises(SystemExit):
-        main(["--seconds", "30", "--"])
+        main(["--until", _in(30).isoformat(), "--"])

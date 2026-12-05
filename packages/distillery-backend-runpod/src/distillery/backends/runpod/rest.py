@@ -10,14 +10,18 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from distillery.backends.runpod.settings import RunpodSettings
-from distillery.core.api import BackendError, NoCapacityError
+from distillery.core.api import BackendError, LaunchRejectedError, NoCapacityError
 
 _MAX_PAGES: Final = 100
 _NOT_FOUND: Final = 404
 _UNPLACEABLE: Final = frozenset({400, 403})
-"""Create answers that mean "try the next offer". Runpod gives capacity exhaustion no code of its
-own: it is a ``400`` like a broken cross-field rule, and ``403`` is a GPU pool this account
-cannot use. A rule violation fails on every offer, so it still surfaces as no capacity."""
+"""Create answers that mean "try the next offer", per Runpod's create-pod error table. Capacity
+exhaustion has no code of its own: it is a ``400`` like a broken cross-field rule, and ``403`` is
+a GPU pool this account cannot use. A rule violation fails on every offer, so the watcher reports
+the last ``detail`` when no offer could be placed."""
+_REJECTED: Final = frozenset({401, 402, 409, 413, 422})
+"""Create answers that no other offer will get past until the user acts: a bad key, too little
+balance, a usage tier limit, a request too large, or a body that fails validation."""
 
 
 class RunpodApiError(BackendError):
@@ -154,7 +158,8 @@ class RestApi:
         return _parse(self._client.get("/catalog/gpus", params=params), _Catalog).gpus
 
     def create_pod(self, spec: PodSpec) -> Pod:
-        """Create the pod. Raises ``NoCapacityError`` when Runpod cannot place it."""
+        """Create the pod. Raises ``NoCapacityError`` when Runpod cannot place it and
+        ``LaunchRejectedError`` when no pod can be created until the user acts."""
         body: dict[str, JsonValue] = {
             "name": spec.name,
             "image": spec.image,
@@ -176,6 +181,10 @@ class RestApi:
         response = self._client.post("/pods", json=body)
         if response.status_code in _UNPLACEABLE:
             raise NoCapacityError(f"{spec.gpu_type} in {spec.cloud.value}: {_detail(response)}")
+        if response.status_code in _REJECTED:
+            raise LaunchRejectedError(
+                f"{_request(response)}: {response.status_code} {_detail(response)}"
+            )
         return _parse(response, Pod)
 
     def get_pod(self, pod_id: str) -> Pod | None:

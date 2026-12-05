@@ -72,10 +72,11 @@ class ArtifactStoreContract:
         with pytest.raises(ObjectNotFoundError):
             store.head(f"{prefix}missing")
 
-    def test_head_reports_metadata(self, store: ArtifactStore, prefix: str) -> None:
-        etag = store.put(f"{prefix}a", BytesIO(b"12345"))
+    @pytest.mark.parametrize("body", [b"12345", b""])
+    def test_head_reports_metadata(self, store: ArtifactStore, prefix: str, body: bytes) -> None:
+        etag = store.put(f"{prefix}a", BytesIO(body))
         info = store.head(f"{prefix}a")
-        assert (info.key, info.etag, info.size) == (f"{prefix}a", etag, 5)
+        assert (info.key, info.etag, info.size) == (f"{prefix}a", etag, len(body))
         assert info.last_modified.utcoffset() == UTC.utcoffset(None)
 
     def test_if_none_match_creates_only_once(self, store: ArtifactStore, prefix: str) -> None:

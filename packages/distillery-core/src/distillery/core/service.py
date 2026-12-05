@@ -24,10 +24,6 @@ class AnotherRunActiveError(Exception):
     """v1 runs one run at a time (ADR-0022)."""
 
 
-class NothingToResumeError(Exception):
-    """The run has no stopped, stalled or preempted stage and no stop request."""
-
-
 @dataclass(frozen=True, slots=True)
 class RunView:
     plan: Plan
@@ -85,15 +81,7 @@ class RunService:
         """
         self._refuse_other_active(run_id)
 
-        def reopen(state: RunState) -> RunState:
-            resumable = [n for n, s in state.stages.items() if s.status.is_resumable]
-            if not resumable and not state.stop_requested:
-                raise NothingToResumeError(run_id)
-            for name in resumable:
-                state = state.reopen(name)
-            return state.model_copy(update={"stop_requested": False})
-
-        state = self._repo(run_id).update(reopen)
+        state = self._repo(run_id).update(RunState.resume)
         self._active.add(run_id)
         return state
 

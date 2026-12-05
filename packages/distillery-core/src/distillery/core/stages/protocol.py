@@ -24,6 +24,8 @@ class StageContext(ApiModel):
     inputs: dict[str, Path]
     """Downloaded outputs of each stage this one needs, by stage name."""
     output_dir: Path
+    """Where the stage writes its outputs. It exists and is empty when the stage process starts,
+    so a crashed try leaves nothing behind."""
     checkpoint_dir: Path
     """Where the stage saves checkpoints, one subdirectory per checkpoint."""
     resume_from: Path | None = None

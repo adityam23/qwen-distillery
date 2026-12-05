@@ -8,7 +8,9 @@ heartbeat never waits on them.
 
 Every write to ``state.json`` is a transition on behalf of this attempt. If another actor has
 moved the stage on (for example the watcher declared this node lost), the transition raises
-``StaleAttemptError`` and the supervisor stops its child and gives up.
+``StaleAttemptError`` and the supervisor stops its child and gives up. It also checks on every
+heartbeat and before every checkpoint, so a node that outlives its attempt stops writing to
+the stage within one heartbeat.
 """
 
 import argparse
@@ -16,6 +18,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import shutil
 import tempfile
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -139,6 +142,7 @@ class Supervisor:
         self._clock = clock
         self._exit_reason: StageStatus | None = None
         self._exit_sent = False
+        self._superseded = False
         self._process: asyncio.subprocess.Process | None = None
         self._latest_checkpoint: Path | None = None
         self._background: set[asyncio.Task[None]] = set()
@@ -206,7 +210,7 @@ class Supervisor:
 
         program = self._programs[spec.kind]
         crashes = 0
-        while self._exit_reason is None:
+        while self._exit_reason is None and not self._superseded:
             context = StageContext(
                 params=spec.params,
                 inputs=inputs,
@@ -214,8 +218,10 @@ class Supervisor:
                 checkpoint_dir=self._workdir / "checkpoints",
                 resume_from=self._latest_checkpoint,
             )
+            # A crashed try may have left partial outputs; they must not reach the cache.
+            await asyncio.to_thread(_empty_dir, context.output_dir)
             code = await self._run_child(program, context)
-            if self._exit_reason is not None:
+            if self._exit_reason is not None or self._superseded:
                 break
             if code == 0:
                 await self._move(StageStatus.FINALIZING, expected={StageStatus.RUNNING})
@@ -233,6 +239,8 @@ class Supervisor:
             _log.warning("stage process exited with %s (crash %s)", code, crashes)
             if crashes > self._settings.max_crash_retries:
                 return await self._end(StageStatus.FAILED)
+        if self._exit_reason is None:
+            raise StaleAttemptError(f"{spec.name}/{self._tags.attempt_id} was superseded")
         return await self._end(self._exit_reason)
 
     def _download_inputs(
@@ -277,6 +285,8 @@ class Supervisor:
             _log.warning("ignoring malformed stage message %r", line)
             return
         if isinstance(message, CheckpointSaved):
+            if not await self._still_live(await asyncio.to_thread(self._repo.state)):
+                return
             await asyncio.to_thread(self._checkpoints.save, message.step, message.path)
             self._latest_checkpoint = message.path
         else:
@@ -314,12 +324,25 @@ class Supervisor:
                     self._repo.write_lease, self._tags.stage, self._tags.attempt_id
                 )
                 state = await asyncio.to_thread(self._repo.state)
+                if not await self._still_live(state):
+                    return
                 if state.stop_requested:
                     self.request_exit(StageStatus.STOPPED_USER)
             except Exception:
                 # A store outage must not kill the stage; the lease simply ages.
                 _log.warning("heartbeat failed", exc_info=True)
             await asyncio.sleep(interval)
+
+    async def _still_live(self, state: RunState) -> bool:
+        """Whether this is still the stage's live attempt. If not, the stage process is killed
+        at once, without a checkpoint, and the supervisor gives up."""
+        if state.is_live_attempt(self._tags.stage, self._tags.attempt_id):
+            return True
+        if not self._superseded:
+            _log.warning("attempt %s was superseded; stopping", self._tags.attempt_id)
+            self._superseded = True
+        await self._kill_child()
+        return False
 
     async def _kill_child(self) -> None:
         process = self._process
@@ -341,3 +364,8 @@ class Supervisor:
             ),
         )
         await asyncio.to_thread(self._repo.record_status, tags.stage, tags.attempt_id, to)
+
+
+def _empty_dir(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)

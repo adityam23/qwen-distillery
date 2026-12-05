@@ -41,8 +41,9 @@ class FakeBackend:
     """Thread-safe in-memory Backend.
 
     Offers and their stock are added with ``add_offer``. Nodes start ``RUNNING`` at once and
-    never reach their ``max_lifetime``; ``launches`` keeps what each node was started with, by
-    node id. ``preempt`` simulates the provider reclaiming an interruptible node.
+    never reach their ``deadline``; ``launches`` keeps what each node was started with, by
+    node id. ``preempt`` simulates the provider reclaiming an interruptible node, and
+    ``fail_provision`` a provider that refuses an offer it still lists.
     """
 
     def __init__(
@@ -62,6 +63,7 @@ class FakeBackend:
         self._nodes: dict[str, tuple[NodeHandle, str, NodeStatus]] = {}
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
+        self._provision_errors: dict[str, Exception] = {}
         self.launches: dict[str, NodeLaunch] = {}
 
     @property
@@ -80,6 +82,15 @@ class FakeBackend:
             self._offers[offer.offer_id] = offer
             self._stock[offer.offer_id] = stock
 
+    def fail_provision(self, offer_id: str, error: Exception | None) -> None:
+        """Make provisioning ``offer_id`` raise ``error`` while the offer stays listed in stock,
+        as when the last host is taken between listing and provisioning. ``None`` undoes it."""
+        with self._lock:
+            if error is None:
+                self._provision_errors.pop(offer_id, None)
+            else:
+                self._provision_errors[offer_id] = error
+
     def offers(self, requirement: ResourceRequirement) -> list[Offer]:
         with self._lock:
             matching = [
@@ -93,6 +104,8 @@ class FakeBackend:
         with self._lock:
             if offer.offer_id not in self._offers:
                 raise BackendError(f"unknown offer {offer.offer_id!r}")
+            if offer.offer_id in self._provision_errors:
+                raise self._provision_errors[offer.offer_id]
             if self._stock[offer.offer_id] <= 0:
                 raise NoCapacityError(offer.offer_id)
             self._stock[offer.offer_id] -= 1

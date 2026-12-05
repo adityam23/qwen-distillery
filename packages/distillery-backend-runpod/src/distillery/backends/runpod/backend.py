@@ -144,11 +144,11 @@ def create(settings: RunpodSettings) -> RunpodBackend:
 
 
 def _with_lifetime(launch: NodeLaunch) -> tuple[str, ...]:
-    """The launch command, under the guard that deletes the pod when its lifetime is up."""
-    if launch.max_lifetime is None:
+    """The launch command, under the guard that deletes the pod when the command ends or the
+    deadline passes."""
+    if launch.deadline is None:
         return launch.command
-    seconds = math.ceil(launch.max_lifetime.total_seconds())
-    return (LIFETIME_COMMAND, "--seconds", str(seconds), "--", *launch.command)
+    return (LIFETIME_COMMAND, "--until", launch.deadline.isoformat(), "--", *launch.command)
 
 
 def _fits(gpu: GpuType, requirement: ResourceRequirement) -> bool:

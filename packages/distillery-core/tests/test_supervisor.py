@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -134,9 +135,7 @@ def test_successful_attempt_commits_outputs_and_records_each_status(
         StageStatus.SUCCEEDED,
     ]
     assert all(e.type is EventType.STAGE_STATUS_CHANGED for e in repo.events.read())
-    lease = repo.read_lease(FIRST)
-    assert lease is not None
-    assert lease[0].attempt_id == "a1"
+    assert repo.read_lease(FIRST, AttemptId("a1")) is not None
     manifest = ArtifactCache(store).get(StageKey("k1"))
     assert manifest is not None
     assert [f.path for f in manifest.files] == ["output.json"]
@@ -222,11 +221,15 @@ def test_user_stop_checkpoints_and_a_new_attempt_resumes(
 
 
 class _CrashingProgram:
+    """Writes a file named after the try into ``output_dir``, then crashes, ``crashes`` times
+    (always, if ``None``), then succeeds."""
+
     kind = StageKind.NOOP
     implementation_version = "1"
     params_model: type[BaseModel] = BaseModel
 
-    def __init__(self) -> None:
+    def __init__(self, crashes: int | None = None) -> None:
+        self.crashes = crashes
         self.starts = 0
 
     def estimate_duration(self, params: BaseModel) -> timedelta:
@@ -234,7 +237,14 @@ class _CrashingProgram:
 
     def command(self, context_file: Path) -> list[str]:
         self.starts += 1
-        script = "print('not json'); raise SystemExit(3)"
+        code = 3 if self.crashes is None or self.starts <= self.crashes else 0
+        script = (
+            "import json, pathlib, sys\n"
+            "context = json.loads(pathlib.Path(sys.argv[1]).read_text())\n"
+            f"(pathlib.Path(context['output_dir']) / 'try-{self.starts}').write_text('x')\n"
+            "print('not json')\n"
+            f"raise SystemExit({code})\n"
+        )
         return [sys.executable, "-c", script, str(context_file)]
 
 
@@ -248,6 +258,19 @@ def test_crashes_are_retried_then_fail(
     assert asyncio.run(supervisor.run()) is StageStatus.FAILED
     assert program.starts == 2
     assert repo.state().stage(FIRST).status is StageStatus.FAILED
+
+
+def test_a_retried_stage_commits_only_its_last_try_outputs(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram(crashes=1)
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+    assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
+    manifest = ArtifactCache(store).get(StageKey("k1"))
+    assert manifest is not None
+    assert [f.path for f in manifest.files] == ["try-2"]
 
 
 def test_stop_before_the_stage_starts_ends_without_running_it(
@@ -279,6 +302,32 @@ def test_superseded_attempt_gives_up(
     repo.update(_provisioning(FIRST, "a2", "k1"))
     with pytest.raises(StaleAttemptError):
         asyncio.run(_supervisor(store, tmp_path, attempt="a1").run())
+
+
+def test_an_attempt_superseded_while_running_stops_writing_to_the_stage(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(steps=1000, step_seconds=0.02))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    checkpoints = Checkpoints(store, RUN, FIRST)
+
+    async def supersede_while_running() -> None:
+        task = asyncio.create_task(_supervisor(store, tmp_path).run())
+        await _until_running(repo)
+        repo.update(
+            lambda s: s.requeue_lost(
+                FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=T0
+            )
+        )
+        repo.update(_provisioning(FIRST, "a2", "k1"))
+        with pytest.raises(StaleAttemptError):
+            await task
+
+    asyncio.run(asyncio.wait_for(supersede_while_running(), timeout=10))
+    step = checkpoints.latest()
+    time.sleep(0.2)
+    assert checkpoints.latest() == step
+    assert repo.state().stage(FIRST).status is StageStatus.PROVISIONING
 
 
 def test_cancelling_the_supervisor_kills_the_stage_like_a_preemption(
