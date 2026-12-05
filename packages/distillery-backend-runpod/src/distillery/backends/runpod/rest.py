@@ -49,6 +49,11 @@ class Availability(StrEnum):
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"
 
+    @property
+    def rank(self) -> int:
+        """Higher for more stock."""
+        return tuple(Availability).index(self)
+
 
 class _Reply(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
@@ -104,6 +109,19 @@ class _PodPage(_Reply):
     pagination: _Pagination = _Pagination()
 
 
+class PodShape(BaseModel):
+    """The machine of an on-demand GPU pod: where it runs and what it has."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    cloud: Cloud
+    gpu_type: str
+    gpu_count: int
+    min_vcpus_per_gpu: int
+    min_ram_gb_per_gpu: int
+    disk_gb: int
+
+
 class PodSpec(BaseModel):
     """An on-demand GPU pod to create."""
 
@@ -114,12 +132,7 @@ class PodSpec(BaseModel):
     command: tuple[str, ...]
     """The container command (Docker CMD)."""
     env: Mapping[str, str]
-    cloud: Cloud
-    gpu_type: str
-    gpu_count: int
-    min_vcpus_per_gpu: int
-    min_ram_gb_per_gpu: int
-    disk_gb: int
+    shape: PodShape
     registry: str | None = None
     """The id of the registry credential to pull ``image`` with, if it is private."""
 
@@ -158,20 +171,21 @@ class RestApi:
     def create_pod(self, spec: PodSpec) -> Pod:
         """Create the pod. Raises ``NoCapacityError`` when Runpod cannot place it and
         ``LaunchRejectedError`` when no pod can be created until the user acts."""
+        shape = spec.shape
         body: dict[str, JsonValue] = {
             "name": spec.name,
             "image": spec.image,
             "cmd": list(spec.command),
             "env": dict(spec.env),
-            "cloud": spec.cloud.value,
+            "cloud": shape.cloud.value,
             "gpu": {
-                "id": spec.gpu_type,
-                "count": spec.gpu_count,
-                "minVcpuCountPerGpu": spec.min_vcpus_per_gpu,
-                "minRamPerGpu": spec.min_ram_gb_per_gpu,
+                "id": shape.gpu_type,
+                "count": shape.gpu_count,
+                "minVcpuCountPerGpu": shape.min_vcpus_per_gpu,
+                "minRamPerGpu": shape.min_ram_gb_per_gpu,
             },
             # No volume disk: a stopped pod would keep billing for it (ADR-0027).
-            "disk": spec.disk_gb,
+            "disk": shape.disk_gb,
             "startSsh": False,
         }
         if spec.registry is not None:
@@ -179,7 +193,7 @@ class RestApi:
         response = self._runpod.request("POST", "/pods", json=body)
         if response.status_code in _UNPLACEABLE:
             detail = self._runpod.detail(response)
-            raise NoCapacityError(f"{spec.gpu_type} in {spec.cloud.value}: {detail}")
+            raise NoCapacityError(f"{shape.gpu_type} in {shape.cloud.value}: {detail}")
         if response.status_code in _REJECTED:
             raise LaunchRejectedError(self._runpod.describe(response))
         return self._runpod.parse(response, Pod)

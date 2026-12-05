@@ -67,6 +67,14 @@ def test_offers_are_on_demand_in_stock_cheapest_first_community_before_secure(
     assert all(o.gpu_count == 2 for o in offers)
 
 
+def test_offers_at_the_same_price_put_more_stock_first(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    runpod.catalog["COMMUNITY"][0]["availability"] = "LOW"
+    offers = fake_backend.offers(ResourceRequirement(gpu_count=2))
+    assert [json.loads(o.offer_id)["cloud"] for o in offers[:2]] == ["SECURE", "COMMUNITY"]
+
+
 def test_offers_skip_gpus_that_cannot_hold_the_count(fake_backend: RunpodBackend) -> None:
     single = {o.gpu_type for o in fake_backend.offers(ONE_GPU)}
     double = {o.gpu_type for o in fake_backend.offers(ResourceRequirement(gpu_count=2))}
@@ -78,7 +86,8 @@ def test_offers_ask_the_catalog_for_host_floors_per_gpu(
     fake_backend: RunpodBackend, runpod: FakeRunpod
 ) -> None:
     fake_backend.offers(ResourceRequirement(gpu_count=2, min_vcpus=7, min_memory_gb=33))
-    assert runpod.catalog_queries == [
+    # The clouds are asked at once, so their queries arrive in either order.
+    assert sorted(runpod.catalog_queries, key=lambda q: q["cloud"]) == [
         {
             "include": "AVAILABILITY",
             "product": "POD",
