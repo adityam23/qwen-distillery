@@ -4,6 +4,7 @@ This is the only module of ``distillery.core`` that plugins may import (ADR-0003
 Interfaces and their data models are added here as they are implemented (ADR-0005).
 """
 
+from distillery.core.api._model import FrozenModel
 from distillery.core.api.backend import (
     Backend,
     BackendCapabilities,
@@ -63,6 +64,7 @@ __all__ = [
     "ETag",
     "EventName",
     "EventType",
+    "FrozenModel",
     "LaunchRejectedError",
     "NoCapacityError",
     "NodeHandle",

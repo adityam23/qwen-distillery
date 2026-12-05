@@ -11,10 +11,10 @@ from datetime import datetime
 from pathlib import Path
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore, PreconditionFailedError
-from distillery.core.clock import Clock, system_clock
 from distillery.core.run import layout
 from distillery.core.run.documents import find_document, put_document
 from distillery.core.run.files import FileEntry, download_tree, upload_tree

@@ -1,16 +1,16 @@
 """The ``backend:`` section of the user config for ``kind: runpod``."""
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import Field, SecretStr
+
+from distillery.core.api import FrozenModel
 
 
-class RunpodSettings(BaseModel):
+class RunpodSettings(FrozenModel):
     """How to reach Runpod.
 
     Which offers a run may use (for example Secure Cloud only) is decided per run in the plan,
     not here.
     """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     api_key: SecretStr
     """A reference such as ``secret://RUNPOD_API_KEY``, resolved by the core (ADR-0006)."""

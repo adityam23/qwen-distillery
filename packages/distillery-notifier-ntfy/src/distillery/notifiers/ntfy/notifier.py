@@ -8,11 +8,12 @@ events such as ``stage_running`` with low priority.
 from typing import Final
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from distillery.core.api import (
     EventName,
     EventType,
+    FrozenModel,
     RunEvent,
     StageStatus,
     event_name,
@@ -44,10 +45,8 @@ _NOTABLE: Final = frozenset(
 )
 
 
-class NtfySettings(BaseModel):
+class NtfySettings(FrozenModel):
     """A ``notifiers:`` entry of the user config for ``kind: ntfy``."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     url: str = Field(min_length=1)
     """The ntfy server, such as ``https://ntfy.sh``."""

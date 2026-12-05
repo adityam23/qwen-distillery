@@ -21,10 +21,3 @@ def test_last_modified_comes_from_the_store_clock() -> None:
     clock.advance(timedelta(minutes=3))
     store.put("b", BytesIO(b"x"))
     assert store.head("b").last_modified - store.head("a").last_modified == timedelta(minutes=3)
-
-
-def test_if_match_and_if_none_match_are_exclusive() -> None:
-    store = InMemoryStore()
-    etag = store.put("a", BytesIO(b"x"))
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        store.put("a", BytesIO(b"y"), if_match=etag, if_none_match=True)

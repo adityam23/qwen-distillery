@@ -28,11 +28,11 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from distillery.core.api.backend import NodeTags
+from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import StageRunInfo, Tracker
-from distillery.core.clock import Clock, system_clock
 from distillery.core.config import ConfigError, store_from_env, tracker_from_env
 from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, InputMissingError
 from distillery.core.run.checkpoints import Checkpoints

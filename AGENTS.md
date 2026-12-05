@@ -43,7 +43,7 @@ The artifact store is the single source of truth. Each run has a plan, a `state.
 - On each node, `distillery-supervisor` (`supervisor.py`) restores the latest checkpoint, runs the stage program, writes the heartbeat lease, uploads checkpoints and outputs, and records the attempt's outcome in the state. The node image is built from `images/node/`.
 - Stage kinds are programs resolved in `distillery.core.stages`. The `noop` kind, driven by `distillery selftest`, exercises the whole flow without training.
 
-Plugin interfaces are synchronous. The supervisor and watcher are asyncio and call plugins through `asyncio.to_thread`. Time goes through `distillery.core.clock.Clock` so tests can drive it with `ManualClock`.
+Plugin interfaces are synchronous. The supervisor and watcher are asyncio and call plugins through `asyncio.to_thread`. Time goes through `distillery.core.api.clock.Clock` so tests can drive it with `ManualClock`.
 
 ### Testing
 
@@ -65,7 +65,7 @@ These rules exist because duplication crept in one PR at a time, each copying th
 
 ## Conventions
 
-- Python 3.12 (ADR-0025). Ruff with line length 100, absolute imports only, pyright strict. Pydantic models for config and API types are frozen with `extra="forbid"`.
+- Python 3.12 (ADR-0025). Ruff with line length 100, absolute imports only, pyright strict. Pydantic models for config, settings and params subclass `FrozenModel` (frozen, `extra="forbid"`); API types subclass the strict `ApiModel`.
 - Secrets in config are references such as `secret://NAME`, resolved by the core (ADR-0019). Never log or print a resolved secret.
 - `docs/DECISIONS.md` is a local, gitignored scratch file for decisions not yet recorded in an ADR. Never commit it.
 - Write Markdown prose in full sentences without hard-wrapping paragraphs.

@@ -106,11 +106,6 @@ def test_failed_multipart_upload_is_aborted(stub: Stubber, store: S3Store) -> No
         store.put("big", BytesIO(b"x" * (PART + 1)), if_none_match=True)
 
 
-def test_conditions_are_exclusive(store: S3Store) -> None:
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        store.put("a", BytesIO(b"x"), if_match=ETag('"e"'), if_none_match=True)
-
-
 @pytest.mark.parametrize(
     ("proxy", "proxies"),
     [(None, None), (PROXY, {"http": PROXY, "https": PROXY})],

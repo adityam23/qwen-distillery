@@ -11,8 +11,9 @@ import uuid
 import weakref
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import SecretStr
 
+from distillery.core.api import FrozenModel
 from distillery.core.api.plugin import Plugin
 from distillery.core.node import STORE_ENV, TRACKER_ENV, NodeEnvironment
 from distillery.core.testing.store import InMemoryStore
@@ -24,10 +25,8 @@ RECORDING: Final = "recording"
 _instances: weakref.WeakValueDictionary[str, object] = weakref.WeakValueDictionary()
 
 
-class SharedInstance(BaseModel):
+class SharedInstance(FrozenModel):
     """The section of a ``memory`` store or ``recording`` tracker: which object it names."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     instance: str
 

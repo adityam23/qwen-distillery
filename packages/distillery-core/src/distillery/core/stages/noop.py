@@ -15,8 +15,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Final, TextIO
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
+from distillery.core.api import FrozenModel
 from distillery.core.api.stage import NonSemantic, StageKind
 from distillery.core.stages.protocol import (
     EXIT_RESUMABLE,
@@ -30,9 +31,7 @@ from distillery.core.stages.protocol import (
 _STATE_FILE: Final = "state.json"
 
 
-class NoopParams(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class NoopParams(FrozenModel):
     steps: int = Field(default=10, ge=1)
     checkpoint_every: int = Field(default=5, ge=1)
     step_seconds: Annotated[float, NonSemantic, Field(ge=0)] = 0.0

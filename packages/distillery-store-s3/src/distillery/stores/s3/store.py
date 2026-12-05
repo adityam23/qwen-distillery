@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
+from distillery.core.api import FrozenModel
 from distillery.core.api.mesh import mesh_proxy
 from distillery.core.api.store import (
     ETag,
@@ -31,14 +32,12 @@ _NOT_FOUND: Final = frozenset({"404", "NoSuchKey", "NotFound"})
 _PRECONDITION: Final = frozenset({"412", "PreconditionFailed", "ConditionalRequestConflict"})
 
 
-class S3Settings(BaseModel):
+class S3Settings(FrozenModel):
     """The ``store:`` section of the user config for ``kind: s3``.
 
     Credentials are not settings: they come from the standard AWS sources (environment
     variables, or the named ``profile``).
     """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     bucket: str = Field(min_length=3)
     endpoint_url: str | None = None

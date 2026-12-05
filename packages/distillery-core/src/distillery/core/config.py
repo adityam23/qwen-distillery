@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from distillery.core.api import FrozenModel
 from distillery.core.api.backend import Backend
 from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventName
 from distillery.core.api.mesh import MESH_PROXY_ENV
@@ -61,10 +62,8 @@ class PluginSection(BaseModel):
         return dict(self.model_extra or {})
 
 
-class MeshSection(BaseModel):
+class MeshSection(FrozenModel):
     """How nodes join the tailnet (ADR-0030)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     auth_key: str
     """A ``secret://`` reference to the key nodes join with."""
@@ -80,10 +79,8 @@ type Overlay = dict[str, JsonValue]
 """Settings laid over a plugin section: a key set to ``null`` removes it, ``kind`` stays."""
 
 
-class NodeSection(BaseModel):
+class NodeSection(FrozenModel):
     """What stage nodes run and are given."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     image: str | None = None
     """The image stage nodes run, pinned by digest."""
@@ -132,9 +129,7 @@ class NotifierSection(PluginSection):
         return events
 
 
-class UserConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class UserConfig(FrozenModel):
     secrets: PluginSection = PluginSection(kind="keyring")
     """Where ``secret://`` references are resolved; the OS keyring unless set (ADR-0019)."""
     store: PluginSection

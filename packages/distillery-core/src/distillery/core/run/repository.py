@@ -18,6 +18,7 @@ from io import BytesIO
 from pydantic import BaseModel, Field
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.events import RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.store import (
@@ -26,7 +27,6 @@ from distillery.core.api.store import (
     ObjectNotFoundError,
     PreconditionFailedError,
 )
-from distillery.core.clock import Clock, system_clock
 from distillery.core.run import events
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.documents import find_document, get_document, put_document
