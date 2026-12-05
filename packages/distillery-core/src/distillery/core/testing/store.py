@@ -69,12 +69,10 @@ class InMemoryStore:
         for key, obj in snapshot:
             yield self._info(key, obj)
 
-    def delete(self, key: str, *, if_match: ETag | None = None) -> None:
+    def delete(self, *keys: str) -> None:
         with self._lock:
-            current = self._objects.get(key)
-            if if_match is not None and (current is None or current.etag != if_match):
-                raise PreconditionFailedError(key)
-            self._objects.pop(key, None)
+            for key in keys:
+                self._objects.pop(key, None)
 
     def _find(self, key: str) -> _Object:
         with self._lock:

@@ -1,3 +1,4 @@
+import hashlib
 from io import BytesIO
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pytest
 from distillery.core.api import RunId, StageKey, StageKind, StageName
 from distillery.core.run import ArtifactCache, ArtifactManifest, Checkpoints, Plan, RunState
 from distillery.core.run.artifacts import InputMissingError
-from distillery.core.run.files import download_tree
+from distillery.core.run.files import download_tree, upload_tree
 from distillery.core.run.layout import RunLayout
 from distillery.core.testing import FIRST, InMemoryStore
 
@@ -94,3 +95,12 @@ def test_checkpoints_keep_only_the_latest(tmp_path: Path) -> None:
     ]
     assert checkpoints.download_latest(tmp_path / "got") == 4
     assert (tmp_path / "got" / "state.json").read_text() == "4"
+
+
+def test_uploaded_files_are_hashed_and_sized_from_what_the_store_read(tmp_path: Path) -> None:
+    store = InMemoryStore()
+    body = bytes(range(256)) * 40_000  # larger than the reader's buffer
+    (tmp_path / "big.bin").write_bytes(body)
+    (entry,) = upload_tree(store, tmp_path, "p/")
+    assert (entry.size, entry.sha256) == (len(body), hashlib.sha256(body).hexdigest())
+    assert store.get("p/big.bin")[0].read() == body

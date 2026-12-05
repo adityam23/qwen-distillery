@@ -34,7 +34,7 @@ class ObjectNotFoundError(StoreError):
 
 
 class PreconditionFailedError(StoreError):
-    """A conditional write or delete lost: the object changed, exists, or is missing."""
+    """A conditional write lost: the object changed, exists, or is missing."""
 
 
 class ArtifactStore(Protocol):
@@ -68,7 +68,7 @@ class ArtifactStore(Protocol):
         """Yield every object whose key starts with ``prefix``, in key order."""
         ...
 
-    def delete(self, key: str, *, if_match: ETag | None = None) -> None:
-        """Delete ``key``. Deleting a missing key is a no-op unless ``if_match`` is given,
-        in which case a missing or changed object raises ``PreconditionFailedError``."""
+    def delete(self, *keys: str) -> None:
+        """Delete every key in ``keys``, in as few requests as the store allows. A missing key
+        is skipped."""
         ...
