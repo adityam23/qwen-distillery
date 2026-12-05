@@ -9,7 +9,6 @@ from distillery.core.run.log import AppendLog
 from distillery.core.run.orphans import find_orphans, terminate_orphans
 from distillery.core.run.plan import Plan, StageGraph, StagePlacement, StageSpec
 from distillery.core.run.repository import (
-    Lease,
     RunExistsError,
     RunNotFoundError,
     RunRepository,
@@ -18,6 +17,7 @@ from distillery.core.run.repository import (
 from distillery.core.run.stage_key import semantic_params, stage_key
 from distillery.core.run.state import (
     Attempt,
+    NothingToResumeError,
     RunState,
     StageState,
     StaleAttemptError,
@@ -34,8 +34,8 @@ __all__ = [
     "CostBasis",
     "CostCategory",
     "FileEntry",
-    "Lease",
     "LedgerEntry",
+    "NothingToResumeError",
     "Plan",
     "RunExistsError",
     "RunNotFoundError",

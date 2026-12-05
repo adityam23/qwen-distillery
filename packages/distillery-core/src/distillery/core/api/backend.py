@@ -4,7 +4,7 @@ Every implementation must pass the conformance suite in
 ``distillery.core.testing.contracts.backend``.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
@@ -70,9 +70,10 @@ class NodeLaunch(ApiModel):
     """Environment variables that hold secrets. The node gets them like ``env``; they are
     masked wherever the launch is printed or logged. In M1 the watcher hands nodes their
     secrets this way; the run identity of ADR-0019 replaces it."""
-    max_lifetime: timedelta | None = None
-    """How long the node may live. The backend ends the node after this time even when no
-    watcher is left to terminate it, so a lost watcher cannot leave it billing."""
+    deadline: datetime | None = None
+    """When the node must be gone. The backend ends the node at this time even when no
+    watcher is left to terminate it, so a lost watcher cannot leave it billing. It is a fixed
+    time, not a duration, so a node that restarts cannot extend it."""
     tags: NodeTags
 
 
@@ -102,7 +103,14 @@ class BackendError(Exception):
 
 
 class NoCapacityError(BackendError):
-    """The offer has no stock left."""
+    """This offer cannot be placed now, for example because its stock ran out. Another offer
+    may still be placed."""
+
+
+class LaunchRejectedError(BackendError):
+    """The provider refused the launch itself, not just the offer: no other offer can be
+    placed and retrying will not help until the user acts, for example by adding balance or
+    fixing an invalid request."""
 
 
 class Backend(Protocol):
@@ -119,8 +127,11 @@ class Backend(Protocol):
         ...
 
     def provision(self, offer: Offer, launch: NodeLaunch) -> NodeHandle:
-        """Start a node for ``offer``, ended by the backend after ``launch.max_lifetime``.
-        Raises ``NoCapacityError`` if it is out of stock."""
+        """Start a node for ``offer``, ended by the backend at ``launch.deadline``.
+
+        Raises ``NoCapacityError`` if this offer cannot be placed now, ``LaunchRejectedError``
+        if no offer can be placed until the user acts. Any other error is taken as one that
+        may pass, and the launch is tried again later."""
         ...
 
     def status(self, node: NodeHandle) -> NodeStatus:

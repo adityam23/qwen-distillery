@@ -1,10 +1,14 @@
-"""The lifetime guard: a pod that outlives its budget deletes itself.
+"""The lifetime guard: a pod deletes itself when its node command ends or its deadline passes.
 
-``provision`` wraps the node command as ``distillery-runpod-lifetime --seconds N -- <command>``
-when the launch has a ``max_lifetime``. The guard runs the command and forwards termination
-signals to it. If the command is still running after ``N`` seconds, the guard stops it and
-deletes its own pod with the pod-scoped ``RUNPOD_API_KEY`` Runpod injects into every pod, so a
-pod whose watcher is gone stops billing on its own.
+``provision`` wraps the node command as ``distillery-runpod-lifetime --until T -- <command>``
+when the launch has a ``deadline``. The guard runs the command and forwards termination signals
+to it. When the command exits, or is still running at ``T`` and is stopped, the guard deletes
+its own pod with the pod-scoped ``RUNPOD_API_KEY`` Runpod injects into every pod, so a pod whose
+watcher is gone stops billing on its own.
+
+Runpod restarts a pod's container whenever it exits, even with code 0 (checked live on
+2026-12-05). A node runs one attempt only, so its pod is deleted rather than left to restart,
+and ``T`` is a fixed time so a restart cannot extend it.
 """
 
 import argparse
@@ -14,6 +18,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from types import FrameType
 from typing import Final
 
@@ -28,32 +33,40 @@ POD_ID_ENV: Final = "RUNPOD_POD_ID"
 API_KEY_ENV: Final = "RUNPOD_API_KEY"
 _STOP_GRACE_SECONDS: Final = 30
 _EXPIRED: Final = 124
-"""The exit code of a guard whose pod could not be deleted, as ``timeout(1)`` uses."""
+"""The exit code when the deadline passed before the command ended, as ``timeout(1)`` uses."""
 
 _log = logging.getLogger(__name__)
 
 
 def guard(
     command: Sequence[str],
-    seconds: float,
+    deadline: datetime,
     delete_pod: Callable[[], None],
     *,
     retry_every: float = 60,
     attempts: int = 10,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
-    """Run ``command``; when it outlives ``seconds``, stop it and call ``delete_pod`` until it
-    succeeds or ``attempts`` run out. The command's exit code, or ``124`` if the pod is still
-    there."""
+    """Run ``command`` until it exits or ``deadline`` passes, then call ``delete_pod`` until it
+    succeeds or ``attempts`` run out. The command's exit code, or ``124`` if the deadline
+    passed first. Past the deadline, the command is not started at all."""
+    code = _run_until(command, (deadline - datetime.now(UTC)).total_seconds())
+    _delete(delete_pod, retry_every=retry_every, attempts=attempts, sleep=sleep)
+    return code
+
+
+def _run_until(command: Sequence[str], seconds: float) -> int:
+    if seconds <= 0:
+        _log.warning("the deadline has passed: deleting the pod without running the node")
+        return _EXPIRED
     child = subprocess.Popen(command)
     forward = _forward_to(child)
     previous = {sig: signal.signal(sig, forward) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         return child.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
-        _log.warning("lifetime of %ss is up: stopping the node and deleting its pod", seconds)
+        _log.warning("the deadline has passed: stopping the node")
         _stop(child)
-        _delete(delete_pod, retry_every=retry_every, attempts=attempts, sleep=sleep)
         return _EXPIRED
     finally:
         for sig, handler in previous.items():
@@ -79,7 +92,7 @@ def own_pod_deleter(
 def main(argv: Sequence[str] | None = None) -> int:
     """The ``distillery-runpod-lifetime`` console script."""
     parser = argparse.ArgumentParser(prog=LIFETIME_COMMAND, description=__doc__)
-    parser.add_argument("--seconds", type=float, required=True)
+    parser.add_argument("--until", type=datetime.fromisoformat, required=True)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     command: list[str] = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -90,7 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         delete_pod = own_pod_deleter(os.environ)
     except BackendError as error:
         parser.error(str(error))
-    return guard(command, args.seconds, delete_pod)
+    return guard(command, args.until, delete_pod)
 
 
 def _forward_to(child: subprocess.Popen[bytes]) -> Callable[[int, FrameType | None], None]:

@@ -1,7 +1,7 @@
 """RunpodBackend against the in-process Runpod stand-in of ``runpod.testing``."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -15,6 +15,7 @@ from distillery.backends.runpod.testing import FakeRunpod
 from distillery.core.api import (
     AttemptId,
     Backend,
+    LaunchRejectedError,
     NoCapacityError,
     NodeLaunch,
     NodeStatus,
@@ -34,6 +35,7 @@ LAUNCH = NodeLaunch(
     tags=TAGS,
 )
 ONE_GPU = ResourceRequirement(gpu_count=1)
+DEADLINE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
 
 class TestRunpodContract(BackendContract):
@@ -205,14 +207,25 @@ def test_http_errors_raise_runpod_api_errors(
         fake_backend.nodes()
 
 
-@pytest.mark.parametrize("status", [402, 409, 422])
-def test_account_and_request_errors_are_not_capacity(
+@pytest.mark.parametrize("status", [401, 402, 409, 413, 422])
+def test_account_and_request_errors_reject_the_launch(
     fake_backend: RunpodBackend, runpod: FakeRunpod, status: int
 ) -> None:
     offer = fake_backend.offers(ONE_GPU)[0]
     runpod.failure = status
-    with pytest.raises(RunpodApiError, match=f"POST /v2/pods: {status} upstream trouble"):
+    with pytest.raises(LaunchRejectedError, match=f"POST /v2/pods: {status} upstream trouble"):
         fake_backend.provision(offer, LAUNCH)
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_passing_errors_are_neither_capacity_nor_rejection(
+    fake_backend: RunpodBackend, runpod: FakeRunpod, status: int
+) -> None:
+    offer = fake_backend.offers(ONE_GPU)[0]
+    runpod.failure = status
+    with pytest.raises(RunpodApiError) as raised:
+        fake_backend.provision(offer, LAUNCH)
+    assert not isinstance(raised.value, LaunchRejectedError | NoCapacityError)
 
 
 @pytest.mark.parametrize(
@@ -245,10 +258,10 @@ def test_provision_passes_secrets_in_the_env_and_guards_the_lifetime(
     launch = LAUNCH.model_copy(
         update={
             "secret_env": {"AWS_SECRET_ACCESS_KEY": SecretStr("s3cret")},
-            "max_lifetime": timedelta(hours=1, seconds=0.5),
+            "deadline": DEADLINE,
         }
     )
     fake_backend.provision(fake_backend.offers(ONE_GPU)[0], launch)
     (body,) = runpod.created
     assert body["env"] == {"DISTILLERY_BOOTSTRAP": "x", "AWS_SECRET_ACCESS_KEY": "s3cret"}
-    assert body["cmd"] == [LIFETIME_COMMAND, "--seconds", "3601", "--", *LAUNCH.command]
+    assert body["cmd"] == [LIFETIME_COMMAND, "--until", DEADLINE.isoformat(), "--", *LAUNCH.command]

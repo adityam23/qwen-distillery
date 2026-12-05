@@ -27,10 +27,12 @@ from typing import Final
 
 from distillery.core.api.backend import (
     Backend,
+    LaunchRejectedError,
     NoCapacityError,
     NodeLaunch,
     NodeStatus,
     NodeTags,
+    Offer,
 )
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
@@ -62,6 +64,13 @@ _RUN_ENDED: Final = {
 
 
 @dataclass(frozen=True, slots=True)
+class _LaunchFailure:
+    reason: str
+    rejected: bool
+    """No offer can be placed until the user acts, so the stage stalls at once."""
+
+
+@dataclass(frozen=True, slots=True)
 class WatcherSettings:
     poll_interval: timedelta = timedelta(seconds=15)
     max_capacity_wait: timedelta = timedelta(minutes=30)
@@ -75,8 +84,8 @@ class WatcherSettings:
     """How often a stage is restarted after losing a node for a reason other than
     preemption, before it fails. Preemptions are always restarted."""
     lifetime_reserve: timedelta = timedelta(hours=1)
-    """Added to a stage's estimated duration to give its node's maximum lifetime, after which
-    the backend ends the node even if no watcher is left."""
+    """Added to a stage's estimated duration to give its node's deadline, at which the backend
+    ends the node even if no watcher is left."""
 
 
 class RunWatcher:
@@ -137,9 +146,9 @@ class RunWatcher:
         self, repo: RunRepository, name: StageName, stage: StageState, attempt: Attempt
     ) -> None:
         now = self._clock()
-        lease = repo.read_lease(name)
-        if lease is not None and lease[0].attempt_id == attempt.attempt_id:
-            silent_for, limit = now - lease[1], self._settings.lost_after
+        renewed = repo.read_lease(name, attempt.attempt_id)
+        if renewed is not None:
+            silent_for, limit = now - renewed, self._settings.lost_after
         else:
             silent_for, limit = now - attempt.started_at, self._settings.boot_timeout
         if silent_for <= limit:
@@ -190,7 +199,7 @@ class RunWatcher:
         cap = plan.placements[spec.name].max_price_per_hour
         offers = [o for o in self._backend.offers(spec.resources) if o.price_per_hour <= cap]
         if not offers:
-            self._wait_for_capacity(repo, spec.name)
+            self._wait_for_capacity(repo, spec.name, f"no offer at or below {cap}/h")
             return
         attempt_id = AttemptId(secrets.token_hex(6))
         now = self._clock()
@@ -207,33 +216,62 @@ class RunWatcher:
             command=supervisor_command(tags),
             env=dict(node_environment.env),
             secret_env=dict(node_environment.secret_env),
-            max_lifetime=plan.placements[spec.name].estimated_duration
+            deadline=now
+            + plan.placements[spec.name].estimated_duration
             + self._settings.lifetime_reserve,
             tags=tags,
         )
+        failure = self._provision(repo, spec.name, attempt_id, offers, launch)
+        if failure is None:
+            return
+        repo.update(lambda s: s.retract_attempt(spec.name, attempt_id=attempt_id, now=now))
+        repo.record_status(spec.name, attempt_id, StageStatus.PENDING, message=failure.reason)
+        if failure.rejected:
+            self._stall(repo, spec.name, failure.reason)
+        else:
+            self._wait_for_capacity(repo, spec.name, failure.reason)
+
+    def _provision(
+        self,
+        repo: RunRepository,
+        stage: StageName,
+        attempt_id: AttemptId,
+        offers: Sequence[Offer],
+        launch: NodeLaunch,
+    ) -> _LaunchFailure | None:
+        """Start a node on the first offer that can be placed and record it on the attempt.
+        ``None`` once a node runs, otherwise why none could be started."""
+        reason = ""
         for offer in offers:
             try:
                 node = self._backend.provision(offer, launch)
-            except NoCapacityError:
-                _log.info("offer %s ran out of stock, trying the next", offer.offer_id)
+            except NoCapacityError as error:
+                _log.info("offer %s cannot be placed, trying the next: %s", offer.offer_id, error)
+                reason = f"no offer could be placed; the last said: {error}"
                 continue
-            repo.update(
-                lambda s, node=node: s.with_node(spec.name, attempt_id=attempt_id, node=node)
-            )
-            return
-        repo.update(lambda s: s.retract_attempt(spec.name, attempt_id=attempt_id, now=now))
-        repo.record_status(spec.name, attempt_id, StageStatus.PENDING)
-        self._wait_for_capacity(repo, spec.name)
+            except LaunchRejectedError as error:
+                return _LaunchFailure(f"the backend rejected the launch: {error}", rejected=True)
+            except Exception as error:
+                # A failure that may pass, such as a timeout or a server error. Nothing is
+                # counted against the stage: the attempt is retracted and the next pass tries
+                # again. A node the backend started anyway is left to the orphan sweep.
+                _log.exception("provisioning %s/%s failed", repo.run_id, stage)
+                return _LaunchFailure(f"provisioning failed: {error}", rejected=False)
+            repo.update(lambda s, node=node: s.with_node(stage, attempt_id=attempt_id, node=node))
+            return None
+        return _LaunchFailure(reason, rejected=False)
 
-    def _wait_for_capacity(self, repo: RunRepository, stage: StageName) -> None:
+    def _wait_for_capacity(self, repo: RunRepository, stage: StageName, reason: str) -> None:
         now = self._clock()
         state = repo.update(lambda s: s.note_waiting(stage, now=now))
         waiting_since = state.stage(stage).waiting_since
         assert waiting_since is not None
-        if now - waiting_since < self._settings.max_capacity_wait:
-            return
+        if now - waiting_since >= self._settings.max_capacity_wait:
+            self._stall(repo, stage, f"no node for {now - waiting_since}: {reason}")
+
+    def _stall(self, repo: RunRepository, stage: StageName, reason: str) -> None:
         if _apply(repo, lambda s: s.stall(stage)):
-            repo.record_status(stage, None, StageStatus.STALLED)
+            repo.record_status(stage, None, StageStatus.STALLED, message=reason)
 
     def _stage_key(self, plan: Plan, spec: StageSpec, state: RunState) -> StageKey:
         program = self._programs[spec.kind]
@@ -271,11 +309,14 @@ class RunWatcher:
             outcome = RunOutcome.FAILED
         else:
             outcome = RunOutcome.STOPPED
-        repo.events.append(
-            RunEvent(time=self._clock(), type=_RUN_ENDED[outcome], run_id=repo.run_id)
-        )
+        if _apply(repo, lambda s: s.settle(outcome)):
+            repo.events.append(
+                RunEvent(time=self._clock(), type=_RUN_ENDED[outcome], run_id=repo.run_id)
+            )
+            end_run(self._tracker, repo.run_id, outcome)
+        # Last, so a pass that fails before this point settles the run again, and the state
+        # makes that repeat announce nothing twice.
         self._active.remove(repo.run_id)
-        end_run(self._tracker, repo.run_id, outcome)
 
 
 def _apply(repo: RunRepository, change: Callable[[RunState], RunState]) -> bool:

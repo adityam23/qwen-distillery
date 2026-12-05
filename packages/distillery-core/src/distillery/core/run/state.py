@@ -8,11 +8,16 @@ from distillery.core.api._model import ApiModel
 from distillery.core.api.backend import NodeHandle
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import StageStatus
+from distillery.core.api.tracker import RunOutcome
 from distillery.core.run.plan import Plan
 
 
 class UnknownStageError(KeyError):
     """The run has no stage of that name."""
+
+
+class NothingToResumeError(Exception):
+    """The run has no stage that ``resume`` can continue."""
 
 
 class StaleAttemptError(Exception):
@@ -53,6 +58,8 @@ class RunState(ApiModel):
     run_id: RunId
     stages: dict[StageName, StageState]
     stop_requested: bool = False
+    outcome: RunOutcome | None = None
+    """How the run ended, once the watcher has settled it; cleared by ``resume``."""
 
     @classmethod
     def for_plan(cls, plan: Plan) -> "RunState":
@@ -97,6 +104,12 @@ class RunState(ApiModel):
                 update={"status": to, "attempts": (*current.attempts[:-1], attempt)}
             ),
         )
+
+    def is_live_attempt(self, stage: StageName, attempt_id: AttemptId) -> bool:
+        """Whether ``attempt_id`` is the stage's current attempt and the stage is active."""
+        current = self.stage(stage)
+        attempt = current.current_attempt
+        return attempt is not None and attempt.attempt_id == attempt_id and current.status.is_active
 
     def start_attempt(
         self, stage: StageName, *, attempt_id: AttemptId, stage_key: StageKey, now: datetime
@@ -160,10 +173,10 @@ class RunState(ApiModel):
     ) -> "RunState":
         """End the current attempt, whose node was lost, as ``outcome`` and put the stage back
         to ``pending``, so it starts again from its last checkpoint."""
-        current = self.stage(stage)
-        attempt = current.current_attempt
-        if attempt is None or attempt.attempt_id != attempt_id or not current.status.is_active:
+        if not self.is_live_attempt(stage, attempt_id):
             raise StaleAttemptError(f"{stage}/{attempt_id} is not an active attempt")
+        current = self.stage(stage)
+        attempt = current.attempts[-1]
         ended = attempt.model_copy(update={"ended_at": now, "outcome": outcome})
         return self.with_stage(
             stage,
@@ -172,15 +185,29 @@ class RunState(ApiModel):
             ),
         )
 
-    def reopen(self, stage: StageName) -> "RunState":
-        """Put a resumable stage (stopped, stalled or preempted) back to ``pending``."""
-        current = self.stage(stage)
-        if not current.status.is_resumable:
-            raise StaleAttemptError(f"{stage} is {current.status}, which cannot be resumed")
-        return self.with_stage(
-            stage,
-            current.model_copy(update={"status": StageStatus.PENDING, "waiting_since": None}),
-        )
+    def resume(self) -> "RunState":
+        """Put every resumable stage (stopped, stalled or preempted) back to ``pending`` and
+        withdraw the stop request. Every pending stage starts its wait for capacity afresh,
+        so time spent stopped never counts towards stalling.
+
+        Raises ``NothingToResumeError`` if no stage is resumable and no stop was requested.
+        """
+        if not self.stop_requested and not any(s.status.is_resumable for s in self.stages.values()):
+            raise NothingToResumeError(self.run_id)
+        stages = {
+            name: stage.model_copy(update={"status": StageStatus.PENDING, "waiting_since": None})
+            if stage.status.is_resumable or stage.status is StageStatus.PENDING
+            else stage
+            for name, stage in self.stages.items()
+        }
+        return self.model_copy(update={"stages": stages, "stop_requested": False, "outcome": None})
+
+    def settle(self, outcome: RunOutcome) -> "RunState":
+        """Record how the run ended. Raises ``StaleAttemptError`` if it was settled already, so
+        only the first watcher to settle it announces the end."""
+        if self.outcome is not None:
+            raise StaleAttemptError(f"{self.run_id} already ended {self.outcome}")
+        return self.model_copy(update={"outcome": outcome})
 
     def note_waiting(self, stage: StageName, *, now: datetime) -> "RunState":
         """Record that a ``pending`` stage found no capacity, if not recorded already."""

@@ -11,6 +11,7 @@ from distillery.core.api import (
     NodeTags,
     RunEvent,
     RunId,
+    RunOutcome,
     StageKey,
     StageName,
     StageStatus,
@@ -22,6 +23,7 @@ from distillery.core.run import (
     CostBasis,
     CostCategory,
     LedgerEntry,
+    NothingToResumeError,
     Plan,
     RunExistsError,
     RunNotFoundError,
@@ -35,7 +37,7 @@ from distillery.core.run import (
 )
 from distillery.core.testing import InMemoryStore, ManualClock
 
-FIRST = StageName("first")
+FIRST, SECOND = StageName("first"), StageName("second")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -74,12 +76,21 @@ def test_create_writes_plan_and_pending_state(repo: RunRepository, plan: Plan) -
     assert state.stage(FIRST).current_attempt is None
 
 
+@pytest.mark.parametrize("written", ["plan", "plan and state"])
 def test_create_is_safe_to_repeat_after_a_partial_write(
-    repo: RunRepository, store: InMemoryStore, plan: Plan
+    repo: RunRepository, store: InMemoryStore, plan: Plan, written: str
 ) -> None:
     repo.create(plan)
-    store.delete("runs/r1/state.json")
+    ActiveRuns(store).remove(plan.run_id)
+    if written == "plan":
+        store.delete("runs/r1/state.json")
     repo.create(plan)
+    assert ActiveRuns(store).list() == [plan.run_id]
+
+
+def test_create_refuses_a_run_that_has_moved_on(repo: RunRepository, plan: Plan) -> None:
+    repo.create(plan)
+    repo.update(claim)
     with pytest.raises(RunExistsError):
         repo.create(plan)
 
@@ -270,3 +281,28 @@ def test_create_marks_the_run_active(store: InMemoryStore, plan: Plan) -> None:
     assert active.list() == [plan.run_id]
     active.remove(plan.run_id)
     assert active.list() == []
+
+
+def test_resume_restarts_every_wait_for_capacity(plan: Plan) -> None:
+    waiting = StageState(waiting_since=T0)
+    state = RunState.for_plan(plan).with_stage(FIRST, waiting)
+    state = state.model_copy(update={"stop_requested": True}).settle(RunOutcome.STOPPED)
+    stalled = StageState(status=StageStatus.STALLED, waiting_since=T0)
+
+    resumed = state.with_stage(SECOND, stalled).resume()
+    assert (resumed.stop_requested, resumed.outcome) == (False, None)
+    assert {name: (s.status, s.waiting_since) for name, s in resumed.stages.items()} == {
+        FIRST: (StageStatus.PENDING, None),
+        SECOND: (StageStatus.PENDING, None),
+    }
+
+
+def test_resume_leaves_finished_stages_and_refuses_a_finished_run(plan: Plan) -> None:
+    done = StageState(status=StageStatus.SUCCEEDED)
+    state = RunState.for_plan(plan).with_stage(FIRST, done)
+    stopped = state.with_stage(SECOND, StageState(status=StageStatus.STOPPED_USER))
+    assert stopped.resume().stage(FIRST) == done
+
+    finished = state.with_stage(SECOND, done)
+    with pytest.raises(NothingToResumeError):
+        finished.resume()

@@ -9,9 +9,9 @@ from pydantic import SecretStr
 from distillery.core.api import (
     AttemptId,
     EventType,
+    LaunchRejectedError,
     NoCapacityError,
     NodeHandle,
-    NodeLaunch,
     NodeStatus,
     Offer,
     RunId,
@@ -83,6 +83,9 @@ class _Env:
         self.watcher.check_once()
         assert self.launcher.wait(self.node(stage)) is StageStatus.SUCCEEDED
 
+    def stage_messages(self, stage: StageName) -> list[str]:
+        return [e.message for e in self.repo.events.read() if e.stage == stage]
+
     def run_events(self, run_id: RunId | None = None) -> list[EventType]:
         repo = self.repo if run_id is None else RunRepository(self.store, run_id)
         return [e.type for e in repo.events.read() if e.stage is None]
@@ -105,6 +108,22 @@ def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
     assert env.run_events() == [EventType.RUN_SUCCEEDED]
     assert ActiveRuns(env.store).list() == []
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.SUCCEEDED)]
+
+
+def test_a_run_is_announced_ended_once_when_settling_is_repeated(
+    tmp_path: Path, plan: Plan
+) -> None:
+    env = _Env(tmp_path, plan)
+    env.run_stage(FIRST)
+    env.run_stage(SECOND)
+    env.watcher.check_once()
+    ActiveRuns(env.store).add(plan.run_id)  # as if removing the marker had failed
+
+    env.watcher.check_once()
+    assert env.repo.state().outcome is RunOutcome.SUCCEEDED
+    assert env.run_events() == [EventType.RUN_SUCCEEDED]
+    assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.SUCCEEDED)]
+    assert ActiveRuns(env.store).list() == []
 
 
 def test_a_second_run_of_the_same_plan_comes_from_the_cache(tmp_path: Path, plan: Plan) -> None:
@@ -138,20 +157,7 @@ def test_no_capacity_waits_then_stalls(tmp_path: Path, plan: Plan) -> None:
     assert ActiveRuns(env.store).list() == []
 
 
-class _RacedBackend(FakeBackend):
-    """Lists offers whose stock another customer takes before we provision."""
-
-    def __init__(self, taken: set[str], launcher: InProcessLauncher) -> None:
-        super().__init__(launcher=launcher)
-        self._taken = taken
-
-    def provision(self, offer: Offer, launch: NodeLaunch) -> NodeHandle:
-        if offer.offer_id in self._taken:
-            raise NoCapacityError(offer.offer_id)
-        return super().provision(offer, launch)
-
-
-def test_nodes_get_the_node_environment_and_a_lifetime(tmp_path: Path, plan: Plan) -> None:
+def test_nodes_get_the_node_environment_and_a_deadline(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan, nodes_run=False)
     environment = NodeEnvironment(env={"REGION": "eu"}, secret_env={"KEY": SecretStr("k")})
     env.watcher = RunWatcher(
@@ -163,30 +169,58 @@ def test_nodes_get_the_node_environment_and_a_lifetime(tmp_path: Path, plan: Pla
     assert launch.env == {"REGION": "eu"}
     assert launch.secret_env == {"KEY": SecretStr("k")}
     estimate = plan.placements[FIRST].estimated_duration
-    assert launch.max_lifetime == estimate + SETTINGS.lifetime_reserve
+    assert launch.deadline == env.clock() + estimate + SETTINGS.lifetime_reserve
 
 
 def test_an_offer_gone_out_of_stock_falls_back_to_the_next(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan, stock=0)
-    env.backend = _RacedBackend({"cheap"}, env.launcher)
     env.backend.add_offer(_offer("cheap", "0.05"))
     env.backend.add_offer(_offer("dear", "0.20"))
-    env.watcher = RunWatcher(env.store, env.backend, SETTINGS, clock=env.clock)
+    env.backend.fail_provision("cheap", NoCapacityError("cheap is gone"))
 
     env.run_stage(FIRST)
     assert len(env.repo.state().stage(FIRST).attempts) == 1
 
 
 def test_when_every_offer_is_gone_the_attempt_is_retracted(tmp_path: Path, plan: Plan) -> None:
-    env = _Env(tmp_path, plan, stock=0)
-    env.backend = _RacedBackend({"cpu"}, env.launcher)
-    env.backend.add_offer(_offer())
-    env.watcher = RunWatcher(env.store, env.backend, SETTINGS, clock=env.clock)
+    env = _Env(tmp_path, plan)
+    env.backend.fail_provision("cpu", NoCapacityError("cpu is gone"))
 
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)
     assert (first.status, first.waiting_since) == (StageStatus.PENDING, T0)
     assert first.attempts[0].outcome is StageStatus.STALLED
+    assert "no offer could be placed; the last said: cpu is gone" in env.stage_messages(FIRST)
+
+
+def test_a_rejected_launch_stalls_the_stage_at_once(tmp_path: Path, plan: Plan) -> None:
+    env = _Env(tmp_path, plan)
+    env.backend.add_offer(_offer("dear", "0.20"))
+    env.backend.fail_provision("cpu", LaunchRejectedError("402 balance too low"))
+
+    env.watcher.check_once()
+    first = env.repo.state().stage(FIRST)
+    assert first.status is StageStatus.STALLED
+    assert [a.outcome for a in first.attempts] == [StageStatus.STALLED]
+    assert env.backend.nodes() == []
+    assert "the backend rejected the launch: 402 balance too low" in env.stage_messages(FIRST)
+
+
+def test_a_provisioning_error_is_retried_without_counting_a_loss(
+    tmp_path: Path, plan: Plan
+) -> None:
+    env = _Env(tmp_path, plan)
+    env.backend.fail_provision("cpu", TimeoutError("read timed out"))
+
+    env.watcher.check_once()
+    first = env.repo.state().stage(FIRST)
+    assert (first.status, first.waiting_since) == (StageStatus.PENDING, T0)
+    assert "provisioning failed: read timed out" in env.stage_messages(FIRST)
+
+    env.backend.fail_provision("cpu", None)
+    env.run_stage(FIRST)
+    outcomes = [a.outcome for a in env.repo.state().stage(FIRST).attempts]
+    assert outcomes == [StageStatus.STALLED, StageStatus.SUCCEEDED]
 
 
 def test_a_failed_stage_fails_the_run(tmp_path: Path, plan: Plan) -> None:
@@ -294,6 +328,21 @@ def test_a_live_lease_keeps_the_attempt(tmp_path: Path, plan: Plan) -> None:
     env.clock.advance(SETTINGS.boot_timeout)
     env.repo.write_lease(FIRST, attempt.attempt_id)
     env.clock.advance(SETTINGS.lost_after)
+    env.watcher.check_once()
+    assert env.repo.state().stage(FIRST).current_attempt == attempt
+
+
+def test_an_old_attempt_lease_does_not_speak_for_the_current_one(
+    tmp_path: Path, plan: Plan
+) -> None:
+    env = _Env(tmp_path, plan, nodes_run=False)
+    env.watcher.check_once()
+    attempt = env.repo.state().stage(FIRST).current_attempt
+    assert attempt is not None
+    env.clock.advance(SETTINGS.boot_timeout)
+    env.repo.write_lease(FIRST, attempt.attempt_id)
+    env.repo.write_lease(FIRST, AttemptId("an-old-attempt"))
+    env.clock.advance(timedelta(seconds=1))
     env.watcher.check_once()
     assert env.repo.state().stage(FIRST).current_attempt == attempt
 

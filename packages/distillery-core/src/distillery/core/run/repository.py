@@ -2,7 +2,7 @@
 
 Layout under ``runs/<run_id>/``: ``plan.json`` (written once), ``state.json`` (changed only by
 conditional write through ``RunRepository.update``), ``events/`` and ``ledger/`` (append-only),
-``leases/<stage>.json`` (heartbeats), and ``notified.json`` (the events the watcher has sent
+``leases/<stage>/<attempt>`` (heartbeats), and ``notified.json`` (the events the watcher has sent
 to the notifiers).
 """
 
@@ -26,18 +26,6 @@ from distillery.core.run.ledger import LedgerEntry
 from distillery.core.run.log import AppendLog
 from distillery.core.run.plan import Plan
 from distillery.core.run.state import RunState
-
-
-class Lease(ApiModel):
-    """The heartbeat of a stage's current attempt (ADR-0010).
-
-    Rewritten by the node that runs the attempt, without a conditional write. Liveness is
-    judged by the store's last-modified time of the lease, never by ``written_at``.
-    """
-
-    attempt_id: AttemptId
-    written_at: datetime
-    """The node's own clock. For people reading the lease, not for liveness decisions."""
 
 
 class Notified(ApiModel):
@@ -89,7 +77,7 @@ class RunRepository:
         """Write ``plan`` and its initial state, and mark the run active.
 
         Safe to repeat with the same plan after a crash part-way through; raises
-        ``RunExistsError`` for a different plan or a run that already has state.
+        ``RunExistsError`` for a different plan or a run whose state has moved on.
         """
         if plan.run_id != self.run_id:
             raise ValueError(f"plan is for run {plan.run_id!r}, not {self.run_id!r}")
@@ -102,7 +90,10 @@ class RunRepository:
         try:
             self._store.put(self._state_key, _dump(state), if_none_match=True)
         except PreconditionFailedError:
-            raise RunExistsError(self.run_id) from None
+            # An untouched initial state is this same create, repeated after a crash before the
+            # run was marked active. Finishing it is safe.
+            if self.state() != state:
+                raise RunExistsError(self.run_id) from None
         ActiveRuns(self._store).add(self.run_id)
         return state
 
@@ -154,18 +145,23 @@ class RunRepository:
         )
 
     def write_lease(self, stage: StageName, attempt_id: AttemptId) -> None:
-        lease = Lease(attempt_id=attempt_id, written_at=self._clock())
-        self._store.put(self._lease_key(stage), BytesIO(lease.model_dump_json().encode()))
+        """Renew the attempt's heartbeat lease (ADR-0010).
 
-    def read_lease(self, stage: StageName) -> tuple[Lease, datetime] | None:
-        """The stage's lease and the store's last-modified time of it, or ``None``."""
-        key = self._lease_key(stage)
+        Only the node that runs the attempt writes it, without a conditional write. Each attempt
+        has its own lease, so a node that outlives its attempt cannot keep the next one's alive
+        or make it look lost.
+        """
+        self._store.put(self._lease_key(stage, attempt_id), BytesIO(b""))
+
+    def read_lease(self, stage: StageName, attempt_id: AttemptId) -> datetime | None:
+        """When the attempt's lease was last renewed, by the store's clock, or ``None``.
+
+        Liveness is judged by the store's last-modified time, never by node clocks.
+        """
         try:
-            info = self._store.head(key)
-            body, _ = self._store.get(key)
+            return self._store.head(self._lease_key(stage, attempt_id)).last_modified
         except ObjectNotFoundError:
             return None
-        return Lease.model_validate_json(body.read()), info.last_modified
 
     def notified(self) -> frozenset[str]:
         """The keys of the events already sent to the notifiers."""
@@ -184,8 +180,8 @@ class RunRepository:
     def _notified_key(self) -> str:
         return f"{self._root}notified.json"
 
-    def _lease_key(self, stage: StageName) -> str:
-        return f"{self._root}leases/{stage}.json"
+    def _lease_key(self, stage: StageName, attempt_id: AttemptId) -> str:
+        return f"{self._root}leases/{stage}/{attempt_id}"
 
     def _read(self, key: str) -> tuple[bytes, ETag]:
         try:
