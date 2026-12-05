@@ -306,6 +306,8 @@ def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
 
     env.backend.terminate(lost)
     assert isinstance(env.launcher.wait(lost), BaseException)
+    saved = Checkpoints(env.store, slow.run_id, FIRST).latest()
+    assert saved is not None
     env.clock.advance(SETTINGS.lost_after + timedelta(seconds=1))
     env.watcher.check_once()
 
@@ -315,7 +317,8 @@ def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
     assert env.backend.status(lost) is NodeStatus.TERMINATED
     retry = env.node(FIRST)
     assert env.launcher.wait(retry) is StageStatus.SUCCEEDED
-    assert (tmp_path / retry.node_id / "resume").is_dir()
+    resumed_from = f"{RunLayout(slow.run_id).checkpoint(FIRST, saved)}state.json"
+    assert ("get", resumed_from) in env.store.requests
 
 
 def test_a_silent_node_is_retried_then_fails_the_stage(tmp_path: Path, plan: Plan) -> None:

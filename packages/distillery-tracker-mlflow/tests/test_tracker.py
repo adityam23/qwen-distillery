@@ -48,7 +48,7 @@ class TestMlflowContract(TrackerContract):
 def test_a_stage_run_nests_under_its_pipeline_run(mlflow: FakeMlflow) -> None:
     tracker = mlflow.tracker()
     stage = tracker.start_stage(_info())
-    stage.log_metrics({"loss": 0.5, "decay": 0.0}, step=2, time=T0)
+    stage.log_metrics({"loss": 0.5, "accuracy": 0.0}, step=2, time=T0)
     stage.end(StageStatus.SUCCEEDED)
 
     [pipeline] = mlflow.runs_tagged(**{"distillery.level": "pipeline"})
@@ -70,7 +70,7 @@ def test_a_stage_run_nests_under_its_pipeline_run(mlflow: FakeMlflow) -> None:
     }
     assert run["data"]["metrics"] == [
         {"key": "loss", "value": 0.5, "timestamp": int(T0.timestamp() * 1000), "step": 2},
-        {"key": "decay", "value": 0.0, "timestamp": int(T0.timestamp() * 1000), "step": 2},
+        {"key": "accuracy", "value": 0.0, "timestamp": int(T0.timestamp() * 1000), "step": 2},
     ]
 
 

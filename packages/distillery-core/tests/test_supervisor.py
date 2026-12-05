@@ -165,7 +165,7 @@ def test_the_stage_run_is_tracked_with_its_metrics_and_outcome(
     )
     assert stage.info.params == {"steps": 3, "step_seconds": 0}
     assert [step for step, _ in stage.metrics] == [1, 2, 3]
-    assert stage.metrics[-1][1] == {"loss": 1 / 3, "decay": 0.0}
+    assert stage.metrics[-1][1] == {"loss": 1 / 3}
     assert stage.ended is StageStatus.SUCCEEDED
 
 
@@ -217,10 +217,11 @@ def test_user_stop_checkpoints_and_a_new_attempt_resumes(
 
     repo.update(lambda s: s.model_copy(update={"stop_requested": False}))
     repo.update(_provisioning(FIRST, "a2", "k1"))
-    supervisor = _supervisor(store, tmp_path, attempt="a2")
+    tracker = RecordingTracker()
+    supervisor = _supervisor(store, tmp_path, attempt="a2", tracker=tracker)
     assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
-    assert supervisor.last_progress is not None
-    assert supervisor.last_progress.step == 50
+    [resumed] = tracker.stages
+    assert [s for s, _ in resumed.metrics] == list(range(step + 1, 51))
     assert [a.outcome for a in repo.state().stage(FIRST).attempts] == [
         StageStatus.STOPPED_USER,
         StageStatus.SUCCEEDED,
@@ -286,9 +287,10 @@ def test_stop_before_the_stage_starts_ends_without_running_it(
     repo.create(_plan())
     repo.update(_provisioning(FIRST, "a1", "k1"))
     repo.update(lambda s: s.model_copy(update={"stop_requested": True}))
-    supervisor = _supervisor(store, tmp_path)
+    tracker = RecordingTracker()
+    supervisor = _supervisor(store, tmp_path, tracker=tracker)
     assert asyncio.run(supervisor.run()) is StageStatus.STOPPED_USER
-    assert supervisor.last_progress is None or supervisor.last_progress.step < 3
+    assert all(s < 3 for stage in tracker.stages for s, _ in stage.metrics)
 
 
 @pytest.mark.parametrize(("stage", "key"), [(SECOND, "k2"), (FIRST, None)])
@@ -403,3 +405,15 @@ def test_a_node_cannot_reach_a_store_that_is_gone(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv(STORE_ENV, section)
     with pytest.raises(LookupError, match="no InMemoryStore"):
         store_from_env(os.environ)
+
+
+def test_only_the_latest_uploaded_checkpoint_stays_on_disk(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(steps=12, checkpoint_every=1))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    assert asyncio.run(_supervisor(store, tmp_path).run()) is StageStatus.SUCCEEDED
+    latest = Checkpoints(store, RUN, FIRST).latest()
+    assert latest is not None
+    on_disk = sorted(p.name for p in (tmp_path / "a1" / "checkpoints").iterdir())
+    assert on_disk == [f"{latest:012d}"]

@@ -1,10 +1,10 @@
 """The stage supervisor: the one long-lived platform process on a stage node (ADR-0010).
 
 It claims its attempt, keeps the heartbeat lease fresh, downloads inputs and the latest
-checkpoint, runs the stage program as a child process, uploads checkpoints as the child
-reports them, sends its metrics to the tracker if there is one (ADR-0018), and commits the
-outputs. Store, backend and tracker calls are synchronous (ADR-0005) and run in threads so the
-heartbeat never waits on them.
+checkpoint, runs the stage program as a child process, uploads checkpoints in the background as
+the child reports them, so no upload holds the child up, sends its metrics to the tracker if
+there is one (ADR-0018), and commits the outputs. Store, backend and tracker calls are
+synchronous (ADR-0005) and run in threads so the heartbeat never waits on them.
 
 Every write to ``state.json`` is a transition on behalf of this attempt. If another actor has
 moved the stage on (for example the watcher declared this node lost), the transition raises
@@ -43,7 +43,6 @@ from distillery.core.stages.protocol import (
     CheckpointSaved,
     Command,
     CommandName,
-    Progress,
     StageContext,
     parse_message,
 )
@@ -161,9 +160,14 @@ class Supervisor:
         self._exit_sent = False
         self._superseded = False
         self._process: asyncio.subprocess.Process | None = None
-        self._latest_checkpoint: Path | None = None
-        self._background: set[asyncio.Task[None]] = set()
-        self.last_progress: Progress | None = None
+        self._exit_task: asyncio.Task[None] | None = None
+        self._resume_from: Path | None = None
+        """The latest uploaded checkpoint, kept on disk for a crashed child to continue from."""
+        self._pending: CheckpointSaved | None = None
+        """The newest checkpoint the child reported that is not yet being uploaded."""
+        self._on_disk: list[Path] = []
+        """The checkpoint directories on disk, oldest first."""
+        self._uploader: asyncio.Task[None] | None = None
 
     async def run(self) -> StageStatus:
         """Run the attempt to its end and return the status it ended in.
@@ -176,9 +180,11 @@ class Supervisor:
         try:
             return await self._supervise()
         finally:
-            heartbeat.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await heartbeat
+            for task in (heartbeat, self._uploader):
+                if task is not None:
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
             await self._kill_child()
             await self._tracking.close()
 
@@ -191,9 +197,7 @@ class Supervisor:
         if self._exit_reason is not None:
             return
         self._exit_reason = reason
-        task = asyncio.create_task(self._begin_exit())
-        self._background.add(task)
-        task.add_done_callback(self._background.discard)
+        self._exit_task = asyncio.create_task(self._begin_exit())
 
     async def _supervise(self) -> StageStatus:
         plan = await asyncio.to_thread(self._repo.plan)
@@ -224,7 +228,8 @@ class Supervisor:
         input_hashes = [manifest.content_hash for manifest in manifests.values()]
         resume_dir = self._workdir / "resume"
         if await asyncio.to_thread(self._checkpoints.download_latest, resume_dir) is not None:
-            self._latest_checkpoint = resume_dir
+            self._resume_from = resume_dir
+            self._on_disk.append(resume_dir)
         await self._move(StageStatus.RUNNING, expected={StageStatus.BOOTSTRAPPING})
 
         program = self._programs[spec.kind]
@@ -235,7 +240,7 @@ class Supervisor:
                 inputs=inputs,
                 output_dir=self._workdir / "output",
                 checkpoint_dir=self._workdir / "checkpoints",
-                resume_from=self._latest_checkpoint,
+                resume_from=self._resume_from,
             )
             # A crashed try may have left partial outputs; they must not reach the cache.
             await asyncio.to_thread(_empty_dir, context.output_dir)
@@ -284,25 +289,45 @@ class Supervisor:
             await self._begin_exit()
         assert process.stdout is not None
         async for line in process.stdout:
-            await self._handle(line)
+            self._handle(line)
         code = await process.wait()
         self._process = None
+        if self._uploader is not None:
+            await self._uploader
         return code
 
-    async def _handle(self, line: bytes) -> None:
+    def _handle(self, line: bytes) -> None:
         try:
             message = parse_message(line)
         except ValidationError:
             _log.warning("ignoring malformed stage message %r", line)
             return
         if isinstance(message, CheckpointSaved):
-            if not await self._still_live(await asyncio.to_thread(self._repo.state)):
-                return
-            await asyncio.to_thread(self._checkpoints.save, message.step, message.path)
-            self._latest_checkpoint = message.path
+            self._pending = message
+            self._on_disk.append(message.path)
+            if self._uploader is None or self._uploader.done():
+                self._uploader = asyncio.create_task(self._upload_checkpoints())
         else:
-            self.last_progress = message
             self._tracking.log(message.metrics, step=message.step, time=self._clock())
+
+    async def _upload_checkpoints(self) -> None:
+        """Upload the newest reported checkpoint until none is pending. One reported while
+        another uploads is skipped if a newer one comes before its turn. Once a checkpoint is
+        uploaded, the directories of older ones are deleted."""
+        while (saved := self._pending) is not None:
+            self._pending = None
+            try:
+                if not await self._still_live(await asyncio.to_thread(self._repo.state)):
+                    return
+                await asyncio.to_thread(self._checkpoints.save, saved.step, saved.path)
+            except Exception:
+                # The stage runs on; its next checkpoint, or a new attempt, makes up for it.
+                _log.exception("uploading the checkpoint of step %s failed", saved.step)
+                continue
+            uploaded = self._on_disk.index(saved.path)
+            older, self._on_disk = self._on_disk[:uploaded], self._on_disk[uploaded:]
+            self._resume_from = saved.path
+            await asyncio.to_thread(_remove, older)
 
     async def _begin_exit(self) -> None:
         """Pass the exit request to the running stage process, once per process. Without a
@@ -374,6 +399,11 @@ class Supervisor:
                 tags.stage, attempt_id=tags.attempt_id, expected=expected, to=to, now=now
             ),
         )
+
+
+def _remove(paths: Sequence[Path]) -> None:
+    for path in paths:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _empty_dir(path: Path) -> None:

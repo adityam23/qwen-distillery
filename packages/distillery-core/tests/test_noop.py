@@ -43,19 +43,16 @@ def test_runs_all_steps_with_periodic_checkpoints(
     assert output == {"steps": 5, "inputs": ["upstream"]}
 
 
-def test_commands_checkpoint_decay_and_exit(
+def test_checkpoint_and_exit_saves_then_exits(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stdin = io.StringIO(
-        '{"command": "start_decay"}\nnot json\n{"command": "checkpoint"}\n'
-        '{"command": "checkpoint_and_exit"}\n'
-    )
+    stdin = io.StringIO('not json\n{"command": "checkpoint_and_exit"}\n')
     context = _context(tmp_path, steps=100_000, checkpoint_every=100_000, step_seconds=0.001)
     assert run(context, stdin) == EXIT_RESUMABLE
     captured = capsys.readouterr()
     assert "ignoring bad command" in captured.err
     saved = [m for m in _messages(captured.out) if isinstance(m, CheckpointSaved)]
-    assert len(saved) == 2
+    assert len(saved) == 1
     assert saved[-1].step < 100_000
 
 

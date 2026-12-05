@@ -4,6 +4,9 @@ Each checkpoint is uploaded to its own prefix (``RunLayout.checkpoint``), then t
 latest-checkpoint pointer is moved to it, then the previous checkpoint is deleted. A new attempt
 of the stage continues from the pointer. Keeping the best checkpoint by eval score comes with
 eval.
+
+Only the stage's live attempt saves checkpoints, so after its first save a ``Checkpoints`` knows
+the previous checkpoint without reading the pointer.
 """
 
 from pathlib import Path
@@ -27,6 +30,7 @@ class Checkpoints:
         self._store = store
         self._layout = RunLayout(run_id)
         self._stage = stage
+        self._saved: int | None = None
 
     def latest(self) -> int | None:
         """The step of the latest checkpoint, or ``None`` if there is none."""
@@ -37,10 +41,11 @@ class Checkpoints:
 
     def save(self, step: int, local: Path) -> None:
         """Upload the checkpoint in ``local`` and make it the latest."""
-        previous = self.latest()
+        previous = self.latest() if self._saved is None else self._saved
         upload_tree(self._store, local, self._prefix(step))
         pointer = CheckpointPointer(step=step)
         put_document(self._store, self._layout.latest_checkpoint(self._stage), pointer)
+        self._saved = step
         if previous is not None and previous != step:
             delete_tree(self._store, self._prefix(previous))
 

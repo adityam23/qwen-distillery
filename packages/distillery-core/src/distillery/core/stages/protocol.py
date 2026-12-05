@@ -5,6 +5,9 @@
 - The stage reports on stdout, one JSON ``StageMessage`` per line. Logs go to stderr.
 - Exit code 0: finished, outputs are in ``output_dir``. ``EXIT_RESUMABLE``: checkpointed and
   exited on request. Anything else: a crash.
+- Once the stage reports a checkpoint directory, the directory belongs to the supervisor. The
+  stage must not change or delete it: the supervisor uploads it while the stage runs on, and
+  deletes it once a newer checkpoint is uploaded.
 """
 
 from enum import StrEnum
@@ -33,9 +36,7 @@ class StageContext(ApiModel):
 
 
 class CommandName(StrEnum):
-    CHECKPOINT = "checkpoint"
     CHECKPOINT_AND_EXIT = "checkpoint_and_exit"
-    START_DECAY = "start_decay"
 
 
 class Command(ApiModel):
@@ -45,7 +46,6 @@ class Command(ApiModel):
 class Progress(ApiModel):
     type: Literal["progress"] = "progress"
     step: int = Field(ge=0)
-    total_steps: int | None = None
     metrics: dict[str, float] = Field(default_factory=dict[str, float])
 
 

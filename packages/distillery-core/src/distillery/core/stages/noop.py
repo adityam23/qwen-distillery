@@ -94,26 +94,13 @@ def run(context: StageContext, stdin: TextIO) -> int:
         step = json.loads((context.resume_from / _STATE_FILE).read_text())["step"]
     commands: queue.Queue[CommandName] = queue.Queue()
     threading.Thread(target=_read_commands, args=(stdin, commands), daemon=True).start()
-    decaying = False
     while step < params.steps:
         time.sleep(params.step_seconds)
         step += 1
-        _emit(
-            Progress(
-                step=step,
-                total_steps=params.steps,
-                metrics={"loss": 1 / step, "decay": float(decaying)},
-            )
-        )
-        while not commands.empty():
-            command = commands.get_nowait()
-            if command is CommandName.START_DECAY:
-                decaying = True
-            elif command is CommandName.CHECKPOINT:
-                _checkpoint(context, step)
-            else:
-                _checkpoint(context, step)
-                return EXIT_RESUMABLE
+        _emit(Progress(step=step, metrics={"loss": 1 / step}))
+        if not commands.empty() and commands.get_nowait() is CommandName.CHECKPOINT_AND_EXIT:
+            _checkpoint(context, step)
+            return EXIT_RESUMABLE
         if step % params.checkpoint_every == 0 and step < params.steps:
             _checkpoint(context, step)
     context.output_dir.mkdir(parents=True, exist_ok=True)
