@@ -13,3 +13,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/distillery"]
+
+[project.scripts]
+distillery-watcher = "distillery.watcher.service:main"
