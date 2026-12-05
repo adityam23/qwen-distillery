@@ -30,7 +30,7 @@ from pydantic import ValidationError
 
 from distillery.core.api.backend import NodeTags
 from distillery.core.api.ids import AttemptId, RunId, StageName
-from distillery.core.api.stage import StageKind, StageStatus
+from distillery.core.api.stage import StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import StageRunInfo, Tracker
 from distillery.core.clock import Clock, system_clock
@@ -39,7 +39,7 @@ from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, Input
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState, StaleAttemptError
-from distillery.core.stages.program import StageProgram, default_programs
+from distillery.core.stages.program import StageProgram, StagePrograms, builtin_programs
 from distillery.core.stages.protocol import (
     CheckpointSaved,
     Command,
@@ -100,7 +100,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         store = store_from_env(os.environ)
         supervisor = Supervisor(
-            store, tags, args.workdir / tags.attempt_id, tracker=tracker_from_env(os.environ)
+            store,
+            tags,
+            args.workdir / tags.attempt_id,
+            programs=builtin_programs(),
+            tracker=tracker_from_env(os.environ),
         )
         status = asyncio.run(supervisor.run())
     except ConfigError as error:
@@ -120,14 +124,14 @@ class Supervisor:
         tags: NodeTags,
         workdir: Path,
         *,
-        programs: Mapping[StageKind, StageProgram] | None = None,
+        programs: StagePrograms,
         settings: SupervisorSettings | None = None,
         tracker: Tracker | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._tags = tags
         self._workdir = workdir
-        self._programs = programs if programs is not None else default_programs()
+        self._programs = programs
         self._settings = settings or SupervisorSettings()
         self._tracker = tracker
         self._tracking = StageTracking()

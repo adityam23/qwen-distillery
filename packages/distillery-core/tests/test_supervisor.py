@@ -33,7 +33,7 @@ from distillery.core.run import (
     StageState,
     StaleAttemptError,
 )
-from distillery.core.stages import StageProgram
+from distillery.core.stages import StagePrograms, builtin_programs
 from distillery.core.supervisor import Supervisor, SupervisorSettings, main
 from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock, RecordingTracker
 
@@ -61,7 +61,14 @@ def _plan(**first_params: float) -> Plan:
             StageSpec(name=SECOND, kind=StageKind.NOOP, params={"steps": 2}, needs=(FIRST,)),
         )
     )
-    return make_plan(graph, run_id=RUN, image="img", backend=backend, clock=ManualClock(T0))
+    return make_plan(
+        graph,
+        run_id=RUN,
+        image="img",
+        backend=backend,
+        programs=builtin_programs(),
+        clock=ManualClock(T0),
+    )
 
 
 def _provisioning(
@@ -86,12 +93,17 @@ def _supervisor(
     tmp_path: Path,
     stage: StageName = FIRST,
     attempt: str = "a1",
-    programs: dict[StageKind, StageProgram] | None = None,
+    programs: StagePrograms | None = None,
     tracker: RecordingTracker | None = None,
 ) -> Supervisor:
     tags = NodeTags(run_id=RUN, stage=stage, attempt_id=AttemptId(attempt))
     return Supervisor(
-        store, tags, tmp_path / attempt, programs=programs, settings=FAST, tracker=tracker
+        store,
+        tags,
+        tmp_path / attempt,
+        programs=programs or builtin_programs(),
+        settings=FAST,
+        tracker=tracker,
     )
 
 

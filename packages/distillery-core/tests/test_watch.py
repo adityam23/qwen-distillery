@@ -23,6 +23,7 @@ from distillery.core.api import (
 from distillery.core.node import NodeEnvironment
 from distillery.core.notify import FilteredNotifier
 from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
+from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
     FakeBackend,
@@ -61,6 +62,7 @@ class _Env:
         self.launcher = InProcessLauncher(
             self.store,
             tmp_path,
+            programs=builtin_programs(),
             settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20)),
         )
         self.backend = FakeBackend(launcher=self.launcher if nodes_run else NullLauncher())
@@ -70,7 +72,12 @@ class _Env:
         self.repo.create(plan)
         self.tracker = RecordingTracker()
         self.watcher = RunWatcher(
-            self.store, self.backend, SETTINGS, tracker=self.tracker, clock=self.clock
+            self.store,
+            self.backend,
+            SETTINGS,
+            tracker=self.tracker,
+            programs=builtin_programs(),
+            clock=self.clock,
         )
 
     def node(self, stage: StageName) -> NodeHandle:
@@ -161,7 +168,12 @@ def test_nodes_get_the_node_environment_and_a_deadline(tmp_path: Path, plan: Pla
     env = _Env(tmp_path, plan, nodes_run=False)
     environment = NodeEnvironment(env={"REGION": "eu"}, secret_env={"KEY": SecretStr("k")})
     env.watcher = RunWatcher(
-        env.store, env.backend, SETTINGS, node_environment=environment, clock=env.clock
+        env.store,
+        env.backend,
+        SETTINGS,
+        node_environment=environment,
+        programs=builtin_programs(),
+        clock=env.clock,
     )
 
     env.watcher.check_once()
@@ -371,6 +383,7 @@ def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
         env.backend,
         SETTINGS,
         notifiers=[FilteredNotifier("all", notifier, None)],
+        programs=builtin_programs(),
         clock=env.clock,
     )
     watcher.check_once()

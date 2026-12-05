@@ -11,7 +11,7 @@ from distillery.core.stages import (
     NoopProgram,
     Progress,
     StageContext,
-    default_programs,
+    builtin_programs,
     parse_message,
 )
 from distillery.core.stages.__main__ import main as stage_main
@@ -85,7 +85,7 @@ def test_stage_entry_point_rejects_unknown_kinds(
 
 
 def test_program_registry() -> None:
-    program = default_programs()[StageKind.NOOP]
+    program = builtin_programs()[StageKind.NOOP]
     assert isinstance(program, NoopProgram)
     assert program.kind is StageKind.NOOP
     assert program.implementation_version == "1"

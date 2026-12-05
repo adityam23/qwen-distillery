@@ -18,6 +18,7 @@ from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.plan import StageGraph, StageSpec
 from distillery.core.service import RunService, RunView
+from distillery.core.stages.program import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing.backend import FakeBackend
 from distillery.core.testing.launcher import InProcessLauncher
@@ -59,10 +60,12 @@ def run_local(
 ) -> RunView:
     """Run the selftest in this process on an in-memory store and a fake backend."""
     store = InMemoryStore()
+    programs = builtin_programs()
     with tempfile.TemporaryDirectory(prefix="distillery-selftest-") as workdir:
         launcher = InProcessLauncher(
             store,
             Path(workdir),
+            programs=programs,
             settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=100)),
         )
         backend = FakeBackend(launcher=launcher)
@@ -80,7 +83,13 @@ def run_local(
         )
         try:
             return _drive(
-                RunService(store, backend),
+                RunService(store, backend, programs=programs),
+                RunWatcher(
+                    store,
+                    backend,
+                    WatcherSettings(lost_after=timedelta(seconds=1)),
+                    programs=programs,
+                ),
                 backend,
                 store,
                 preempt,
@@ -95,6 +104,7 @@ def run_local(
 
 def _drive(
     service: RunService,
+    watcher: RunWatcher,
     backend: FakeBackend,
     store: InMemoryStore,
     preempt: bool,
@@ -104,7 +114,6 @@ def _drive(
 ) -> RunView:
     plan = service.plan(selftest_graph(step_seconds=step_seconds), image=LOCAL_IMAGE)
     service.start(plan)
-    watcher = RunWatcher(store, backend, WatcherSettings(lost_after=timedelta(seconds=1)))
     checkpoints = Checkpoints(store, plan.run_id, FIRST)
     deadline = time.monotonic() + timeout
     last: RunView | None = None

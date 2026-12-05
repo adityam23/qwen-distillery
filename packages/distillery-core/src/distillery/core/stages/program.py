@@ -34,6 +34,11 @@ class StageProgram(Protocol):
         ...
 
 
-def default_programs() -> Mapping[StageKind, StageProgram]:
+type StagePrograms = Mapping[StageKind, StageProgram]
+"""The program of each stage kind. Each process builds it once, at its entry point, and passes it
+to everything that runs stages."""
+
+
+def builtin_programs() -> StagePrograms:
     """The stage programs built into the core."""
     return {StageKind.NOOP: NoopProgram()}

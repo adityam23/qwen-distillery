@@ -2,12 +2,11 @@
 
 import secrets
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from distillery.core.api.backend import Backend, NodeHandle
 from distillery.core.api.ids import RunId
-from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore
 from distillery.core.clock import Clock, system_clock
 from distillery.core.planner import PlannerSettings, make_plan
@@ -16,7 +15,7 @@ from distillery.core.run.orphans import terminate_orphans
 from distillery.core.run.plan import Plan, StageGraph
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState
-from distillery.core.stages.program import StageProgram
+from distillery.core.stages.program import StagePrograms
 
 
 class AnotherRunActiveError(Exception):
@@ -36,7 +35,7 @@ class RunService:
         store: ArtifactStore,
         backend: Backend,
         *,
-        programs: Mapping[StageKind, StageProgram] | None = None,
+        programs: StagePrograms,
         planner: PlannerSettings | None = None,
         clock: Clock = system_clock,
     ) -> None:

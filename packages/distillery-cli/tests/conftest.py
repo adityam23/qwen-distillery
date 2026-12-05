@@ -8,6 +8,7 @@ from distillery.cli.app import app
 from distillery.cli.wiring import Services
 from distillery.core.api import Offer
 from distillery.core.service import RunService
+from distillery.core.stages import builtin_programs
 from distillery.core.testing import FakeBackend, InMemoryStore
 
 GPU_OFFER = Offer(
@@ -35,7 +36,11 @@ def backend() -> FakeBackend:
 
 @pytest.fixture
 def services(store: InMemoryStore, backend: FakeBackend) -> Services:
-    return Services(runs=RunService(store, backend), node_image="img@sha256:1", poll_interval=0.01)
+    return Services(
+        runs=RunService(store, backend, programs=builtin_programs()),
+        node_image="img@sha256:1",
+        poll_interval=0.01,
+    )
 
 
 @pytest.fixture

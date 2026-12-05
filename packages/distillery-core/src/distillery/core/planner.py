@@ -5,7 +5,6 @@ duration plus node start-up. The full budget calculator (memory fit, pilots, all
 built on top of this later.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -14,10 +13,9 @@ from pydantic import ValidationError
 
 from distillery.core.api.backend import Backend
 from distillery.core.api.ids import RunId, StageName
-from distillery.core.api.stage import StageKind
 from distillery.core.clock import Clock, system_clock
 from distillery.core.run.plan import Plan, StageGraph, StagePlacement
-from distillery.core.stages.program import StageProgram, default_programs
+from distillery.core.stages.program import StagePrograms
 
 _HOUR = Decimal(3600)
 _CENT = Decimal("0.0001")
@@ -41,11 +39,10 @@ def make_plan(
     run_id: RunId,
     image: str,
     backend: Backend,
-    programs: Mapping[StageKind, StageProgram] | None = None,
+    programs: StagePrograms,
     settings: PlannerSettings | None = None,
     clock: Clock = system_clock,
 ) -> Plan:
-    programs = programs if programs is not None else default_programs()
     settings = settings or PlannerSettings()
     placements: dict[StageName, StagePlacement] = {}
     for spec in graph.stages:

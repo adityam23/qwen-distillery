@@ -8,6 +8,7 @@ import pytest
 from distillery.core.api import Offer, RunId, StageKind, StageName, StageStatus
 from distillery.core.planner import make_plan
 from distillery.core.run import ActiveRuns, RunRepository, StageGraph, StageSpec
+from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import FakeBackend, InMemoryStore, InProcessLauncher
 from distillery.core.watch import RunWatcher
@@ -17,7 +18,10 @@ from distillery.watcher import watch
 def test_watch_relays_a_run_until_stopped(tmp_path: Path) -> None:
     store = InMemoryStore()
     launcher = InProcessLauncher(
-        store, tmp_path, settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20))
+        store,
+        tmp_path,
+        programs=builtin_programs(),
+        settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20)),
     )
     backend = FakeBackend(launcher=launcher)
     backend.add_offer(
@@ -38,10 +42,12 @@ def test_watch_relays_a_run_until_stopped(tmp_path: Path) -> None:
             StageSpec(name=second, kind=StageKind.NOOP, needs=(first,)),
         )
     )
-    plan = make_plan(graph, run_id=RunId("r1"), image="img", backend=backend)
+    plan = make_plan(
+        graph, run_id=RunId("r1"), image="img", backend=backend, programs=builtin_programs()
+    )
     repo = RunRepository(store, plan.run_id)
     repo.create(plan)
-    watcher = RunWatcher(store, backend)
+    watcher = RunWatcher(store, backend, programs=builtin_programs())
 
     async def scenario() -> None:
         stop = asyncio.Event()

@@ -3,15 +3,14 @@
 import asyncio
 import contextlib
 import threading
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from distillery.core.api.backend import NodeHandle, NodeLaunch
-from distillery.core.api.stage import StageKind, StageStatus
+from distillery.core.api.stage import StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.clock import Clock, system_clock
-from distillery.core.stages.program import StageProgram
+from distillery.core.stages.program import StagePrograms
 from distillery.core.supervisor import Supervisor, SupervisorSettings
 
 
@@ -36,7 +35,7 @@ class InProcessLauncher:
         store: ArtifactStore,
         workdir: Path,
         *,
-        programs: Mapping[StageKind, StageProgram] | None = None,
+        programs: StagePrograms,
         settings: SupervisorSettings | None = None,
         clock: Clock = system_clock,
     ) -> None:

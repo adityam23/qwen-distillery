@@ -21,7 +21,7 @@ events from the changes; the watcher never writes one.
 
 import logging
 import secrets
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Final
@@ -36,7 +36,7 @@ from distillery.core.api.backend import (
     Offer,
 )
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
-from distillery.core.api.stage import StageKind, StageStatus
+from distillery.core.api.stage import StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import RunOutcome, Tracker
 from distillery.core.clock import Clock, system_clock
@@ -49,7 +49,7 @@ from distillery.core.run.plan import Plan, StageSpec
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.stage_key import stage_key
 from distillery.core.run.state import Attempt, RunState, StageState, StaleAttemptError
-from distillery.core.stages.program import StageProgram, default_programs
+from distillery.core.stages.program import StagePrograms
 from distillery.core.supervisor import supervisor_command
 from distillery.core.tracking import end_run
 
@@ -93,7 +93,7 @@ class RunWatcher:
         node_environment: NodeEnvironment | None = None,
         notifiers: Sequence[FilteredNotifier] = (),
         tracker: Tracker | None = None,
-        programs: Mapping[StageKind, StageProgram] | None = None,
+        programs: StagePrograms,
         clock: Clock = system_clock,
     ) -> None:
         self._store = store
@@ -102,7 +102,7 @@ class RunWatcher:
         self._relay = EventRelay(notifiers)
         self._tracker = tracker
         self._settings = settings or WatcherSettings()
-        self._programs = programs if programs is not None else default_programs()
+        self._programs = programs
         self._clock = clock
         self._active = ActiveRuns(store)
         self._cache = ArtifactCache(store, clock)
