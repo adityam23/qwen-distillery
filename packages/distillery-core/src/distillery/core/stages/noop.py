@@ -40,10 +40,6 @@ class NoopParams(FrozenModel):
 
 class NoopProgram:
     @property
-    def kind(self) -> StageKind:
-        return StageKind.NOOP
-
-    @property
     def implementation_version(self) -> str:
         return "1"
 
@@ -56,12 +52,19 @@ class NoopProgram:
             raise TypeError(f"expected NoopParams, got {type(params).__name__}")
         return timedelta(seconds=params.steps * params.step_seconds)
 
+    def main(self, argv: list[str]) -> int:
+        parser = argparse.ArgumentParser(prog="distillery-noop")
+        parser.add_argument("--context", type=Path, required=True)
+        args = parser.parse_args(argv)
+        context = StageContext.model_validate_json(Path(args.context).read_bytes())
+        return run(context, sys.stdin)
+
     def command(self, context_file: Path) -> list[str]:
         return [
             sys.executable,
             "-m",
             "distillery.core.stages",
-            self.kind.value,
+            StageKind.NOOP.value,
             "--context",
             str(context_file),
         ]
@@ -107,11 +110,3 @@ def run(context: StageContext, stdin: TextIO) -> int:
     output = {"steps": step, "inputs": sorted(context.inputs)}
     (context.output_dir / "output.json").write_text(json.dumps(output))
     return 0
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="distillery-noop")
-    parser.add_argument("--context", type=Path, required=True)
-    args = parser.parse_args(argv)
-    context = StageContext.model_validate_json(Path(args.context).read_bytes())
-    return run(context, sys.stdin)

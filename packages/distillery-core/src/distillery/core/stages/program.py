@@ -13,9 +13,6 @@ from distillery.core.stages.noop import NoopProgram
 
 class StageProgram(Protocol):
     @property
-    def kind(self) -> StageKind: ...
-
-    @property
     def implementation_version(self) -> str:
         """The version of the stage's runtime: changes whenever the program's results could
         change, including when the engine or libraries it runs change. Part of the stage key,
@@ -41,6 +38,15 @@ type StagePrograms = Mapping[StageKind, StageProgram]
 to everything that runs stages."""
 
 
-def builtin_programs() -> StagePrograms:
+class BuiltinProgram(StageProgram, Protocol):
+    """A stage program of the core, which ``python -m distillery.core.stages KIND`` runs."""
+
+    def main(self, argv: list[str]) -> int:
+        """Run the stage in this process, from the arguments after the kind in ``command``, and
+        return its exit code."""
+        ...
+
+
+def builtin_programs() -> Mapping[StageKind, BuiltinProgram]:
     """The stage programs built into the core."""
     return {StageKind.NOOP: NoopProgram()}

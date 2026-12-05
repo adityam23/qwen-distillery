@@ -232,7 +232,6 @@ class _CrashingProgram:
     """Writes a file named after the try into ``output_dir``, then crashes, ``crashes`` times
     (always, if ``None``), then succeeds."""
 
-    kind = StageKind.NOOP
     implementation_version = "1"
     params_model: type[BaseModel] = BaseModel
 
