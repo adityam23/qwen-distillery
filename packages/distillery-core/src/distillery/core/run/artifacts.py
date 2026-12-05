@@ -8,15 +8,15 @@ without one are an unfinished upload, and a later stage with the same key reuses
 import hashlib
 from collections.abc import Iterable
 from datetime import datetime
-from io import BytesIO
 from pathlib import Path
 
 from distillery.core.api._model import ApiModel
 from distillery.core.api.ids import RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind
-from distillery.core.api.store import ArtifactStore, ObjectNotFoundError, PreconditionFailedError
+from distillery.core.api.store import ArtifactStore, PreconditionFailedError
 from distillery.core.clock import Clock, system_clock
 from distillery.core.run import layout
+from distillery.core.run.documents import find_document, put_document
 from distillery.core.run.files import FileEntry, download_tree, upload_tree
 from distillery.core.run.plan import StageSpec
 from distillery.core.run.state import RunState
@@ -47,11 +47,7 @@ class ArtifactCache:
 
     def get(self, stage_key: StageKey) -> ArtifactManifest | None:
         """The committed outputs of ``stage_key``, or ``None`` on a cache miss."""
-        try:
-            body, _ = self._store.get(layout.manifest(stage_key))
-        except ObjectNotFoundError:
-            return None
-        return ArtifactManifest.model_validate_json(body.read())
+        return find_document(self._store, layout.manifest(stage_key), ArtifactManifest)
 
     def inputs(self, spec: StageSpec, state: RunState) -> dict[StageName, ArtifactManifest]:
         """The committed outputs of each stage ``spec`` needs, in the order of its needs.
@@ -94,11 +90,7 @@ class ArtifactCache:
             created_at=self._clock(),
         )
         try:
-            self._store.put(
-                layout.manifest(stage_key),
-                BytesIO(manifest.model_dump_json(indent=2).encode()),
-                if_none_match=True,
-            )
+            put_document(self._store, layout.manifest(stage_key), manifest, if_none_match=True)
         except PreconditionFailedError:
             existing = self.get(stage_key)
             if existing is None:  # pragma: no cover - the manifest is never deleted
