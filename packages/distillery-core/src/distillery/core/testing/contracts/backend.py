@@ -6,7 +6,9 @@ Subclass ``BackendContract`` and provide:
 - ``requirement``: a ``ResourceRequirement`` the backend has at least one offer for.
 
 Every node the suite provisions is terminated when its test ends. Against a real provider the
-suite costs a few minutes of the cheapest matching node per provisioning test.
+suite costs a few minutes of the cheapest matching node per provisioning test. Like the
+watcher, the suite provisions the cheapest offer the provider can place, moving past offers that
+raise ``NoCapacityError``.
 """
 
 from collections.abc import Iterator
@@ -15,6 +17,7 @@ import pytest
 
 from distillery.core.api.backend import (
     Backend,
+    NoCapacityError,
     NodeHandle,
     NodeLaunch,
     NodeStatus,
@@ -46,7 +49,7 @@ class BackendContract:
     def node(
         self, backend: Backend, requirement: ResourceRequirement, launch: NodeLaunch
     ) -> Iterator[NodeHandle]:
-        handle = backend.provision(backend.offers(requirement)[0], launch)
+        handle = _provision_cheapest(backend, requirement, launch)
         try:
             yield handle
         finally:
@@ -89,3 +92,14 @@ class BackendContract:
         backend.terminate(node)
         assert backend.status(node) is NodeStatus.TERMINATED
         assert node not in backend.nodes()
+
+
+def _provision_cheapest(
+    backend: Backend, requirement: ResourceRequirement, launch: NodeLaunch
+) -> NodeHandle:
+    for offer in backend.offers(requirement):
+        try:
+            return backend.provision(offer, launch)
+        except NoCapacityError:
+            continue
+    pytest.fail("the provider could place none of the offers for the requirement fixture")
