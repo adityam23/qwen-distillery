@@ -7,11 +7,11 @@ from enum import StrEnum
 from typing import Final, Self
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import Field, JsonValue
 
 from distillery.backends.runpod.settings import RunpodSettings
 from distillery.core.api import BackendError, FrozenModel, LaunchRejectedError, NoCapacityError
-from distillery.http import Service, connect
+from distillery.http import Reply, Service, connect
 
 _MAX_PAGES: Final = 100
 _NOT_FOUND: Final = 404
@@ -57,11 +57,7 @@ class Availability(StrEnum):
         return tuple(Availability).index(self)
 
 
-class _Reply(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-
-class _PerCloud[T](_Reply):
+class _PerCloud[T](Reply):
     community: T
     secure: T
 
@@ -69,7 +65,7 @@ class _PerCloud[T](_Reply):
         return self.secure if cloud is Cloud.SECURE else self.community
 
 
-class GpuType(_Reply):
+class GpuType(Reply):
     """A catalog entry, with stock for the cloud and GPU count it was read for."""
 
     id: str
@@ -91,22 +87,22 @@ class GpuType(_Reply):
         )
 
 
-class _Catalog(_Reply):
+class _Catalog(Reply):
     gpus: list[GpuType]
 
 
-class Pod(_Reply):
+class Pod(Reply):
     id: str
     name: str
     status: PodStatus
 
 
-class _Pagination(_Reply):
+class _Pagination(Reply):
     next_cursor: str | None = Field(default=None, alias="nextCursor")
     has_next_page: bool = Field(default=False, alias="hasNextPage")
 
 
-class _PodPage(_Reply):
+class _PodPage(Reply):
     pods: list[Pod]
     pagination: _Pagination = _Pagination()
 
