@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from distillery.core.api import DEFAULT_NOTIFIED, Plugin, PluginGroup, StageKind, StageName
+from distillery.core.api import DEFAULT_NOTIFIED, Plugin, PluginGroup, StageKind
 from distillery.core.config import (
     ConfigError,
     UserConfig,
@@ -19,6 +19,7 @@ from distillery.core.config import (
 from distillery.core.node import STORE_ENV, TRACKER_ENV
 from distillery.core.plugins import UnknownPluginError, load_plugin
 from distillery.core.testing import (
+    FIRST,
     FakeBackend,
     InMemorySecrets,
     InMemoryStore,
@@ -220,7 +221,7 @@ stages:
     first, second = graph.stages
     assert first.kind is StageKind.NOOP
     assert first.resources.gpu_count == 1
-    assert second.needs == (StageName("first"),)
+    assert second.needs == (FIRST,)
     assert first.params == {"steps": 3}
 
 

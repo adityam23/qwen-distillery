@@ -8,7 +8,7 @@ from distillery.core.run import ArtifactCache, ArtifactManifest, Checkpoints, Pl
 from distillery.core.run.artifacts import InputMissingError
 from distillery.core.run.files import download_tree
 from distillery.core.run.layout import RunLayout
-from distillery.core.testing import InMemoryStore
+from distillery.core.testing import FIRST, InMemoryStore
 
 KEY = StageKey("k1")
 
@@ -27,7 +27,7 @@ def _commit(cache: ArtifactCache, local: Path, key: StageKey = KEY) -> ArtifactM
         kind=StageKind.NOOP,
         input_hashes=["b", "a"],
         run_id=RunId("r1"),
-        stage=StageName("first"),
+        stage=FIRST,
     )
 
 
@@ -79,7 +79,7 @@ def test_download_refuses_paths_outside_target(tmp_path: Path) -> None:
 
 def test_checkpoints_keep_only_the_latest(tmp_path: Path) -> None:
     store = InMemoryStore()
-    checkpoints = Checkpoints(store, RunId("r1"), StageName("first"))
+    checkpoints = Checkpoints(store, RunId("r1"), FIRST)
     assert checkpoints.latest() is None
     assert checkpoints.download_latest(tmp_path / "none") is None
     checkpoints.save(2, _tree(tmp_path / "c2", {"state.json": "2"}))
@@ -87,10 +87,10 @@ def test_checkpoints_keep_only_the_latest(tmp_path: Path) -> None:
     checkpoints.save(4, _tree(tmp_path / "c4", {"state.json": "4"}))
     assert checkpoints.latest() == 4
     layout = RunLayout(RunId("r1"))
-    keys = [i.key for i in store.list(layout.checkpoints(StageName("first")))]
+    keys = [i.key for i in store.list(layout.checkpoints(FIRST))]
     assert keys == [
         f"{layout.checkpoint(StageName('first'), 4)}state.json",
-        layout.latest_checkpoint(StageName("first")),
+        layout.latest_checkpoint(FIRST),
     ]
     assert checkpoints.download_latest(tmp_path / "got") == 4
     assert (tmp_path / "got" / "state.json").read_text() == "4"

@@ -136,7 +136,7 @@ def selftest(
         bool,
         typer.Option(
             "--local",
-            help="Run in this process on fakes, with one simulated preemption. Needs no config.",
+            help="Run in this process on fakes, with one node lost mid-stage. Needs no config.",
         ),
     ] = False,
     step_seconds: Annotated[
@@ -153,7 +153,7 @@ def selftest(
     with _user_errors():
         if local:
             view = run_local(
-                preempt=True,
+                lose_node=True,
                 step_seconds=0.05 if step_seconds is None else step_seconds,
                 on_change=_echo_change,
             )

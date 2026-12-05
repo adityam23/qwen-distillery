@@ -16,7 +16,7 @@ The `distillery` command-line interface. Part of [qwen-distillery](../../README.
 
 Commands that take a run id default to the active run. Only one run is active at a time.
 
-`distillery selftest --local` runs the same pipeline inside the command, on an in-memory store and a fake backend, and simulates one preemption. It needs no config and no accounts, so it shows the whole flow before anything is set up.
+`distillery selftest --local` runs the same pipeline inside the command, on an in-memory store and a fake backend, and loses one node mid-stage. It needs no config and no accounts, so it shows the whole flow before anything is set up.
 
 ## Files
 

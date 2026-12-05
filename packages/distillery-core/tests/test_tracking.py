@@ -11,17 +11,16 @@ from distillery.core.api import (
     RunOutcome,
     StageKey,
     StageKind,
-    StageName,
     StageRunInfo,
     StageStatus,
 )
-from distillery.core.testing import RecordedStage, RecordingTracker
+from distillery.core.testing import FIRST, RecordedStage, RecordingTracker
 from distillery.core.tracking import StageTracking, end_run
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 INFO = StageRunInfo(
     run_id=RunId("r1"),
-    stage=StageName("first"),
+    stage=FIRST,
     attempt_id=AttemptId("a1"),
     kind=StageKind.NOOP,
     stage_key=StageKey("k1"),

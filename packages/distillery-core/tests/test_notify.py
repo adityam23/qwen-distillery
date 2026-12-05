@@ -9,16 +9,14 @@ from distillery.core.api import (
     RunEvent,
     RunId,
     RunOutcome,
-    StageName,
     StageStatus,
     event_name,
 )
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run import Plan, RunRepository
-from distillery.core.testing import InMemoryStore, RecordingNotifier
+from distillery.core.testing import FIRST, InMemoryStore, RecordingNotifier
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
-FIRST = StageName("first")
 
 
 def _stage(status: StageStatus) -> RunEvent:

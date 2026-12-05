@@ -3,7 +3,6 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,6 @@ from distillery.core.api import (
     AttemptId,
     EventType,
     NodeTags,
-    Offer,
     RunId,
     StageKey,
     StageKind,
@@ -28,39 +26,31 @@ from distillery.core.run import (
     Plan,
     RunRepository,
     RunState,
-    StageGraph,
-    StageSpec,
     StageState,
     StaleAttemptError,
 )
 from distillery.core.stages import StagePrograms, builtin_programs
 from distillery.core.supervisor import Supervisor, SupervisorSettings, main
-from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock, RecordingTracker
+from distillery.core.testing import (
+    FIRST,
+    SECOND,
+    FakeBackend,
+    InMemoryStore,
+    ManualClock,
+    RecordingTracker,
+    gpu_offer,
+    noop_graph,
+)
 
-RUN, FIRST, SECOND = RunId("r1"), StageName("first"), StageName("second")
+RUN = RunId("r1")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 FAST = SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20), max_crash_retries=1)
 
 
 def _plan(**first_params: float) -> Plan:
     backend = FakeBackend()
-    backend.add_offer(
-        Offer(
-            backend="fake",
-            offer_id="cpu",
-            gpu_type=None,
-            gpu_count=0,
-            gpu_memory_gb=0,
-            price_per_hour=Decimal("0.10"),
-            interruptible=True,
-        )
-    )
-    graph = StageGraph(
-        stages=(
-            StageSpec(name=FIRST, kind=StageKind.NOOP, params={"steps": 3, **first_params}),
-            StageSpec(name=SECOND, kind=StageKind.NOOP, params={"steps": 2}, needs=(FIRST,)),
-        )
-    )
+    backend.add_offer(gpu_offer())
+    graph = noop_graph({"steps": 3, **first_params}, {"steps": 2})
     return make_plan(
         graph,
         run_id=RUN,

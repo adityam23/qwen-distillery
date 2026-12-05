@@ -1,13 +1,14 @@
 """The store layout is a compatibility contract: stores written by one release are read by the
 next. This pins every key; change it only together with a migration."""
 
-from distillery.core.api import AttemptId, RunId, StageKey, StageName
+from distillery.core.api import AttemptId, RunId, StageKey
 from distillery.core.run import layout
 from distillery.core.run.layout import RunLayout
+from distillery.core.testing import FIRST
 
 
 def test_every_key_of_the_layout() -> None:
-    run, stage = RunLayout(RunId("r1")), StageName("first")
+    run, stage = RunLayout(RunId("r1")), FIRST
     assert [
         layout.active_marker(RunId("r1")),
         layout.manifest(StageKey("k")),

@@ -36,9 +36,8 @@ from distillery.core.run import (
     total_usd,
 )
 from distillery.core.run.layout import RunLayout
-from distillery.core.testing import InMemoryStore, ManualClock
+from distillery.core.testing import FIRST, SECOND, InMemoryStore, ManualClock
 
-FIRST, SECOND = StageName("first"), StageName("second")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
 

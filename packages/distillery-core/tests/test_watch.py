@@ -1,6 +1,5 @@
 import time
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,6 @@ from distillery.core.api import (
     NoCapacityError,
     NodeHandle,
     NodeStatus,
-    Offer,
     RunId,
     RunOutcome,
     StageKey,
@@ -26,6 +24,8 @@ from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
 from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
+    FIRST,
+    SECOND,
     FakeBackend,
     InMemoryStore,
     InProcessLauncher,
@@ -33,24 +33,12 @@ from distillery.core.testing import (
     NullLauncher,
     RecordingNotifier,
     RecordingTracker,
+    gpu_offer,
 )
 from distillery.core.watch import RunWatcher, WatcherSettings
 
-FIRST, SECOND = StageName("first"), StageName("second")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 SETTINGS = WatcherSettings(max_capacity_wait=timedelta(minutes=5))
-
-
-def _offer(offer_id: str = "cpu", price: str = "0.10") -> Offer:
-    return Offer(
-        backend="fake",
-        offer_id=offer_id,
-        gpu_type=None,
-        gpu_count=0,
-        gpu_memory_gb=0,
-        price_per_hour=Decimal(price),
-        interruptible=True,
-    )
 
 
 class _Env:
@@ -67,7 +55,7 @@ class _Env:
         )
         self.backend = FakeBackend(launcher=self.launcher if nodes_run else NullLauncher())
         if stock:
-            self.backend.add_offer(_offer(), stock=stock)
+            self.backend.add_offer(gpu_offer(), stock=stock)
         self.repo = RunRepository(self.store, plan.run_id)
         self.repo.create(plan)
         self.tracker = RecordingTracker()
@@ -186,8 +174,8 @@ def test_nodes_get_the_node_environment_and_a_deadline(tmp_path: Path, plan: Pla
 
 def test_an_offer_gone_out_of_stock_falls_back_to_the_next(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan, stock=0)
-    env.backend.add_offer(_offer("cheap", "0.05"))
-    env.backend.add_offer(_offer("dear", "0.20"))
+    env.backend.add_offer(gpu_offer("cheap", "0.05"))
+    env.backend.add_offer(gpu_offer("dear", "0.20"))
     env.backend.fail_provision("cheap", NoCapacityError("cheap is gone"))
 
     env.run_stage(FIRST)
@@ -196,19 +184,19 @@ def test_an_offer_gone_out_of_stock_falls_back_to_the_next(tmp_path: Path, plan:
 
 def test_when_every_offer_is_gone_the_attempt_is_retracted(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan)
-    env.backend.fail_provision("cpu", NoCapacityError("cpu is gone"))
+    env.backend.fail_provision("gpu", NoCapacityError("gpu is gone"))
 
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)
     assert (first.status, first.waiting_since) == (StageStatus.PENDING, T0)
     assert first.attempts[0].outcome is StageStatus.STALLED
-    assert "no offer could be placed; the last said: cpu is gone" in env.stage_messages(FIRST)
+    assert "no offer could be placed; the last said: gpu is gone" in env.stage_messages(FIRST)
 
 
 def test_a_rejected_launch_stalls_the_stage_at_once(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan)
-    env.backend.add_offer(_offer("dear", "0.20"))
-    env.backend.fail_provision("cpu", LaunchRejectedError("402 balance too low"))
+    env.backend.add_offer(gpu_offer("dear", "0.20"))
+    env.backend.fail_provision("gpu", LaunchRejectedError("402 balance too low"))
 
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)
@@ -222,14 +210,14 @@ def test_a_provisioning_error_is_retried_without_counting_a_loss(
     tmp_path: Path, plan: Plan
 ) -> None:
     env = _Env(tmp_path, plan)
-    env.backend.fail_provision("cpu", TimeoutError("read timed out"))
+    env.backend.fail_provision("gpu", TimeoutError("read timed out"))
 
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)
     assert (first.status, first.waiting_since) == (StageStatus.PENDING, T0)
     assert "provisioning failed: read timed out" in env.stage_messages(FIRST)
 
-    env.backend.fail_provision("cpu", None)
+    env.backend.fail_provision("gpu", None)
     env.run_stage(FIRST)
     outcomes = [a.outcome for a in env.repo.state().stage(FIRST).attempts]
     assert outcomes == [StageStatus.STALLED, StageStatus.SUCCEEDED]
@@ -277,7 +265,9 @@ def _wait_for_checkpoint(store: InMemoryStore, run_id: RunId, stage: StageName) 
     return latest
 
 
-def test_a_preempted_stage_restarts_from_its_checkpoint(tmp_path: Path, plan: Plan) -> None:
+def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
+    tmp_path: Path, plan: Plan
+) -> None:
     slow = plan.model_copy(
         update={
             "graph": plan.graph.model_copy(
@@ -303,13 +293,13 @@ def test_a_preempted_stage_restarts_from_its_checkpoint(tmp_path: Path, plan: Pl
     lost = env.node(FIRST)
     _wait_for_checkpoint(env.store, slow.run_id, FIRST)
 
-    env.backend.preempt(lost)
+    env.backend.terminate(lost)
     assert isinstance(env.launcher.wait(lost), BaseException)
     env.clock.advance(SETTINGS.lost_after + timedelta(seconds=1))
     env.watcher.check_once()
 
     first = env.repo.state().stage(FIRST)
-    assert [a.outcome for a in first.attempts] == [StageStatus.PREEMPTED, None]
+    assert [a.outcome for a in first.attempts] == [StageStatus.FAILED, None]
     assert first.attempts[0].node_released
     assert env.backend.status(lost) is NodeStatus.TERMINATED
     retry = env.node(FIRST)

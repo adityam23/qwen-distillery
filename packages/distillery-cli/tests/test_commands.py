@@ -14,15 +14,12 @@ from distillery.core.api import (
     AttemptId,
     NodeLaunch,
     NodeTags,
-    Offer,
-    ResourceRequirement,
     RunId,
-    StageName,
 )
 from distillery.core.service import RunService
 from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
-from distillery.core.testing import FakeBackend, InMemoryStore, InProcessLauncher
+from distillery.core.testing import FIRST, ONE_GPU, FakeBackend, InMemoryStore, InProcessLauncher
 from distillery.core.watch import RunWatcher
 
 type Invoke = Callable[..., Result]
@@ -65,7 +62,16 @@ def test_plan_prints_prices_and_total(invoke: Invoke, run_file: Path) -> None:
         "cost",
     ]
     # 600 steps of 6 s plus 5 min boot is 1h05m at $0.20 an hour, capped 10% higher.
-    assert lines[2].split() == ["first", "1x", "FAKE", "spot", "$0.20", "$0.22", "1h05m", "$0.22"]
+    assert lines[2].split() == [
+        "first",
+        "1x",
+        "FAKE",
+        "on-demand",
+        "$0.20",
+        "$0.22",
+        "1h05m",
+        "$0.22",
+    ]
     assert lines[3].split()[0] == "second"
     assert lines[4].split() == ["total", "$0.23"]  # second costs only its 5 min boot
 
@@ -127,9 +133,9 @@ def test_unknown_run_is_reported(invoke: Invoke) -> None:
 
 
 def test_gc_terminates_orphans(invoke: Invoke, backend: FakeBackend) -> None:
-    tags = NodeTags(run_id=RunId("gone"), stage=StageName("first"), attempt_id=AttemptId("a1"))
+    tags = NodeTags(run_id=RunId("gone"), stage=FIRST, attempt_id=AttemptId("a1"))
     launch = NodeLaunch(image="img", command=("true",), tags=tags)
-    node = backend.provision(_gpu_offer(backend), launch)
+    node = backend.provision(backend.offers(ONE_GPU)[0], launch)
     result = invoke("gc")
     assert result.exit_code == 0
     assert result.output.splitlines() == [
@@ -155,7 +161,7 @@ def test_selftest_runs_through_the_watcher(tmp_path: Path, backend: FakeBackend)
         settings=SupervisorSettings(heartbeat_interval=timedelta(seconds=1)),
     )
     running = FakeBackend(launcher=launcher)
-    running.add_offer(_gpu_offer(backend), stock=2)
+    running.add_offer(backend.offers(ONE_GPU)[0], stock=2)
     services = Services(
         runs=RunService(store, running, programs=builtin_programs()),
         node_image="img",
@@ -168,10 +174,6 @@ def test_selftest_runs_through_the_watcher(tmp_path: Path, backend: FakeBackend)
     assert result.exit_code == 0, result.output
     assert "terminated 0 orphaned node(s)" in result.output
     assert result.output.strip().endswith("selftest passed")
-
-
-def _gpu_offer(backend: FakeBackend) -> Offer:
-    return backend.offers(ResourceRequirement(gpu_count=1))[0]
 
 
 @contextmanager
