@@ -12,6 +12,7 @@ from typing import Annotated, cast
 import typer
 
 from distillery.cli.render import plan_table, status_table
+from distillery.cli.selftest import run_local, selftest_graph
 from distillery.cli.wiring import Services, ServicesFactory, from_config
 from distillery.core import __version__
 from distillery.core.api.ids import RunId
@@ -22,7 +23,6 @@ from distillery.core.plugins import UnknownPluginError
 from distillery.core.run import NothingToResumeError
 from distillery.core.run.plan import Plan, StageGraph
 from distillery.core.run.repository import RunNotFoundError
-from distillery.core.selftest import run_local, selftest_graph
 from distillery.core.service import AnotherRunActiveError, RunView
 
 app = typer.Typer(

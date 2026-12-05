@@ -1,7 +1,7 @@
 import pytest
 
+from distillery.cli.selftest import FIRST, SECOND, run_local, selftest_graph
 from distillery.core.api import StageStatus
-from distillery.core.selftest import FIRST, SECOND, run_local, selftest_graph
 from distillery.core.service import RunView
 
 

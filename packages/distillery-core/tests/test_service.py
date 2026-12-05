@@ -24,7 +24,7 @@ from distillery.core.run import (
     StageGraph,
     StageSpec,
 )
-from distillery.core.service import AnotherRunActiveError, RunService
+from distillery.core.service import AnotherRunActiveError, RunService, RunView
 from distillery.core.stages import builtin_programs
 from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock
 from distillery.core.watch import RunWatcher
@@ -164,3 +164,23 @@ def test_gc_terminates_orphans(backend: FakeBackend) -> None:
     assert RunService(store, backend, programs=builtin_programs()).gc() == [node]
     assert backend.nodes() == []
     assert ActiveRuns(store).list() == []
+
+
+def test_wait_reports_each_change_and_polls_until_the_run_settles(backend: FakeBackend) -> None:
+    store = InMemoryStore()
+    service = RunService(store, backend, programs=builtin_programs())
+    plan = service.plan(_graph(), image="img")
+    service.start(plan)
+    service.stop(plan.run_id)
+    watcher = RunWatcher(store, backend, programs=builtin_programs())
+    changes: list[RunView] = []
+    polls: list[RunView] = []
+
+    def on_poll(view: RunView) -> None:
+        polls.append(view)
+        watcher.check_once()  # settles the stopped run
+
+    view = service.wait(plan.run_id, poll=0, on_change=changes.append, on_poll=on_poll)
+    assert not view.active
+    assert [v.active for v in polls] == [True]
+    assert changes == [*polls, view]

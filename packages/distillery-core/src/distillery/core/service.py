@@ -89,8 +89,13 @@ class RunService:
         *,
         poll: float = 5,
         on_change: Callable[[RunView], None] = lambda _: None,
+        on_poll: Callable[[RunView], None] = lambda _: None,
     ) -> RunView:
-        """Poll the run until the watcher settles it, reporting every change of its state."""
+        """Poll the run until the watcher settles it, reporting every change of its state.
+
+        ``on_poll`` sees the view of every poll that leaves the run going; ``selftest --local``
+        drives its in-process watcher with it.
+        """
         last: RunState | None = None
         while True:
             view = self.view(run_id)
@@ -99,6 +104,7 @@ class RunService:
                 last = view.state
             if not view.active:
                 return view
+            on_poll(view)
             time.sleep(poll)
 
     def active_run(self) -> RunId | None:

@@ -116,23 +116,21 @@ def _drive(
     service.start(plan)
     checkpoints = Checkpoints(store, plan.run_id, FIRST)
     deadline = time.monotonic() + timeout
-    last: RunView | None = None
-    while True:
-        watcher.check_once()
-        view = service.view(plan.run_id)
-        if last is None or view.state != last.state:
-            on_change(view)
-        last = view
-        if not view.active:
-            return view
-        if preempt and checkpoints.latest() is not None:
+    pending_preemption = preempt
+
+    def on_poll(view: RunView) -> None:
+        """What the watcher service and a real preemption would do between two polls."""
+        nonlocal pending_preemption
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"selftest run {plan.run_id} did not finish in {timeout}s")
+        if pending_preemption and checkpoints.latest() is not None:
             node = _running_node(view, FIRST)
             if node is not None:
                 backend.preempt(node)
-                preempt = False
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"selftest run {plan.run_id} did not finish in {timeout}s")
-        time.sleep(0.05)
+                pending_preemption = False
+        watcher.check_once()
+
+    return service.wait(plan.run_id, poll=0.05, on_change=on_change, on_poll=on_poll)
 
 
 def _running_node(view: RunView, stage: StageName) -> NodeHandle | None:
