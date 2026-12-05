@@ -4,7 +4,8 @@
 # Runs are pinned to the image by digest. CUDA and the training engines join with M2.
 
 FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
-FROM docker.io/tailscale/tailscale:v1.106.4 AS tailscale
+# The newest stable Tailscale at build time; the image digest pins what a run gets.
+FROM docker.io/tailscale/tailscale:stable AS tailscale
 
 FROM docker.io/library/python:3.12-slim-bookworm AS build
 COPY --from=uv /uv /usr/local/bin/uv
