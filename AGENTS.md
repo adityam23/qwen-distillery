@@ -6,7 +6,7 @@ qwen-distillery is an orchestration layer that distils open-weight teacher model
 
 ## Commands
 
-Use `uv run` for every Python invocation. Never use the system `python3`.
+Use `uv run` for every Python invocation. Never use the system `python3`, not even for a one-off or temporary script; run those with `uv run python` too.
 
 ```sh
 make sync               # install every workspace package and the dev tools
