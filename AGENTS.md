@@ -1,0 +1,70 @@
+# AGENTS.md
+
+This file guides coding agents working in this repository.
+
+qwen-distillery is an orchestration layer that distils open-weight teacher models into Qwen students. It plans, budgets, launches, supervises, evaluates and exports training runs on existing engines (Axolotl, verl), on cheap compute (Runpod first), with observability in MLflow. The design lives in `docs/adr/`. Read the relevant ADR before changing behaviour, and amend or supersede it in the same PR when the behaviour changes.
+
+## Commands
+
+Use `uv run` for every Python invocation. Never use the system `python3`, not even for a one-off or temporary script; run those with `uv run python` too.
+
+```sh
+make sync               # install every workspace package and the dev tools
+make fmt                # ruff format + ruff check --fix
+make check              # lint, typecheck (pyright strict), import contracts, tests with coverage
+make test-integration   # tests marked `integration` (starts a throwaway RustFS container unless
+                        # DISTILLERY_S3_TEST_ENDPOINT and DISTILLERY_S3_TEST_BUCKET are set)
+uv run pytest packages/distillery-core/tests/test_watch.py::test_name -q   # one test
+uv run distillery --help
+```
+
+`make check` must pass before every commit. The pre-commit hooks run the same checks and enforce Conventional Commits messages (`feat(scope): ...`, `fix: ...`). Integration tests are excluded from the default run by `-m "not integration"`. Coverage is measured on `distillery.core` and must stay at or above 85%.
+
+The repository uses SHA-256 git object names, so tools that assume SHA-1 (for example `actions/checkout`) do not work with it.
+
+## Architecture
+
+The repository is a uv workspace. Every package in `packages/` is published separately (ADR-0003), and all share the `distillery` namespace.
+
+- `distillery-core` (`distillery.core`) holds the domain and the orchestration logic. `distillery.core.api` is the only surface plugins may import: the plugin protocols (`Backend`, `ArtifactStore`, `SecretProvider`, `Notifier`, `Tracker`), the ids, events and stage models.
+- Plugins (`distillery-backend-*`, `distillery-store-*`, `distillery-secrets-*`, `distillery-notifier-*`, `distillery-tracker-*`) each export a `PLUGIN = Plugin(config_model, factory)` and register it under an entry-point group from `PluginGroup` in `distillery.core.api.plugin`. The core finds them through `distillery.core.plugins`; it never imports them by name.
+- `distillery-cli` and `distillery-watcher` sit on top of the core and wire plugins together only through entry points.
+- Packages without code yet (engines, models, teacher, domain, sandbox, Infisical secrets) are placeholders for later milestones.
+
+import-linter enforces these layers in `make check`: the core imports no plugin, CLI or watcher, and no heavy library (torch, mlflow, sky, boto3, ray, transformers, vllm); plugins import only `distillery.core.api`; plugins never import each other; the CLI and watcher never import plugins. Fix a violation by moving the code to the right layer, never by loosening a contract.
+
+### Run lifecycle
+
+The artifact store is the single source of truth. Each run has a plan, a `state.json`, an event log and per-attempt heartbeat leases, kept in the store under `distillery.core.run` (`RunRepository`, `RunState`, `ActiveRuns`, the stage-key cache, checkpoints, ledger). Every state change is one conditional write (`if_match` / `if_none_match` on the store's etag) through `RunRepository.update`, so two writers racing cannot both win.
+
+- `distillery start` (`service.py`) plans the run (`planner.py`: live offers within a price cap per stage), creates its state and marks it active.
+- The watcher (`watch.py`, run in a loop by `distillery-watcher`) polls active runs. Each pass it declares attempts with stale leases lost and sends them back to pending, releases nodes of ended attempts, starts ready stages on the cheapest offer, settles finished runs, relays unsent events to notifiers, and finally terminates orphan nodes.
+- On each node, `distillery-supervisor` (`supervisor.py`) restores the latest checkpoint, runs the stage program, writes the heartbeat lease, uploads checkpoints and outputs, and records the attempt's outcome in the state. The node image is built from `images/node/`.
+- Stage kinds are programs resolved in `distillery.core.stages`. The `noop` kind, driven by `distillery selftest`, exercises the whole flow without training.
+
+Plugin interfaces are synchronous. The supervisor and watcher are asyncio and call plugins through `asyncio.to_thread`. Time goes through `distillery.core.clock.Clock` so tests can drive it with `ManualClock`.
+
+### Testing
+
+- Fakes, fixtures and harnesses live in `distillery.core.testing` (in-memory store, fake backend with in-process or subprocess launchers, recording notifier and tracker, in-memory secrets, manual clock). Plugin-specific stand-ins live in that plugin's own `testing.py` (for example `FakeRunpod`). Import them; never re-declare a fake in a test file.
+- Every implementation of a plugin protocol must pass its shared contract suite in `distillery.core.testing.contracts` (`ArtifactStoreContract`, `BackendContract`), by subclassing it and providing the fixture. Add a protocol, add its contract suite.
+- Live-service tests are marked `integration`.
+
+## Rules for changes
+
+These rules exist because duplication crept in one PR at a time, each copying the pattern of the one before.
+
+- **Search before you write.** Before adding a function, constant, model, loop, fixture, fake, settings field or error format, grep the whole repository (`packages/*/src` and `packages/*/tests`) for the same concept by name and by shape. Reuse or extend what exists.
+- **The second occurrence means refactor.** When a change would write the same logic, boilerplate or guard a second time, extract it into one shared place first, in the same PR. If a feature needs the same edit at several call sites, change the underlying mechanism instead.
+- **An existing copy-paste is a defect, not a template.** If the code you extend is already duplicated, consolidate it as part of the change.
+- **No speculative surface.** Do not add optional parameters, protocol members, enum values or config fields that nothing uses yet. If an ADR calls for them in a later milestone, leave them out until a real consumer lands with them.
+- **Self-review the diff for duplication before every commit.** For each new symbol, grep for siblings. In the PR body, state what was reused and what was consolidated.
+- **Code is the source of truth.** Comments, docs and ADRs can be out of date. Check the real implementation before relying on them, and fix stale ones you touch.
+
+## Conventions
+
+- Python 3.12 (ADR-0025). Ruff with line length 100, absolute imports only, pyright strict. Pydantic models for config and API types are frozen with `extra="forbid"`.
+- Secrets in config are references such as `secret://NAME`, resolved by the core (ADR-0019). Never log or print a resolved secret.
+- `docs/DECISIONS.md` is a local, gitignored scratch file for decisions not yet recorded in an ADR. Never commit it.
+- Write Markdown prose in full sentences without hard-wrapping paragraphs.
+- Work on a branch off `main` and merge through a pull request.
