@@ -10,6 +10,7 @@ from botocore.stub import ANY, Stubber
 
 from distillery.core.api.store import ETag, ObjectNotFoundError, PreconditionFailedError
 from distillery.stores.s3 import S3Settings, S3Store
+from distillery.stores.s3.store import make_client
 
 SETTINGS = S3Settings(bucket="bucket", prefix="p/", multipart_threshold_mb=5)
 PART = 5 * 1024 * 1024
@@ -105,3 +106,20 @@ def test_failed_multipart_upload_is_aborted(stub: Stubber, store: S3Store) -> No
 def test_conditions_are_exclusive(store: S3Store) -> None:
     with pytest.raises(ValueError, match="mutually exclusive"):
         store.put("a", BytesIO(b"x"), if_match=ETag('"e"'), if_none_match=True)
+
+
+@pytest.mark.parametrize(
+    ("proxy_url", "proxies"),
+    [
+        (None, None),
+        (
+            "http://localhost:1055",
+            {"http": "http://localhost:1055", "https": "http://localhost:1055"},
+        ),
+    ],
+)
+def test_the_client_uses_the_store_proxy_only(
+    proxy_url: str | None, proxies: dict[str, str] | None
+) -> None:
+    client = make_client(S3Settings(bucket="bucket", proxy_url=proxy_url))
+    assert vars(client.meta.config)["proxies"] == proxies  # not in the botocore stubs
