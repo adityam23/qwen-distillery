@@ -172,8 +172,6 @@ source_modules = [
 ]
 forbidden_modules = ["distillery.core"]
 ignore_imports = ["** -> distillery.core.api", "** -> distillery.core.api.**"]
-# Plugins do not import the API yet; keep the exemption without failing on it.
-unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 name = "Plugins are independent of each other"

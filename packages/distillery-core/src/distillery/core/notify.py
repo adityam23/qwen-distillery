@@ -2,8 +2,9 @@
 
 The watcher relays: after each pass over a run, every event of the run that was not yet sent
 goes to each notifier whose filter wants it, in the order they happened. A count of the events
-sent is the relay's place in the log, kept in memory between passes, so a pass with no new
-events reads nothing and one with new events reads only those. Nodes never notify.
+sent is the relay's place in the log. It is kept in the store, read once per repository and
+cached, so a pass with no new events reads nothing and one with new events reads only those.
+Nodes never notify.
 Delivery is at least once and best-effort: a failing notifier is logged and the event is not
 retried, since the event log in the store stays the record.
 """
