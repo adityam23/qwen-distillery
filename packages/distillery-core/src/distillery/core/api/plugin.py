@@ -1,6 +1,6 @@
 """What a plugin package exposes through its entry point (ADR-0005)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -12,6 +12,7 @@ class PluginGroup(StrEnum):
 
     BACKENDS = "distillery.backends"
     STORES = "distillery.stores"
+    SECRETS = "distillery.secrets"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +26,6 @@ class Plugin[C: BaseModel, T]:
     config_model: type[C]
     create: Callable[[C], T]
 
-    def build(self, settings: dict[str, object]) -> T:
+    def build(self, settings: Mapping[str, object]) -> T:
         """Validate ``settings`` against the config model and create the implementation."""
         return self.create(self.config_model.model_validate(settings))

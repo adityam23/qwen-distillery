@@ -29,7 +29,8 @@ def from_config(path: Path | None) -> ServicesFactory:
 
     def build() -> Services:
         config = UserConfig.load(path)
-        runs = RunService(config.make_store(), config.make_backend())
+        secrets = config.make_secrets()
+        runs = RunService(config.make_store(secrets), config.make_backend(secrets))
         return Services(runs=runs, node_image=config.node_image)
 
     return build

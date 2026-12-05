@@ -1,0 +1,22 @@
+[project]
+name = "distillery-secrets-keyring"
+version = "0.0.0"
+description = "Local secret provider: the OS keyring, with a .env file as fallback."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "distillery-core",
+    "keyring>=25.0",
+    "python-dotenv>=1.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/distillery"]
+
+[project.entry-points."distillery.secrets"]
+keyring = "distillery.secrets.keyring:PLUGIN"
