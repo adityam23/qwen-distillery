@@ -1,4 +1,4 @@
-"""Markers of the runs the watcher looks after: ``active/<run_id>``.
+"""Markers of the runs the watcher looks after (``layout.active_marker``).
 
 Written when a run is created or resumed, removed when the run has nothing left to do, so the
 watcher lists one small prefix instead of every run's files.
@@ -8,8 +8,7 @@ from io import BytesIO
 
 from distillery.core.api.ids import RunId
 from distillery.core.api.store import ArtifactStore
-
-_PREFIX = "active/"
+from distillery.core.run import layout
 
 
 class ActiveRuns:
@@ -17,10 +16,12 @@ class ActiveRuns:
         self._store = store
 
     def add(self, run_id: RunId) -> None:
-        self._store.put(f"{_PREFIX}{run_id}", BytesIO(b""))
+        self._store.put(layout.active_marker(run_id), BytesIO(b""))
 
     def remove(self, run_id: RunId) -> None:
-        self._store.delete(f"{_PREFIX}{run_id}")
+        self._store.delete(layout.active_marker(run_id))
 
     def list(self) -> list[RunId]:
-        return [RunId(info.key.removeprefix(_PREFIX)) for info in self._store.list(_PREFIX)]
+        return [
+            layout.run_of_active_marker(info.key) for info in self._store.list(layout.ACTIVE_RUNS)
+        ]

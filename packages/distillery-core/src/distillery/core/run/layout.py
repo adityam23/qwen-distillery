@@ -1,0 +1,80 @@
+"""Every key the platform writes in the ArtifactStore (ADR-0004), in one place.
+
+- ``active/<run_id>``: a marker per run the watcher looks after.
+- ``runs/<run_id>/``: the run, see ``RunLayout``.
+- ``artifacts/<stage_key>/files/``: a stage's committed outputs.
+- ``cache/<stage_key>.json``: the manifest that commits those outputs.
+
+Nothing else builds a store key, so the layout can only change here.
+"""
+
+from dataclasses import dataclass
+from typing import Final
+
+from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
+
+ACTIVE_RUNS: Final = "active/"
+
+
+def active_marker(run_id: RunId) -> str:
+    return f"{ACTIVE_RUNS}{run_id}"
+
+
+def run_of_active_marker(key: str) -> RunId:
+    return RunId(key.removeprefix(ACTIVE_RUNS))
+
+
+def manifest(stage_key: StageKey) -> str:
+    return f"cache/{stage_key}.json"
+
+
+def artifact_files(stage_key: StageKey) -> str:
+    return f"artifacts/{stage_key}/files/"
+
+
+@dataclass(frozen=True, slots=True)
+class RunLayout:
+    """The keys of one run, all under ``runs/<run_id>/``."""
+
+    run_id: RunId
+
+    @property
+    def root(self) -> str:
+        return f"runs/{self.run_id}/"
+
+    @property
+    def plan(self) -> str:
+        """Written once, when the run is created."""
+        return f"{self.root}plan.json"
+
+    @property
+    def state(self) -> str:
+        """Changed only by conditional write."""
+        return f"{self.root}state.json"
+
+    @property
+    def events(self) -> str:
+        return f"{self.root}events/"
+
+    @property
+    def ledger(self) -> str:
+        return f"{self.root}ledger/"
+
+    @property
+    def notified(self) -> str:
+        """The events the watcher has sent to the notifiers."""
+        return f"{self.root}notified.json"
+
+    def lease(self, stage: StageName, attempt_id: AttemptId) -> str:
+        """The heartbeat of one attempt."""
+        return f"{self.root}leases/{stage}/{attempt_id}"
+
+    def checkpoints(self, stage: StageName) -> str:
+        return f"{self.root}stages/{stage}/checkpoints/"
+
+    def checkpoint(self, stage: StageName, step: int) -> str:
+        return f"{self.checkpoints(stage)}{step:012d}/"
+
+    def latest_checkpoint(self, stage: StageName) -> str:
+        """Points at the stage's latest checkpoint."""
+        return f"{self.checkpoints(stage)}latest.json"

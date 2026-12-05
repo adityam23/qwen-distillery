@@ -6,6 +6,7 @@ import pytest
 from distillery.core.api import RunId, StageKey, StageKind, StageName
 from distillery.core.run import ArtifactCache, ArtifactManifest, Checkpoints
 from distillery.core.run.files import download_tree
+from distillery.core.run.layout import RunLayout
 from distillery.core.testing import InMemoryStore
 
 KEY = StageKey("k1")
@@ -70,10 +71,11 @@ def test_checkpoints_keep_only_the_latest(tmp_path: Path) -> None:
     checkpoints.save(2, _tree(tmp_path / "c2b", {"state.json": "2b"}))
     checkpoints.save(4, _tree(tmp_path / "c4", {"state.json": "4"}))
     assert checkpoints.latest() == 4
-    keys = [i.key for i in store.list("runs/r1/stages/first/checkpoints/")]
+    layout = RunLayout(RunId("r1"))
+    keys = [i.key for i in store.list(layout.checkpoints(StageName("first")))]
     assert keys == [
-        "runs/r1/stages/first/checkpoints/000000000004/state.json",
-        "runs/r1/stages/first/checkpoints/latest.json",
+        f"{layout.checkpoint(StageName('first'), 4)}state.json",
+        layout.latest_checkpoint(StageName("first")),
     ]
     assert checkpoints.download_latest(tmp_path / "got") == 4
     assert (tmp_path / "got" / "state.json").read_text() == "4"

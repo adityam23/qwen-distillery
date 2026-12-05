@@ -35,6 +35,7 @@ from distillery.core.run import (
     UnknownStageError,
     total_usd,
 )
+from distillery.core.run.layout import RunLayout
 from distillery.core.testing import InMemoryStore, ManualClock
 
 FIRST, SECOND = StageName("first"), StageName("second")
@@ -83,7 +84,7 @@ def test_create_is_safe_to_repeat_after_a_partial_write(
     repo.create(plan)
     ActiveRuns(store).remove(plan.run_id)
     if written == "plan":
-        store.delete("runs/r1/state.json")
+        store.delete(RunLayout(plan.run_id).state)
     repo.create(plan)
     assert ActiveRuns(store).list() == [plan.run_id]
 
@@ -120,9 +121,10 @@ def test_update_applies_change_and_skips_no_op_writes(
     attempt = new.stage(FIRST).current_attempt
     assert attempt is not None
     assert attempt.attempt_id == "a1"
-    etag = store.head("runs/r1/state.json").etag
+    state_key = RunLayout(repo.run_id).state
+    etag = store.head(state_key).etag
     repo.update(lambda s: s)
-    assert store.head("runs/r1/state.json").etag == etag
+    assert store.head(state_key).etag == etag
 
 
 def test_update_reapplies_change_after_a_concurrent_write(
@@ -231,7 +233,7 @@ def test_event_fields_must_match_type(kwargs: dict[str, object], message: str) -
 
 def test_append_log_needs_a_folder_prefix(store: InMemoryStore) -> None:
     with pytest.raises(ValueError, match="must end"):
-        AppendLog(store, "runs/r1/events", RunEvent, ManualClock())
+        AppendLog(store, "no-folder", RunEvent, ManualClock())
 
 
 def test_stage_lifecycle_methods(plan: Plan) -> None:

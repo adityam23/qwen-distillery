@@ -1,9 +1,8 @@
 """Reads and writes a run's state in the ArtifactStore (ADR-0004).
 
-Layout under ``runs/<run_id>/``: ``plan.json`` (written once), ``state.json`` (changed only by
-conditional write through ``RunRepository.update``), ``events/`` and ``ledger/`` (append-only),
-``leases/<stage>/<attempt>`` (heartbeats), and ``notified.json`` (the events the watcher has sent
-to the notifiers).
+The keys are in ``RunLayout``: the plan (written once), the state (changed only by conditional
+write through ``RunRepository.update``), events and ledger (append-only), one heartbeat lease per
+attempt, and the events the watcher has sent to the notifiers.
 """
 
 from collections.abc import Callable
@@ -22,6 +21,7 @@ from distillery.core.api.store import (
 )
 from distillery.core.clock import Clock, system_clock
 from distillery.core.run.active import ActiveRuns
+from distillery.core.run.layout import RunLayout
 from distillery.core.run.ledger import LedgerEntry
 from distillery.core.run.log import AppendLog
 from distillery.core.run.plan import Plan
@@ -60,18 +60,10 @@ class RunRepository:
         self._store = store
         self._clock = clock
         self.run_id = run_id
-        self._root = f"runs/{run_id}/"
+        self._layout = RunLayout(run_id)
         self._max_update_tries = max_update_tries
-        self.events = AppendLog(store, f"{self._root}events/", RunEvent, clock)
-        self.ledger = AppendLog(store, f"{self._root}ledger/", LedgerEntry, clock)
-
-    @property
-    def _plan_key(self) -> str:
-        return f"{self._root}plan.json"
-
-    @property
-    def _state_key(self) -> str:
-        return f"{self._root}state.json"
+        self.events = AppendLog(store, self._layout.events, RunEvent, clock)
+        self.ledger = AppendLog(store, self._layout.ledger, LedgerEntry, clock)
 
     def create(self, plan: Plan) -> RunState:
         """Write ``plan`` and its initial state, and mark the run active.
@@ -82,13 +74,13 @@ class RunRepository:
         if plan.run_id != self.run_id:
             raise ValueError(f"plan is for run {plan.run_id!r}, not {self.run_id!r}")
         try:
-            self._store.put(self._plan_key, _dump(plan), if_none_match=True)
+            self._store.put(self._layout.plan, _dump(plan), if_none_match=True)
         except PreconditionFailedError:
             if self.plan() != plan:
                 raise RunExistsError(self.run_id) from None
         state = RunState.for_plan(plan)
         try:
-            self._store.put(self._state_key, _dump(state), if_none_match=True)
+            self._store.put(self._layout.state, _dump(state), if_none_match=True)
         except PreconditionFailedError:
             # An untouched initial state is this same create, repeated after a crash before the
             # run was marked active. Finishing it is safe.
@@ -98,10 +90,10 @@ class RunRepository:
         return state
 
     def plan(self) -> Plan:
-        return Plan.model_validate_json(self._read(self._plan_key)[0])
+        return Plan.model_validate_json(self._read(self._layout.plan)[0])
 
     def state(self) -> RunState:
-        return RunState.model_validate_json(self._read(self._state_key)[0])
+        return RunState.model_validate_json(self._read(self._layout.state)[0])
 
     def update(self, change: Callable[[RunState], RunState]) -> RunState:
         """Apply ``change`` to the current state and write the result by conditional write.
@@ -112,17 +104,17 @@ class RunRepository:
         returns the state unchanged writes nothing.
         """
         for _ in range(self._max_update_tries):
-            raw, etag = self._read(self._state_key)
+            raw, etag = self._read(self._layout.state)
             current = RunState.model_validate_json(raw)
             new = change(current)
             if new == current:
                 return current
             try:
-                self._store.put(self._state_key, _dump(new), if_match=etag)
+                self._store.put(self._layout.state, _dump(new), if_match=etag)
             except PreconditionFailedError:
                 continue
             return new
-        raise StateConflictError(f"{self._state_key} changed {self._max_update_tries} times")
+        raise StateConflictError(f"{self._layout.state} changed {self._max_update_tries} times")
 
     def record_status(
         self,
@@ -151,7 +143,7 @@ class RunRepository:
         has its own lease, so a node that outlives its attempt cannot keep the next one's alive
         or make it look lost.
         """
-        self._store.put(self._lease_key(stage, attempt_id), BytesIO(b""))
+        self._store.put(self._layout.lease(stage, attempt_id), BytesIO(b""))
 
     def read_lease(self, stage: StageName, attempt_id: AttemptId) -> datetime | None:
         """When the attempt's lease was last renewed, by the store's clock, or ``None``.
@@ -159,14 +151,14 @@ class RunRepository:
         Liveness is judged by the store's last-modified time, never by node clocks.
         """
         try:
-            return self._store.head(self._lease_key(stage, attempt_id)).last_modified
+            return self._store.head(self._layout.lease(stage, attempt_id)).last_modified
         except ObjectNotFoundError:
             return None
 
     def notified(self) -> frozenset[str]:
         """The keys of the events already sent to the notifiers."""
         try:
-            body, _ = self._store.get(self._notified_key)
+            body, _ = self._store.get(self._layout.notified)
         except ObjectNotFoundError:
             return frozenset()
         return frozenset(Notified.model_validate_json(body.read()).keys)
@@ -174,14 +166,7 @@ class RunRepository:
     def mark_notified(self, keys: frozenset[str]) -> None:
         """Replace the sent keys. Only the watcher writes them, so no conditional write."""
         body = Notified(keys=sorted(keys)).model_dump_json().encode()
-        self._store.put(self._notified_key, BytesIO(body))
-
-    @property
-    def _notified_key(self) -> str:
-        return f"{self._root}notified.json"
-
-    def _lease_key(self, stage: StageName, attempt_id: AttemptId) -> str:
-        return f"{self._root}leases/{stage}/{attempt_id}"
+        self._store.put(self._layout.notified, BytesIO(body))
 
     def _read(self, key: str) -> tuple[bytes, ETag]:
         try:

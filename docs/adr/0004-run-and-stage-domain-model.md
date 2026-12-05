@@ -24,7 +24,7 @@ A run is made of steps with very different needs: teacher generation is API-boun
 
 `stage_key = sha256(kind, canonical(params), sorted(input artifact hashes), stage implementation version, image digest)`.
 
-Before provisioning a stage, the runner or relay looks up `cache/<stage_key>` in the ArtifactStore. A hit skips the stage and reuses its outputs. Cache entries are write-once; concurrent writers are prevented by conditional writes (ADR-0020). This is what makes generated datasets reusable across runs, and the calculator prices cached stages at zero.
+Before provisioning a stage, the runner or relay looks up the manifest `cache/<stage_key>.json` in the ArtifactStore. A hit skips the stage and reuses its outputs, which live under `artifacts/<stage_key>/files/`. Cache entries are write-once; concurrent writers are prevented by conditional writes (ADR-0020). This is what makes generated datasets reusable across runs, and the calculator prices cached stages at zero.
 
 Parameters that should not invalidate the cache (e.g. logging verbosity) are marked as non-semantic in the stage's parameter model and excluded from the key.
 
@@ -36,6 +36,11 @@ The **ArtifactStore is the authoritative store of run state**; MLflow mirrors it
 - `state.json`: per-stage status, attempt ids, node handles, the `stop_requested` flag. Updated only by conditional write (compare-and-swap on the object ETag), so two nodes cannot both claim a stage.
 - `ledger/`: append-only cost entries (ADR-0011).
 - `events/`: append-only lifecycle events (used for notifications and `distillery logs`).
+- `notified.json`: the events the watcher has already sent to the notifiers.
+- `leases/<stage>/<attempt_id>`: the heartbeat lease of one attempt, judged by the object's last-modified time.
+- `stages/<stage>/checkpoints/`: one folder per checkpoint step, plus `latest.json` pointing at the newest.
+
+A marker `active/<run_id>` lists each run the watcher looks after. Every store key is built in one module, `distillery.core.run.layout`, so the layout changes only there.
 
 Stage statuses: `pending → provisioning → running → (checkpointing) → finalizing → succeeded`, with terminal alternatives `failed`, `stopped:budget`, `stopped:degraded`, `stopped:user`, and the non-terminal `preempted` and `stalled`, which are resumable.
 
