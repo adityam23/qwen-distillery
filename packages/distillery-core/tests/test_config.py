@@ -4,12 +4,12 @@ from importlib.metadata import EntryPoint, EntryPoints
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SecretStr
 
 from distillery.core.api import Plugin, PluginGroup, StageKind, StageName
 from distillery.core.config import ConfigError, UserConfig, default_config_path, load_graph
 from distillery.core.plugins import UnknownPluginError, load_plugin
-from distillery.core.testing import FakeBackend, InMemoryStore
+from distillery.core.testing import FakeBackend, InMemorySecrets, InMemoryStore
 
 _MODULE = "fake_distillery_plugins"
 
@@ -22,19 +22,29 @@ class _FakeConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
+    token: SecretStr | None = None
+
+
+class _SecretsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, str] = {}
 
 
 @pytest.fixture(autouse=True)
 def fake_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Entry points for a ``memory`` store, a ``fake`` backend and one that is not a Plugin."""
+    """Entry points for a ``keyring`` secret provider, a ``memory`` store, a ``fake`` backend and
+    one that is not a Plugin."""
     module = types.ModuleType(_MODULE)
     module.__dict__.update(
+        SECRETS=Plugin(_SecretsConfig, lambda c: InMemorySecrets(c.values)),
         STORE=Plugin(_MemoryConfig, lambda _: InMemoryStore()),
         BACKEND=Plugin(_FakeConfig, lambda c: FakeBackend(name=c.name)),
         BROKEN=object(),
     )
     monkeypatch.setitem(sys.modules, _MODULE, module)
     found = [
+        EntryPoint("keyring", f"{_MODULE}:SECRETS", PluginGroup.SECRETS.value),
         EntryPoint("memory", f"{_MODULE}:STORE", PluginGroup.STORES.value),
         EntryPoint("fake", f"{_MODULE}:BACKEND", PluginGroup.BACKENDS.value),
         EntryPoint("broken", f"{_MODULE}:BROKEN", PluginGroup.BACKENDS.value),
@@ -68,6 +78,65 @@ def test_config_builds_plugins_from_their_sections(tmp_path: Path) -> None:
 def test_plugin_settings_are_checked_by_the_plugin(tmp_path: Path) -> None:
     config = UserConfig.load(_write(tmp_path, "store: {kind: memory}\nbackend: {kind: fake}\n"))
     with pytest.raises(ConfigError, match="invalid 'fake' settings"):
+        config.make_backend()
+
+
+def test_secret_refs_are_resolved_through_the_configured_provider(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(
+            tmp_path,
+            "secrets: {kind: keyring, values: {'secret://LAB': resolved}}\n"
+            "store: {kind: memory}\nbackend: {kind: fake, name: secret://LAB}\n",
+        )
+    )
+    assert config.make_backend().name == "resolved"
+    assert config.make_backend(InMemorySecrets({"secret://LAB": "given"})).name == "given"
+
+
+def test_secrets_section_defaults_to_keyring(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(tmp_path, "store: {kind: memory}\nbackend: {kind: fake, name: x}\n")
+    )
+    assert config.secrets.kind == "keyring"
+    assert isinstance(config.make_secrets(), InMemorySecrets)
+
+
+def test_secrets_section_cannot_reference_secrets(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(
+            tmp_path,
+            "secrets: {kind: keyring, values: {a: secret://B}}\n"
+            "store: {kind: memory}\nbackend: {kind: fake, name: x}\n",
+        )
+    )
+    with pytest.raises(ConfigError, match="cannot be used in the secrets section"):
+        config.make_secrets()
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [("secret://MISSING", "'fake' settings: secret://MISSING"), ("secret://a/b", "not a secret")],
+)
+def test_unresolvable_secret_refs_raise_config_error(
+    tmp_path: Path, value: str, message: str
+) -> None:
+    config = UserConfig.load(
+        _write(tmp_path, f"store: {{kind: memory}}\nbackend: {{kind: fake, name: '{value}'}}\n")
+    )
+    with pytest.raises(ConfigError, match=message):
+        config.make_backend()
+
+
+@pytest.mark.parametrize(
+    ("backend", "where"),
+    [
+        ("{kind: fake, name: x, token: hunter2}", "token"),
+        ("{kind: fake, name: rpa_0123456789ABCDEFGHIJ}", "name"),
+    ],
+)
+def test_plaintext_secrets_are_refused(tmp_path: Path, backend: str, where: str) -> None:
+    config = UserConfig.load(_write(tmp_path, f"store: {{kind: memory}}\nbackend: {backend}\n"))
+    with pytest.raises(ConfigError, match=rf"hold secret values in {where}: .*secret://NAME"):
         config.make_backend()
 
 

@@ -15,6 +15,7 @@ dependencies = [
     "distillery-store-s3",
     "distillery-tracker-mlflow",
     "distillery-secrets-infisical",
+    "distillery-secrets-keyring",
     "distillery-notifier-ntfy",
     "distillery-teacher-openai",
     "distillery-sandbox",
@@ -50,6 +51,7 @@ distillery-backend-runpod = { workspace = true }
 distillery-store-s3 = { workspace = true }
 distillery-tracker-mlflow = { workspace = true }
 distillery-secrets-infisical = { workspace = true }
+distillery-secrets-keyring = { workspace = true }
 distillery-notifier-ntfy = { workspace = true }
 distillery-teacher-openai = { workspace = true }
 distillery-sandbox = { workspace = true }

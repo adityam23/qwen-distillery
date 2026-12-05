@@ -19,6 +19,14 @@ from distillery.core.api.backend import (
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
 from distillery.core.api.plugin import Plugin, PluginGroup
+from distillery.core.api.secrets import (
+    SECRET_NAME_PATTERN,
+    SECRET_SCHEME,
+    SecretError,
+    SecretNotFoundError,
+    SecretProvider,
+    SecretRef,
+)
 from distillery.core.api.stage import NonSemantic, StageKind, StageStatus
 from distillery.core.api.store import (
     ArtifactStore,
@@ -31,6 +39,8 @@ from distillery.core.api.store import (
 
 __all__ = [
     "NAME_PATTERN",
+    "SECRET_NAME_PATTERN",
+    "SECRET_SCHEME",
     "ArtifactStore",
     "AttemptId",
     "Backend",
@@ -53,6 +63,10 @@ __all__ = [
     "ResourceRequirement",
     "RunEvent",
     "RunId",
+    "SecretError",
+    "SecretNotFoundError",
+    "SecretProvider",
+    "SecretRef",
     "StageKey",
     "StageKind",
     "StageName",

@@ -20,15 +20,21 @@ Commands that take a run id default to the active run. Only one run is active at
 
 ## Files
 
-The user config lives at `~/.config/distillery/config.yaml` (or under `$XDG_CONFIG_HOME`), and `--config` points elsewhere. It names the store and backend plugins and the stage image:
+The user config lives at `~/.config/distillery/config.yaml` (or under `$XDG_CONFIG_HOME`), and `--config` points elsewhere. It names the secret provider, store and backend plugins and the stage image:
 
 ```yaml
+secrets:
+  kind: keyring     # optional; keyring is the default
 store:
   kind: s3          # the plugin; its other keys are the plugin's settings
+  bucket: distillery
 backend:
   kind: runpod
+  api_key: secret://RUNPOD_API_KEY
 node_image: ghcr.io/example/distillery-node@sha256:...
 ```
+
+The file never holds secret values. A setting names a secret as `secret://NAME`, and the secret provider resolves it; values that look like credentials are refused. With the `keyring` provider, store a secret with `keyring set distillery NAME`.
 
 A run file lists the stages of a run:
 
