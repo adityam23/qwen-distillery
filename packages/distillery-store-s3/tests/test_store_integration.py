@@ -72,4 +72,4 @@ def test_config_builds_the_store_through_its_entry_point(s3_settings: S3Settings
             "backend": {"kind": "unused"},
         }
     )
-    assert isinstance(config.make_store(), S3Store)
+    assert isinstance(config.make_store(config.make_secrets()), S3Store)

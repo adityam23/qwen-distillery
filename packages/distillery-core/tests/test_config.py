@@ -90,8 +90,8 @@ def test_config_builds_plugins_from_their_sections(tmp_path: Path) -> None:
     )
     config = UserConfig.load(path)
     assert config.node.image == "img@sha256:1"
-    assert isinstance(config.make_store(), InMemoryStore)
-    backend = config.make_backend()
+    assert isinstance(config.make_store(config.make_secrets()), InMemoryStore)
+    backend = config.make_backend(config.make_secrets())
     assert isinstance(backend, FakeBackend)
     assert backend.name == "lab"
 
@@ -99,7 +99,7 @@ def test_config_builds_plugins_from_their_sections(tmp_path: Path) -> None:
 def test_plugin_settings_are_checked_by_the_plugin(tmp_path: Path) -> None:
     config = UserConfig.load(_write(tmp_path, "store: {kind: memory}\nbackend: {kind: fake}\n"))
     with pytest.raises(ConfigError, match="invalid 'fake' settings"):
-        config.make_backend()
+        config.make_backend(config.make_secrets())
 
 
 def test_secret_refs_are_resolved_through_the_configured_provider(tmp_path: Path) -> None:
@@ -110,7 +110,7 @@ def test_secret_refs_are_resolved_through_the_configured_provider(tmp_path: Path
             "store: {kind: memory}\nbackend: {kind: fake, name: secret://LAB}\n",
         )
     )
-    assert config.make_backend().name == "resolved"
+    assert config.make_backend(config.make_secrets()).name == "resolved"
     assert config.make_backend(InMemorySecrets({"secret://LAB": "given"})).name == "given"
 
 
@@ -145,7 +145,7 @@ def test_unresolvable_secret_refs_raise_config_error(
         _write(tmp_path, f"store: {{kind: memory}}\nbackend: {{kind: fake, name: '{value}'}}\n")
     )
     with pytest.raises(ConfigError, match=message):
-        config.make_backend()
+        config.make_backend(config.make_secrets())
 
 
 @pytest.mark.parametrize(
@@ -157,8 +157,8 @@ def test_unresolvable_secret_refs_raise_config_error(
 )
 def test_plaintext_secrets_are_refused(tmp_path: Path, backend: str, where: str) -> None:
     config = UserConfig.load(_write(tmp_path, f"store: {{kind: memory}}\nbackend: {backend}\n"))
-    with pytest.raises(ConfigError, match=rf"hold secret values in {where}: .*secret://NAME"):
-        config.make_backend()
+    with pytest.raises(ConfigError, match=rf"secret values in {where}; .*secret://NAME"):
+        config.make_backend(config.make_secrets())
 
 
 def test_unknown_plugin_names_the_installed_ones() -> None:
@@ -259,7 +259,7 @@ def test_node_store_section_replaces_the_store_for_nodes(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("env", "message"),
     [
-        ("{TS: tskey-auth-0123456789abcdefghij}", "node env holds secret values in TS"),
+        ("{TS: tskey-auth-0123456789abcdefghij}", "node env: secret values in TS"),
         ("{TS: secret://MISSING}", "node env TS: secret://MISSING"),
     ],
 )

@@ -2,8 +2,7 @@
 
 M1 reads two files: the user config at ``~/.config/distillery/config.yaml``, which says
 which secret provider, store, backend, tracker and notifiers to use and what stage nodes are
-given,
-and a run file that lists the stages of a run. Layering, presets and ``--set`` come in M2.
+given, and a run file that lists the stages of a run. Layering, presets and ``--set`` come in M2.
 """
 
 import json
@@ -110,57 +109,48 @@ class UserConfig(BaseModel):
         """The secret provider. Its own settings cannot reference secrets."""
         return cast(SecretProvider, _build(PluginGroup.SECRETS, self.secrets, _NoSecrets()))
 
-    def make_store(self, secrets: SecretProvider | None = None) -> ArtifactStore:
-        """The artifact store; ``secrets`` defaults to ``make_secrets()``."""
-        provider = secrets or self.make_secrets()
-        return cast(ArtifactStore, _build(PluginGroup.STORES, self.store, provider))
+    # Every other plugin resolves its ``secret://`` references through the one provider the
+    # caller built with ``make_secrets()``.
 
-    def make_backend(self, secrets: SecretProvider | None = None) -> Backend:
-        """The compute backend; ``secrets`` defaults to ``make_secrets()``."""
-        provider = secrets or self.make_secrets()
-        return cast(Backend, _build(PluginGroup.BACKENDS, self.backend, provider))
+    def make_store(self, secrets: SecretProvider) -> ArtifactStore:
+        return cast(ArtifactStore, _build(PluginGroup.STORES, self.store, secrets))
 
-    def make_tracker(self, secrets: SecretProvider | None = None) -> Tracker | None:
-        """The tracker, if one is configured; ``secrets`` defaults to ``make_secrets()``."""
+    def make_backend(self, secrets: SecretProvider) -> Backend:
+        return cast(Backend, _build(PluginGroup.BACKENDS, self.backend, secrets))
+
+    def make_tracker(self, secrets: SecretProvider) -> Tracker | None:
+        """The tracker, if one is configured."""
         if self.tracker is None:
             return None
-        provider = secrets or self.make_secrets()
-        return cast(Tracker, _build(PluginGroup.TRACKERS, self.tracker, provider))
+        return cast(Tracker, _build(PluginGroup.TRACKERS, self.tracker, secrets))
 
-    def make_notifiers(self, secrets: SecretProvider | None = None) -> list[FilteredNotifier]:
-        """The notifiers with their event filters; ``secrets`` defaults to ``make_secrets()``."""
-        provider = secrets or self.make_secrets()
+    def make_notifiers(self, secrets: SecretProvider) -> list[FilteredNotifier]:
+        """The notifiers with their event filters."""
         return [
             FilteredNotifier(
                 name=section.kind,
-                notifier=cast(Notifier, _build(PluginGroup.NOTIFIERS, section, provider)),
+                notifier=cast(Notifier, _build(PluginGroup.NOTIFIERS, section, secrets)),
                 events=None if section.events == "all" else section.events,
             )
             for section in self.notifiers
         ]
 
-    def node_environment(self, secrets: SecretProvider | None = None) -> NodeEnvironment:
+    def node_environment(self, secrets: SecretProvider) -> NodeEnvironment:
         """What the watcher passes to every node: the ``node`` section's variables and the
         node's store and tracker sections, with their ``secret://`` references resolved."""
-        provider = secrets or self.make_secrets()
-        variables: dict[str, JsonValue] = dict(self.node.env)
-        if found := plaintext_secrets(variables, BaseModel):
-            raise ConfigError(
-                f"node env holds secret values in {', '.join(found)}: store each with the "
-                "secret provider and write secret://NAME instead (ADR-0006)"
-            )
+        _refuse_plaintext(dict(self.node.env), BaseModel, "node env")
         env: dict[str, str] = {}
         secret_env: dict[str, SecretStr] = {}
         for name, value in self.node.env.items():
             if value.startswith(SECRET_SCHEME):
-                secret_env[name] = _secret(provider, value, f"node env {name}")
+                secret_env[name] = _secret(secrets, value, f"node env {name}")
             else:
                 env[name] = value
         secret_env[STORE_ENV] = _node_section(
-            PluginGroup.STORES, self.node.store or self.store, provider
+            PluginGroup.STORES, self.node.store or self.store, secrets
         )
         if tracker := self.node.tracker or self.tracker:
-            secret_env[TRACKER_ENV] = _node_section(PluginGroup.TRACKERS, tracker, provider)
+            secret_env[TRACKER_ENV] = _node_section(PluginGroup.TRACKERS, tracker, secrets)
         return NodeEnvironment(env=env, secret_env=secret_env)
 
 
@@ -233,17 +223,22 @@ def _resolved(
 ) -> dict[str, JsonValue]:
     """The settings of ``section`` with their references resolved. Settings that hold a
     secret value instead of a reference are refused."""
-    if found := plaintext_secrets(section.settings, plugin.config_model):
-        raise ConfigError(
-            f"{section.kind!r} settings hold secret values in {', '.join(found)}: store each "
-            "with the secret provider and write secret://NAME instead (ADR-0006)"
-        )
+    _refuse_plaintext(section.settings, plugin.config_model, f"{section.kind!r} settings")
     try:
         settings = resolve_secrets(section.settings, secrets)
     except (SecretError, ValueError) as error:
         raise ConfigError(f"{section.kind!r} settings: {error}") from None
     assert isinstance(settings, dict)
     return settings
+
+
+def _refuse_plaintext(settings: dict[str, JsonValue], model: type[BaseModel], where: str) -> None:
+    """ADR-0006: no config layer holds a secret value, only ``secret://`` references."""
+    if found := plaintext_secrets(settings, model):
+        raise ConfigError(
+            f"{where}: secret values in {', '.join(found)}; store each with the secret "
+            "provider and write secret://NAME instead (ADR-0006)"
+        )
 
 
 def _construct(
