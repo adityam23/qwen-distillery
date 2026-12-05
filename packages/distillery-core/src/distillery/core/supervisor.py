@@ -98,15 +98,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id=RunId(args.run), stage=StageName(args.stage), attempt_id=AttemptId(args.attempt)
     )
     try:
-        store = store_from_env(os.environ)
-        supervisor = Supervisor(
-            store,
-            tags,
-            args.workdir / tags.attempt_id,
-            programs=builtin_programs(),
-            tracker=tracker_from_env(os.environ),
+        status = asyncio.run(
+            run_node(tags, args.workdir / tags.attempt_id, os.environ, programs=builtin_programs())
         )
-        status = asyncio.run(supervisor.run())
     except ConfigError as error:
         _log.error("%s", error)
         return 1
@@ -115,6 +109,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     _log.info("%s/%s ended %s", tags.run_id, tags.stage, status)
     return 0
+
+
+async def run_node(
+    tags: NodeTags,
+    workdir: Path,
+    environ: Mapping[str, str],
+    *,
+    programs: StagePrograms,
+    settings: SupervisorSettings | None = None,
+    clock: Clock = system_clock,
+) -> StageStatus:
+    """Supervise the attempt ``tags`` names against the store and tracker the watcher put in
+    ``environ``, and return the status it ended in. What every node runs, real or in-process.
+
+    Raises ``ConfigError`` if ``environ`` names no usable store, and ``StaleAttemptError`` if the
+    attempt is not, or stops being, the stage's current one.
+    """
+    supervisor = Supervisor(
+        store_from_env(environ),
+        tags,
+        workdir,
+        programs=programs,
+        settings=settings,
+        tracker=tracker_from_env(environ),
+        clock=clock,
+    )
+    return await supervisor.run()
 
 
 class Supervisor:

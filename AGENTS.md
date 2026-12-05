@@ -46,7 +46,7 @@ Plugin interfaces are synchronous. The supervisor and watcher are asyncio and ca
 
 ### Testing
 
-- Fakes, fixtures and harnesses live in `distillery.core.testing` (in-memory store, fake backend with in-process or subprocess launchers, recording notifier and tracker, in-memory secrets, manual clock). Plugin-specific stand-ins live in that plugin's own `testing.py` (for example `FakeRunpod`). Import them; never re-declare a fake in a test file.
+- Fakes, fixtures and harnesses live in `distillery.core.testing` (in-memory store, fake backend shaped like Runpod with an in-process launcher, recording notifier and tracker, in-memory secrets, manual clock, sample offers and graphs). In-process nodes start through `run_node` like real ones and find the test's store and tracker through the `memory` and `recording` plugins (`testing.node_environment`). Plugin-specific stand-ins live in that plugin's own `testing.py` (for example `FakeRunpod`). Import them; never re-declare a fake in a test file.
 - Every implementation of a plugin protocol must pass its shared contract suite in `distillery.core.testing.contracts` (`ArtifactStoreContract`, `BackendContract`), by subclassing it and providing the fixture. Add a protocol, add its contract suite.
 - Live-service tests are marked `integration`.
 

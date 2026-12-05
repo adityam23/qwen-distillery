@@ -19,7 +19,14 @@ from distillery.core.api import (
 from distillery.core.service import RunService
 from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
-from distillery.core.testing import FIRST, ONE_GPU, FakeBackend, InMemoryStore, InProcessLauncher
+from distillery.core.testing import (
+    FIRST,
+    ONE_GPU,
+    FakeBackend,
+    InMemoryStore,
+    InProcessLauncher,
+    node_environment,
+)
 from distillery.core.watch import RunWatcher
 
 type Invoke = Callable[..., Result]
@@ -155,7 +162,6 @@ def test_local_selftest_passes(invoke: Invoke) -> None:
 def test_selftest_runs_through_the_watcher(tmp_path: Path, backend: FakeBackend) -> None:
     store = InMemoryStore()
     launcher = InProcessLauncher(
-        store,
         tmp_path,
         programs=builtin_programs(),
         settings=SupervisorSettings(heartbeat_interval=timedelta(seconds=1)),
@@ -167,7 +173,10 @@ def test_selftest_runs_through_the_watcher(tmp_path: Path, backend: FakeBackend)
         node_image="img",
         poll_interval=0.01,
     )
-    with _watching(RunWatcher(store, running, programs=builtin_programs())):
+    watcher = RunWatcher(
+        store, running, node_environment=node_environment(store), programs=builtin_programs()
+    )
+    with _watching(watcher):
         result = CliRunner().invoke(
             app, ["selftest", "--yes", "--step-seconds", "0"], obj=lambda: services
         )

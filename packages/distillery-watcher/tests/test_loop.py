@@ -14,6 +14,7 @@ from distillery.core.testing import (
     InMemoryStore,
     InProcessLauncher,
     gpu_offer,
+    node_environment,
     noop_graph,
 )
 from distillery.core.watch import RunWatcher
@@ -23,7 +24,6 @@ from distillery.watcher import watch
 def test_watch_relays_a_run_until_stopped(tmp_path: Path) -> None:
     store = InMemoryStore()
     launcher = InProcessLauncher(
-        store,
         tmp_path,
         programs=builtin_programs(),
         settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20)),
@@ -36,7 +36,9 @@ def test_watch_relays_a_run_until_stopped(tmp_path: Path) -> None:
     )
     repo = RunRepository(store, plan.run_id)
     repo.create(plan)
-    watcher = RunWatcher(store, backend, programs=builtin_programs())
+    watcher = RunWatcher(
+        store, backend, node_environment=node_environment(store), programs=builtin_programs()
+    )
 
     async def scenario() -> None:
         stop = asyncio.Event()

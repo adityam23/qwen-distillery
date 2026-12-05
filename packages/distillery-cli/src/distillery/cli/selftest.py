@@ -21,6 +21,7 @@ from distillery.core.stages.program import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing.backend import FakeBackend
 from distillery.core.testing.launcher import InProcessLauncher
+from distillery.core.testing.plugins import node_environment
 from distillery.core.testing.samples import FIRST, gpu_offer, noop_graph
 from distillery.core.testing.store import InMemoryStore
 from distillery.core.watch import RunWatcher, WatcherSettings
@@ -48,7 +49,6 @@ def run_local(
     programs = builtin_programs()
     with tempfile.TemporaryDirectory(prefix="distillery-selftest-") as workdir:
         launcher = InProcessLauncher(
-            store,
             Path(workdir),
             programs=programs,
             settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=100)),
@@ -62,6 +62,7 @@ def run_local(
                     store,
                     backend,
                     WatcherSettings(lost_after=timedelta(seconds=1)),
+                    node_environment=node_environment(store),
                     programs=programs,
                 ),
                 backend,

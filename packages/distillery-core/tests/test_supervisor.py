@@ -1,7 +1,9 @@
 import asyncio
+import gc
+import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -18,6 +20,8 @@ from distillery.core.api import (
     StageName,
     StageStatus,
 )
+from distillery.core.config import store_from_env
+from distillery.core.node import STORE_ENV
 from distillery.core.planner import make_plan
 from distillery.core.run import (
     ArtifactCache,
@@ -39,6 +43,7 @@ from distillery.core.testing import (
     ManualClock,
     RecordingTracker,
     gpu_offer,
+    node_environment,
     noop_graph,
 )
 
@@ -354,11 +359,14 @@ def test_cancelling_the_supervisor_kills_the_stage_like_a_preemption(
     assert repo.state().stage(FIRST).status is StageStatus.RUNNING
 
 
-def _main(store: InMemoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
-    def store_from_env(environ: Mapping[str, str]) -> InMemoryStore:  # noqa: ARG001
-        return store
-
-    monkeypatch.setattr("distillery.core.supervisor.store_from_env", store_from_env)
+def _main(
+    store: InMemoryStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tracker: RecordingTracker | None = None,
+) -> int:
+    for name, value in node_environment(store, tracker).secret_env.items():
+        monkeypatch.setenv(name, value.get_secret_value())
     args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
     return main(args)
 
@@ -368,8 +376,10 @@ def test_the_node_command_supervises_its_attempt(
 ) -> None:
     repo.create(_plan(step_seconds=0))
     repo.update(_provisioning(FIRST, "a1", "k1"))
-    assert _main(store, tmp_path, monkeypatch) == 0
+    tracker = RecordingTracker()
+    assert _main(store, tmp_path, monkeypatch, tracker) == 0
     assert repo.state().stage(FIRST).status is StageStatus.SUCCEEDED
+    assert [s.ended for s in tracker.stages] == [StageStatus.SUCCEEDED]
 
 
 def test_the_node_command_gives_up_an_attempt_that_is_not_current(
@@ -382,7 +392,15 @@ def test_the_node_command_gives_up_an_attempt_that_is_not_current(
 def test_the_node_command_needs_its_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.delenv("DISTILLERY_STORE", raising=False)
+    monkeypatch.delenv(STORE_ENV, raising=False)
     args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
     assert main(args) == 1
     assert "DISTILLERY_STORE is not set" in caplog.text
+
+
+def test_a_node_cannot_reach_a_store_that_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    section = node_environment(InMemoryStore()).secret_env[STORE_ENV].get_secret_value()
+    gc.collect()  # the store above is no longer referenced
+    monkeypatch.setenv(STORE_ENV, section)
+    with pytest.raises(LookupError, match="no InMemoryStore"):
+        store_from_env(os.environ)

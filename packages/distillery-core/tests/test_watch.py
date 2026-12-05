@@ -34,6 +34,7 @@ from distillery.core.testing import (
     RecordingNotifier,
     RecordingTracker,
     gpu_offer,
+    node_environment,
 )
 from distillery.core.watch import RunWatcher, WatcherSettings
 
@@ -48,7 +49,6 @@ class _Env:
         self.clock = ManualClock(T0)
         self.store = InMemoryStore(self.clock)
         self.launcher = InProcessLauncher(
-            self.store,
             tmp_path,
             programs=builtin_programs(),
             settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20)),
@@ -64,6 +64,7 @@ class _Env:
             self.backend,
             SETTINGS,
             tracker=self.tracker,
+            node_environment=node_environment(self.store),
             programs=builtin_programs(),
             clock=self.clock,
         )
