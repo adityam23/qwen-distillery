@@ -1,18 +1,25 @@
 """Reads and writes a run's state in the ArtifactStore (ADR-0004).
 
 The keys are in ``RunLayout``: the plan (written once), the state (changed only by conditional
-write through ``RunRepository.update``), events and ledger (append-only), one heartbeat lease per
-attempt, and the events the watcher has sent to the notifiers.
+write through ``RunRepository.update``), the events (numbered, derived from the state changes),
+the ledger (append-only), one heartbeat lease per attempt, and how many events the watcher has
+sent to the notifiers.
+
+Each write of the state records the events of its change in the state itself, then writes them
+to the event log. Every writer first writes the events of the state it is about to replace, so
+an event is never lost, even if the writer that made it crashed.
 """
 
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime
 from io import BytesIO
 
+from pydantic import Field
+
 from distillery.core.api._model import ApiModel
-from distillery.core.api.events import EventType, RunEvent
+from distillery.core.api.events import RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageName
-from distillery.core.api.stage import StageStatus
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
@@ -20,6 +27,7 @@ from distillery.core.api.store import (
     PreconditionFailedError,
 )
 from distillery.core.clock import Clock, system_clock
+from distillery.core.run import events
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.layout import RunLayout
 from distillery.core.run.ledger import LedgerEntry
@@ -29,9 +37,9 @@ from distillery.core.run.state import RunState
 
 
 class Notified(ApiModel):
-    """The keys of the run's events that were sent to the notifiers."""
+    """How many of the run's events were sent to the notifiers: events ``0`` to ``sent - 1``."""
 
-    keys: list[str]
+    sent: int = Field(ge=0)
 
 
 class RunNotFoundError(LookupError):
@@ -62,7 +70,6 @@ class RunRepository:
         self.run_id = run_id
         self._layout = RunLayout(run_id)
         self._max_update_tries = max_update_tries
-        self.events = AppendLog(store, self._layout.events, RunEvent, clock)
         self.ledger = AppendLog(store, self._layout.ledger, LedgerEntry, clock)
 
     def create(self, plan: Plan) -> RunState:
@@ -78,7 +85,8 @@ class RunRepository:
         except PreconditionFailedError:
             if self.plan() != plan:
                 raise RunExistsError(self.run_id) from None
-        state = RunState.for_plan(plan)
+        initial = RunState.for_plan(plan)
+        state = _with_events(initial, events.run_started(initial, now=plan.created_at))
         try:
             self._store.put(self._layout.state, _dump(state), if_none_match=True)
         except PreconditionFailedError:
@@ -86,6 +94,7 @@ class RunRepository:
             # run was marked active. Finishing it is safe.
             if self.state() != state:
                 raise RunExistsError(self.run_id) from None
+        self._write_events(state)
         ActiveRuns(self._store).add(self.run_id)
         return state
 
@@ -102,6 +111,8 @@ class RunRepository:
         therefore check its own conditions against the state it is given each time, and raise
         if the change no longer applies. Returns the state that was written. A change that
         returns the state unchanged writes nothing.
+
+        The events of the change are derived from it and written after the state.
         """
         for _ in range(self._max_update_tries):
             raw, etag = self._read(self._layout.state)
@@ -109,32 +120,24 @@ class RunRepository:
             new = change(current)
             if new == current:
                 return current
+            self._write_events(current)
+            new = _with_events(new, events.changes(current, new, now=self._clock()), current)
             try:
                 self._store.put(self._layout.state, _dump(new), if_match=etag)
             except PreconditionFailedError:
                 continue
+            self._write_events(new)
             return new
         raise StateConflictError(f"{self._layout.state} changed {self._max_update_tries} times")
 
-    def record_status(
-        self,
-        stage: StageName,
-        attempt_id: AttemptId | None,
-        status: StageStatus,
-        message: str = "",
-    ) -> None:
-        """Append a ``stage_status_changed`` event."""
-        self.events.append(
-            RunEvent(
-                time=self._clock(),
-                type=EventType.STAGE_STATUS_CHANGED,
-                run_id=self.run_id,
-                stage=stage,
-                attempt_id=attempt_id,
-                status=status,
-                message=message,
-            )
-        )
+    def events(self, start: int = 0) -> list[RunEvent]:
+        """The run's events from number ``start`` on, in the order they happened.
+
+        Writes any event of the latest change that its writer did not get to write.
+        """
+        state = self.state()
+        self._write_events(state)
+        return [self._event(number) for number in range(start, state.event_count)]
 
     def write_lease(self, stage: StageName, attempt_id: AttemptId) -> None:
         """Renew the attempt's heartbeat lease (ADR-0010).
@@ -155,18 +158,36 @@ class RunRepository:
         except ObjectNotFoundError:
             return None
 
-    def notified(self) -> frozenset[str]:
-        """The keys of the events already sent to the notifiers."""
+    def notified(self) -> int:
+        """How many of the run's events were sent to the notifiers."""
         try:
             body, _ = self._store.get(self._layout.notified)
         except ObjectNotFoundError:
-            return frozenset()
-        return frozenset(Notified.model_validate_json(body.read()).keys)
+            return 0
+        return Notified.model_validate_json(body.read()).sent
 
-    def mark_notified(self, keys: frozenset[str]) -> None:
-        """Replace the sent keys. Only the watcher writes them, so no conditional write."""
-        body = Notified(keys=sorted(keys)).model_dump_json().encode()
-        self._store.put(self._layout.notified, BytesIO(body))
+    def mark_notified(self, sent: int) -> None:
+        """Record that the first ``sent`` events were sent. Only the watcher writes it, so no
+        conditional write."""
+        self._store.put(
+            self._layout.notified, BytesIO(Notified(sent=sent).model_dump_json().encode())
+        )
+
+    def _event(self, number: int) -> RunEvent:
+        body, _ = self._store.get(self._layout.event(number))
+        return RunEvent.model_validate_json(body.read())
+
+    def _write_events(self, state: RunState) -> None:
+        """Write the events of the change that produced ``state``, unless already written."""
+        first = state.event_count - len(state.latest_events)
+        for number, event in enumerate(state.latest_events, start=first):
+            # Written already, if this change's writer or the one after it got there first.
+            with suppress(PreconditionFailedError):
+                self._store.put(
+                    self._layout.event(number),
+                    BytesIO(event.model_dump_json().encode()),
+                    if_none_match=True,
+                )
 
     def _read(self, key: str) -> tuple[bytes, ETag]:
         try:
@@ -174,6 +195,16 @@ class RunRepository:
         except ObjectNotFoundError:
             raise RunNotFoundError(self.run_id) from None
         return body.read(), etag
+
+
+def _with_events(
+    state: RunState, new_events: tuple[RunEvent, ...], previous: RunState | None = None
+) -> RunState:
+    """``state`` recording ``new_events`` as the events of the change that produced it."""
+    count = 0 if previous is None else previous.event_count
+    return state.model_copy(
+        update={"event_count": count + len(new_events), "latest_events": new_events}
+    )
 
 
 def _dump(model: Plan | RunState) -> BytesIO:

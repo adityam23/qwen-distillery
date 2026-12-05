@@ -8,14 +8,15 @@
   to ``pending`` and restarts from its last checkpoint, or fails after too many losses that
   were not preemptions;
 - an ended attempt whose node was not yet released has its node terminated;
-- a run with nothing left to start or watch is settled: an event is written, its marker
+- a run with nothing left to start or watch is settled: its outcome is recorded, its marker
   removed and its tracked run ended;
 - the run's events not yet sent go to the notifiers (``notify``).
 
 After the runs, nodes that no live attempt owns are terminated.
 
 Every change is one conditional write through ``RunRepository.update``, so a second watcher
-or a laptop command racing this one cannot start a stage twice.
+or a laptop command racing this one cannot start a stage twice. The repository derives the
+events from the changes; the watcher never writes one.
 """
 
 import logging
@@ -34,7 +35,6 @@ from distillery.core.api.backend import (
     NodeTags,
     Offer,
 )
-from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.store import ArtifactStore
@@ -56,11 +56,6 @@ from distillery.core.tracking import end_run
 _log = logging.getLogger(__name__)
 
 _ACTIVE: Final = frozenset(s for s in StageStatus if s.is_active)
-_RUN_ENDED: Final = {
-    RunOutcome.SUCCEEDED: EventType.RUN_SUCCEEDED,
-    RunOutcome.FAILED: EventType.RUN_FAILED,
-    RunOutcome.STOPPED: EventType.RUN_STOPPED,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,25 +155,25 @@ class RunWatcher:
         preempted = node_status is NodeStatus.PREEMPTED
         losses = sum(a.outcome is StageStatus.FAILED for a in stage.attempts[:-1])
         if not preempted and losses >= self._settings.max_lost_retries:
-            if _apply(
+            _apply(
                 repo,
                 lambda s: s.transition(
-                    name, attempt_id=attempt_id, expected=_ACTIVE, to=StageStatus.FAILED, now=now
+                    name,
+                    attempt_id=attempt_id,
+                    expected=_ACTIVE,
+                    to=StageStatus.FAILED,
+                    now=now,
+                    reason=f"{lost}; too many losses",
                 ),
-            ):
-                repo.record_status(
-                    name, attempt_id, StageStatus.FAILED, message=f"{lost}; too many losses"
-                )
+            )
             return
         outcome = StageStatus.PREEMPTED if preempted else StageStatus.FAILED
-        if _apply(
+        _apply(
             repo,
-            lambda s: s.requeue_lost(name, attempt_id=attempt_id, outcome=outcome, now=now),
-        ):
-            repo.record_status(name, attempt_id, outcome, message=lost)
-            repo.record_status(
-                name, None, StageStatus.PENDING, message="restarting from the last checkpoint"
-            )
+            lambda s: s.requeue_lost(
+                name, attempt_id=attempt_id, outcome=outcome, now=now, reason=lost
+            ),
+        )
 
     def _release_nodes(self, repo: RunRepository) -> None:
         for name, stage in repo.state().stages.items():
@@ -193,8 +188,7 @@ class RunWatcher:
     def _start(self, repo: RunRepository, plan: Plan, spec: StageSpec) -> None:
         key = self._stage_key(plan, spec, repo.state())
         if self._cache.get(key) is not None:
-            if _apply(repo, lambda s: s.complete_from_cache(spec.name, stage_key=key)):
-                repo.record_status(spec.name, None, StageStatus.SUCCEEDED)
+            _apply(repo, lambda s: s.complete_from_cache(spec.name, stage_key=key))
             return
         cap = plan.placements[spec.name].max_price_per_hour
         offers = [o for o in self._backend.offers(spec.resources) if o.price_per_hour <= cap]
@@ -208,7 +202,6 @@ class RunWatcher:
             lambda s: s.start_attempt(spec.name, attempt_id=attempt_id, stage_key=key, now=now),
         ):
             return
-        repo.record_status(spec.name, attempt_id, StageStatus.PROVISIONING)
         tags = NodeTags(run_id=repo.run_id, stage=spec.name, attempt_id=attempt_id)
         node_environment = self._node_environment
         launch = NodeLaunch(
@@ -224,8 +217,11 @@ class RunWatcher:
         failure = self._provision(repo, spec.name, attempt_id, offers, launch)
         if failure is None:
             return
-        repo.update(lambda s: s.retract_attempt(spec.name, attempt_id=attempt_id, now=now))
-        repo.record_status(spec.name, attempt_id, StageStatus.PENDING, message=failure.reason)
+        repo.update(
+            lambda s: s.retract_attempt(
+                spec.name, attempt_id=attempt_id, now=now, reason=failure.reason
+            )
+        )
         if failure.rejected:
             self._stall(repo, spec.name, failure.reason)
         else:
@@ -270,8 +266,7 @@ class RunWatcher:
             self._stall(repo, stage, f"no node for {now - waiting_since}: {reason}")
 
     def _stall(self, repo: RunRepository, stage: StageName, reason: str) -> None:
-        if _apply(repo, lambda s: s.stall(stage)):
-            repo.record_status(stage, None, StageStatus.STALLED, message=reason)
+        _apply(repo, lambda s: s.stall(stage, reason=reason))
 
     def _stage_key(self, plan: Plan, spec: StageSpec, state: RunState) -> StageKey:
         program = self._programs[spec.kind]
@@ -310,9 +305,6 @@ class RunWatcher:
         else:
             outcome = RunOutcome.STOPPED
         if _apply(repo, lambda s: s.settle(outcome)):
-            repo.events.append(
-                RunEvent(time=self._clock(), type=_RUN_ENDED[outcome], run_id=repo.run_id)
-            )
             end_run(self._tracker, repo.run_id, outcome)
         # Last, so a pass that fails before this point settles the run again, and the state
         # makes that repeat announce nothing twice.

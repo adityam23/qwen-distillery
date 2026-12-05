@@ -6,7 +6,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from distillery.core.api.backend import Backend, NodeHandle
-from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import RunId
 from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore
@@ -64,11 +63,7 @@ class RunService:
     def start(self, plan: Plan) -> None:
         """Create the run. The watcher starts its first stages."""
         self._refuse_other_active(plan.run_id)
-        repo = self._repo(plan.run_id)
-        repo.create(plan)
-        repo.events.append(
-            RunEvent(time=self._clock(), type=EventType.RUN_STARTED, run_id=plan.run_id)
-        )
+        self._repo(plan.run_id).create(plan)
 
     def stop(self, run_id: RunId) -> None:
         """Ask the run to stop: running stages checkpoint and exit, nothing new starts."""

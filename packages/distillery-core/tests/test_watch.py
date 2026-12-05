@@ -84,11 +84,11 @@ class _Env:
         assert self.launcher.wait(self.node(stage)) is StageStatus.SUCCEEDED
 
     def stage_messages(self, stage: StageName) -> list[str]:
-        return [e.message for e in self.repo.events.read() if e.stage == stage]
+        return [e.message for e in self.repo.events() if e.stage == stage]
 
     def run_events(self, run_id: RunId | None = None) -> list[EventType]:
         repo = self.repo if run_id is None else RunRepository(self.store, run_id)
-        return [e.type for e in repo.events.read() if e.stage is None]
+        return [e.type for e in repo.events() if e.stage is None]
 
 
 def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
@@ -105,7 +105,7 @@ def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
     assert all(s.status is StageStatus.SUCCEEDED for s in state.stages.values())
     assert all(a.node_released for s in state.stages.values() for a in s.attempts)
     assert env.backend.nodes() == []
-    assert env.run_events() == [EventType.RUN_SUCCEEDED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_SUCCEEDED]
     assert ActiveRuns(env.store).list() == []
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.SUCCEEDED)]
 
@@ -121,7 +121,7 @@ def test_a_run_is_announced_ended_once_when_settling_is_repeated(
 
     env.watcher.check_once()
     assert env.repo.state().outcome is RunOutcome.SUCCEEDED
-    assert env.run_events() == [EventType.RUN_SUCCEEDED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_SUCCEEDED]
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.SUCCEEDED)]
     assert ActiveRuns(env.store).list() == []
 
@@ -139,7 +139,7 @@ def test_a_second_run_of_the_same_plan_comes_from_the_cache(tmp_path: Path, plan
     state = RunRepository(env.store, again.run_id).state()
     assert all(s.status is StageStatus.SUCCEEDED and not s.attempts for s in state.stages.values())
     assert state.stage(SECOND).stage_key == env.repo.state().stage(SECOND).stage_key
-    assert env.run_events(again.run_id) == [EventType.RUN_SUCCEEDED]
+    assert env.run_events(again.run_id) == [EventType.RUN_STARTED, EventType.RUN_SUCCEEDED]
 
 
 def test_no_capacity_waits_then_stalls(tmp_path: Path, plan: Plan) -> None:
@@ -152,7 +152,7 @@ def test_no_capacity_waits_then_stalls(tmp_path: Path, plan: Plan) -> None:
     env.clock.advance(SETTINGS.max_capacity_wait)
     env.watcher.check_once()
     assert env.repo.state().stage(FIRST).status is StageStatus.STALLED
-    assert env.run_events() == [EventType.RUN_STOPPED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_STOPPED]
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.STOPPED)]
     assert ActiveRuns(env.store).list() == []
 
@@ -233,7 +233,7 @@ def test_a_failed_stage_fails_the_run(tmp_path: Path, plan: Plan) -> None:
 
     env.watcher.check_once()
     assert env.repo.state().stage(SECOND).status is StageStatus.PENDING
-    assert env.run_events() == [EventType.RUN_FAILED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_FAILED]
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.FAILED)]
 
 
@@ -243,7 +243,7 @@ def test_a_stop_request_starts_nothing(tmp_path: Path, plan: Plan) -> None:
 
     env.watcher.check_once()
     assert env.backend.nodes() == []
-    assert env.run_events() == [EventType.RUN_STOPPED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_STOPPED]
 
 
 def test_one_broken_run_does_not_stop_the_others(
@@ -317,7 +317,7 @@ def test_a_silent_node_is_retried_then_fails_the_stage(tmp_path: Path, plan: Pla
     assert len(first.attempts) == SETTINGS.max_lost_retries + 1
     env.watcher.check_once()
     assert env.backend.nodes() == []
-    assert env.run_events() == [EventType.RUN_FAILED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_FAILED]
 
 
 def test_a_live_lease_keeps_the_attempt(tmp_path: Path, plan: Plan) -> None:
@@ -378,11 +378,10 @@ def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
     watcher.check_once()
     watcher.check_once()
 
-    # The manual clock stands still within a pass, so events of one pass share a time and
-    # their order in the log is arbitrary.
-    assert sorted((e.name, e.message) for e in notifier.sent) == [
+    assert [(e.name, e.message) for e in notifier.sent] == [
+        ("run_started", ""),
+        ("stage_provisioning", ""),
         ("stage_failed", "node lost: silent for 0:20:01, node running"),
         ("stage_pending", "restarting from the last checkpoint"),
-        ("stage_provisioning", ""),
         ("stage_provisioning", ""),
     ]

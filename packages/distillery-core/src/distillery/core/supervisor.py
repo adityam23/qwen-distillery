@@ -363,7 +363,6 @@ class Supervisor:
                 tags.stage, attempt_id=tags.attempt_id, expected=expected, to=to, now=now
             ),
         )
-        await asyncio.to_thread(self._repo.record_status, tags.stage, tags.attempt_id, to)
 
 
 def _empty_dir(path: Path) -> None:

@@ -52,9 +52,9 @@ class RunLayout:
         """Changed only by conditional write."""
         return f"{self.root}state.json"
 
-    @property
-    def events(self) -> str:
-        return f"{self.root}events/"
+    def event(self, number: int) -> str:
+        """The run's event ``number``, counting from 0 in the order they happened."""
+        return f"{self.root}events/{number:010d}.json"
 
     @property
     def ledger(self) -> str:
@@ -62,7 +62,7 @@ class RunLayout:
 
     @property
     def notified(self) -> str:
-        """The events the watcher has sent to the notifiers."""
+        """How many events the watcher has sent to the notifiers."""
         return f"{self.root}notified.json"
 
     def lease(self, stage: StageName, attempt_id: AttemptId) -> str:

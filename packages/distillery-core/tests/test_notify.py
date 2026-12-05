@@ -8,6 +8,7 @@ from distillery.core.api import (
     EventType,
     RunEvent,
     RunId,
+    RunOutcome,
     StageName,
     StageStatus,
 )
@@ -16,6 +17,7 @@ from distillery.core.run import Plan, RunRepository
 from distillery.core.testing import InMemoryStore, RecordingNotifier
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
+FIRST = StageName("first")
 
 
 def _stage(status: StageStatus) -> RunEvent:
@@ -23,7 +25,7 @@ def _stage(status: StageStatus) -> RunEvent:
         time=T0,
         type=EventType.STAGE_STATUS_CHANGED,
         run_id=RunId("r1"),
-        stage=StageName("first"),
+        stage=FIRST,
         status=status,
     )
 
@@ -55,16 +57,15 @@ def test_each_event_is_sent_once_to_the_notifiers_that_want_it(repo: RunReposito
             FilteredNotifier("failures", failures, frozenset({"run_failed"})),
         ]
     )
-    repo.events.append(_run(EventType.RUN_STARTED))
-    repo.events.append(_stage(StageStatus.RUNNING))
+    repo.update(lambda s: s.stall(FIRST, reason="no offer"))
     relay.relay(repo)
-    repo.events.append(_run(EventType.RUN_FAILED))
+    repo.update(lambda s: s.settle(RunOutcome.FAILED))
     relay.relay(repo)
     relay.relay(repo)
 
-    assert [e.name for e in everything.sent] == ["run_started", "stage_running", "run_failed"]
+    assert [e.name for e in everything.sent] == ["run_started", "stage_stalled", "run_failed"]
     assert [e.name for e in failures.sent] == ["run_failed"]
-    assert repo.notified() == frozenset(repo.events.list_keys())
+    assert repo.notified() == 3
 
 
 def test_a_failing_notifier_is_logged_and_does_not_hold_up_the_others(
@@ -77,7 +78,6 @@ def test_a_failing_notifier_is_logged_and_does_not_hold_up_the_others(
             FilteredNotifier("up", working, None),
         ]
     )
-    repo.events.append(_run(EventType.RUN_STARTED))
     relay.relay(repo)
     relay.relay(repo)
 
@@ -86,6 +86,5 @@ def test_a_failing_notifier_is_logged_and_does_not_hold_up_the_others(
 
 
 def test_without_notifiers_nothing_is_recorded(repo: RunRepository) -> None:
-    repo.events.append(_run(EventType.RUN_STARTED))
     EventRelay([]).relay(repo)
-    assert repo.notified() == frozenset()
+    assert repo.notified() == 0

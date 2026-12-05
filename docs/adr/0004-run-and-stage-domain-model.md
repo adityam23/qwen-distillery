@@ -35,8 +35,8 @@ The **ArtifactStore is the authoritative store of run state**; MLflow mirrors it
 - `plan.json`: the confirmed plan, including the stage graph.
 - `state.json`: per-stage status, attempt ids, node handles, the `stop_requested` flag. Updated only by conditional write (compare-and-swap on the object ETag), so two nodes cannot both claim a stage.
 - `ledger/`: append-only cost entries (ADR-0011).
-- `events/`: append-only lifecycle events (used for notifications and `distillery logs`).
-- `notified.json`: the events the watcher has already sent to the notifiers.
+- `events/<n>.json`: the run's lifecycle events, numbered in the order they happened (used for notifications and `distillery logs`). They are a projection of `state.json`: each write of the state derives its events from the change it makes, records them in the state, then writes them create-only. Every writer first writes the events of the state it replaces, so a crash between the two writes loses no event.
+- `notified.json`: how many events the watcher has sent to the notifiers, so the relay reads only the new ones.
 - `leases/<stage>/<attempt_id>`: the heartbeat lease of one attempt, judged by the object's last-modified time.
 - `stages/<stage>/checkpoints/`: one folder per checkpoint step, plus `latest.json` pointing at the newest.
 

@@ -61,7 +61,7 @@ def test_only_nodes_of_live_attempts_are_kept(plan: Plan) -> None:
 
     repo.update(
         lambda s: s.requeue_lost(
-            FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=now
+            FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=now, reason="lost"
         )
     )
     orphans = terminate_orphans(store, backend)

@@ -112,7 +112,7 @@ async def _until_running(repo: RunRepository) -> None:
 
 
 def _statuses(repo: RunRepository, stage: StageName) -> list[StageStatus | None]:
-    return [e.status for e in repo.events.read() if e.stage == stage]
+    return [e.status for e in repo.events() if e.stage == stage]
 
 
 def test_successful_attempt_commits_outputs_and_records_each_status(
@@ -129,12 +129,13 @@ def test_successful_attempt_commits_outputs_and_records_each_status(
     assert attempt.outcome is StageStatus.SUCCEEDED
     assert attempt.ended_at is not None
     assert _statuses(repo, FIRST) == [
+        StageStatus.PROVISIONING,
         StageStatus.BOOTSTRAPPING,
         StageStatus.RUNNING,
         StageStatus.FINALIZING,
         StageStatus.SUCCEEDED,
     ]
-    assert all(e.type is EventType.STAGE_STATUS_CHANGED for e in repo.events.read())
+    assert [e.type for e in repo.events() if e.stage is None] == [EventType.RUN_STARTED]
     assert repo.read_lease(FIRST, AttemptId("a1")) is not None
     manifest = ArtifactCache(store).get(StageKey("k1"))
     assert manifest is not None
@@ -291,7 +292,11 @@ def test_missing_input_or_key_fails_without_running(
     repo.create(_plan())
     repo.update(_provisioning(stage, "a1", key))
     assert asyncio.run(_supervisor(store, tmp_path, stage).run()) is StageStatus.FAILED
-    assert _statuses(repo, stage) == [StageStatus.BOOTSTRAPPING, StageStatus.FAILED]
+    assert _statuses(repo, stage) == [
+        StageStatus.PROVISIONING,
+        StageStatus.BOOTSTRAPPING,
+        StageStatus.FAILED,
+    ]
 
 
 def test_superseded_attempt_gives_up(
@@ -316,7 +321,7 @@ def test_an_attempt_superseded_while_running_stops_writing_to_the_stage(
         await _until_running(repo)
         repo.update(
             lambda s: s.requeue_lost(
-                FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=T0
+                FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=T0, reason="lost"
             )
         )
         repo.update(_provisioning(FIRST, "a2", "k1"))

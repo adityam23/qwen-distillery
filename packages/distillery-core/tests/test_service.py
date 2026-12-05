@@ -128,7 +128,7 @@ def test_start_stop_resume(backend: FakeBackend) -> None:
     assert view.state.stop_requested
     assert not view.active
     repo = RunRepository(store, plan.run_id)
-    assert [e.type for e in repo.events.read()] == [EventType.RUN_STARTED, EventType.RUN_STOPPED]
+    assert [e.type for e in repo.events()] == [EventType.RUN_STARTED, EventType.RUN_STOPPED]
 
     repo.update(
         lambda s: s.with_stage(

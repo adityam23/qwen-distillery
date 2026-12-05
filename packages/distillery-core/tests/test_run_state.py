@@ -185,20 +185,52 @@ def test_status_groups() -> None:
     assert not StageStatus.FAILED.is_resumable
 
 
-def test_events_and_ledger_append_in_time_order(repo: RunRepository, clock: ManualClock) -> None:
-    started = RunEvent(time=clock(), type=EventType.RUN_STARTED, run_id=RunId("r1"))
-    repo.events.append(started)
-    clock.advance(timedelta(seconds=1))
-    changed = RunEvent(
-        time=clock(),
-        type=EventType.STAGE_STATUS_CHANGED,
-        run_id=RunId("r1"),
-        stage=FIRST,
-        status=StageStatus.RUNNING,
-    )
-    repo.events.append(changed)
-    assert repo.events.read() == [started, changed]
+def _named(events: list[RunEvent]) -> list[tuple[str, str | None, str]]:
+    return [(e.name, e.attempt_id, e.message) for e in events]
 
+
+def test_each_change_of_state_records_its_events(
+    repo: RunRepository, plan: Plan, clock: ManualClock
+) -> None:
+    a1 = AttemptId("a1")
+    repo.create(plan)
+    clock.advance(timedelta(seconds=1))
+    repo.update(lambda s: s.start_attempt(FIRST, attempt_id=a1, stage_key=StageKey("k"), now=T0))
+    repo.update(lambda s: s.note_waiting(SECOND, now=T0))  # no change of status: no event
+    repo.update(
+        lambda s: s.requeue_lost(
+            FIRST, attempt_id=a1, outcome=StageStatus.PREEMPTED, now=T0, reason="node gone"
+        )
+    )
+    repo.update(lambda s: s.stall(FIRST, reason="no offer"))
+    repo.update(lambda s: s.settle(RunOutcome.STOPPED))
+
+    events = repo.events()
+    assert _named(events) == [
+        ("run_started", None, ""),
+        ("stage_provisioning", "a1", ""),
+        ("stage_preempted", "a1", "node gone"),
+        ("stage_pending", None, "restarting from the last checkpoint"),
+        ("stage_stalled", None, "no offer"),
+        ("run_stopped", None, ""),
+    ]
+    assert events[0].time == plan.created_at
+    assert {e.time for e in events[1:]} == {T0 + timedelta(seconds=1)}
+    assert _named(repo.events(start=4)) == _named(events[4:])
+
+
+def test_an_event_its_writer_did_not_write_is_written_by_the_next_reader_or_writer(
+    repo: RunRepository, store: InMemoryStore, plan: Plan
+) -> None:
+    layout = RunLayout(plan.run_id)
+    repo.create(plan)
+    store.delete(layout.event(0))  # as if the writer crashed after writing the state
+    repo.update(lambda s: s.stall(FIRST, reason="no offer"))
+    store.delete(layout.event(1))
+    assert [e.name for e in repo.events()] == ["run_started", "stage_stalled"]
+
+
+def test_ledger_entries_add_up(repo: RunRepository, clock: ManualClock) -> None:
     for amount in ("0.10", "0.25"):
         repo.ledger.append(
             LedgerEntry(
@@ -253,10 +285,12 @@ def test_stage_lifecycle_methods(plan: Plan) -> None:
     with pytest.raises(StaleAttemptError):
         started.start_attempt(FIRST, attempt_id=AttemptId("a2"), stage_key=key, now=T0)
 
-    retracted = started.retract_attempt(FIRST, attempt_id=a1, now=T0)
+    retracted = started.retract_attempt(FIRST, attempt_id=a1, now=T0, reason="no node")
     assert retracted.stage(FIRST).status is StageStatus.PENDING
     assert retracted.stage(FIRST).attempts[0].outcome is StageStatus.STALLED
-    assert retracted.stall(FIRST).stage(FIRST).status is StageStatus.STALLED
+    assert (
+        retracted.stall(FIRST, reason="waited too long").stage(FIRST).status is StageStatus.STALLED
+    )
 
     node = NodeHandle(
         backend="fake", node_id="n1", tags=NodeTags(run_id=plan.run_id, stage=FIRST, attempt_id=a1)
@@ -264,7 +298,7 @@ def test_stage_lifecycle_methods(plan: Plan) -> None:
     with_node = started.with_node(FIRST, attempt_id=a1, node=node)
     assert with_node.stage(FIRST).attempts[0].node == node
     with pytest.raises(StaleAttemptError):
-        with_node.retract_attempt(FIRST, attempt_id=a1, now=T0)
+        with_node.retract_attempt(FIRST, attempt_id=a1, now=T0, reason="no node")
     with pytest.raises(StaleAttemptError):
         with_node.with_node(FIRST, attempt_id=AttemptId("other"), node=node)
     released = with_node.release_node(FIRST, attempt_id=a1)
