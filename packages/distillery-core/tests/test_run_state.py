@@ -347,6 +347,21 @@ def test_an_update_after_a_write_needs_no_read(store: InMemoryStore, plan: Plan)
     assert _requests_for(store, RunLayout(plan.run_id).state) == ["put"]
 
 
+def test_the_state_is_sent_again_only_once_it_changed(store: InMemoryStore, plan: Plan) -> None:
+    repo = RunRepository(store, plan.run_id)
+    repo.create(plan)
+    store.requests.clear()
+    assert repo.state() == repo.known_state()
+    changed = RunRepository(store, plan.run_id).update(claim)
+    assert repo.state() == changed
+    assert _requests_for(store, RunLayout(plan.run_id).state) == [
+        "not modified",
+        "get",
+        "put",
+        "get",
+    ]
+
+
 def test_an_update_on_a_stale_state_reads_and_applies_again(
     store: InMemoryStore, plan: Plan
 ) -> None:

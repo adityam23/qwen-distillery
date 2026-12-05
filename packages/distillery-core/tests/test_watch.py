@@ -457,7 +457,7 @@ def test_a_quiet_pass_reads_each_run_once_and_sends_nothing(tmp_path: Path, plan
     env.watcher.check_once()
     layout = RunLayout(plan.run_id)
     assert [r for r in env.store.requests if r[1].startswith(layout.root)] == [
-        ("get", layout.state)
+        ("not modified", layout.state)
     ]
 
 

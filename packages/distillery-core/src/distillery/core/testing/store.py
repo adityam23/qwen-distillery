@@ -11,6 +11,7 @@ from typing import BinaryIO
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.store import (
     ETag,
+    NotModifiedError,
     ObjectInfo,
     ObjectNotFoundError,
     PreconditionFailedError,
@@ -27,8 +28,9 @@ class _Object:
 class InMemoryStore:
     """Thread-safe in-memory ArtifactStore.
 
-    ETags are content hashes, as in S3, so tests see the same behaviour a real store shows.
-    ``requests`` records each request as ``(method, key or prefix)``, for tests that count them.
+        ETags are content hashes, as in S3, so tests see the same behaviour a real store shows.
+        ``requests`` records each request as ``(method, key or prefix)``, for tests that count them.
+    A conditional ``get`` that finds the object unchanged is recorded as ``"not modified"``.
     """
 
     def __init__(self, clock: Clock = system_clock) -> None:
@@ -59,14 +61,18 @@ class InMemoryStore:
             self._objects[key] = _Object(content, etag, self._clock())
         return etag
 
-    def get(self, key: str) -> tuple[BinaryIO, ETag]:
+    def get(self, key: str, *, if_none_match: ETag | None = None) -> tuple[BinaryIO, ETag]:
+        obj = self._find(key, "get")
+        if obj.etag == if_none_match:
+            self._record("not modified", key)
+            raise NotModifiedError(key)
         self._record("get", key)
-        obj = self._find(key)
         return BytesIO(obj.data), obj.etag
 
     def head(self, key: str) -> ObjectInfo:
+        obj = self._find(key, "head")
         self._record("head", key)
-        return self._info(key, self._find(key))
+        return self._info(key, obj)
 
     def list(self, prefix: str) -> Iterator[ObjectInfo]:
         self._record("list", prefix)
@@ -86,10 +92,11 @@ class InMemoryStore:
         with self._lock:
             self.requests.append((method, target))
 
-    def _find(self, key: str) -> _Object:
+    def _find(self, key: str, method: str) -> _Object:
         with self._lock:
             obj = self._objects.get(key)
         if obj is None:
+            self._record(method, key)
             raise ObjectNotFoundError(key)
         return obj
 

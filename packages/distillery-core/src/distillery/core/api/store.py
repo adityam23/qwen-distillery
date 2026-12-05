@@ -37,6 +37,10 @@ class PreconditionFailedError(StoreError):
     """A conditional write lost: the object changed, exists, or is missing."""
 
 
+class NotModifiedError(StoreError):
+    """A conditional read found the object unchanged: it still has the ETag the reader holds."""
+
+
 class ArtifactStore(Protocol):
     """An S3-like object store with conditional writes."""
 
@@ -56,8 +60,12 @@ class ArtifactStore(Protocol):
         """
         ...
 
-    def get(self, key: str) -> tuple[BinaryIO, ETag]:
-        """Return the object's content and ETag, or raise ``ObjectNotFoundError``."""
+    def get(self, key: str, *, if_none_match: ETag | None = None) -> tuple[BinaryIO, ETag]:
+        """Return the object's content and ETag, or raise ``ObjectNotFoundError``.
+
+        With ``if_none_match`` the object is sent only if its ETag differs; if it still has
+        that ETag, ``NotModifiedError`` is raised without sending it.
+        """
         ...
 
     def head(self, key: str) -> ObjectInfo:

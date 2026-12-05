@@ -10,8 +10,9 @@ to the event log. Every writer first writes the events of the state it is about 
 an event is never lost, even if the writer that made it crashed.
 
 A repository remembers what it last read or wrote: the plan, which never changes, the state
-and its etag, which ``update`` tries first, and how many events it knows are written and sent.
-Keep one per run for as long as the run is watched, so each pass reads only what changed.
+and its etag, which ``update`` tries first and every read of the state sends as a condition, so
+the store sends the state only when it changed, and how many events it knows are written and
+sent. Keep one per run for as long as the run is watched, so each pass reads only what changed.
 """
 
 from collections.abc import Callable
@@ -28,6 +29,7 @@ from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
+    NotModifiedError,
     ObjectNotFoundError,
     PreconditionFailedError,
 )
@@ -235,12 +237,23 @@ class RunRepository:
         self._events_written = state.event_count
 
     def _read_state(self) -> tuple[RunState, ETag]:
-        self._latest = self._read(self._layout.state, RunState)
-        return self._latest
-
-    def _read[M: BaseModel](self, key: str, model: type[M]) -> tuple[M, ETag]:
+        known = self._latest
         try:
-            return get_document(self._store, key, model)
+            latest = self._read(
+                self._layout.state, RunState, if_none_match=None if known is None else known[1]
+            )
+        except NotModifiedError:
+            if known is None:
+                raise
+            latest = known
+        self._latest = latest
+        return latest
+
+    def _read[M: BaseModel](
+        self, key: str, model: type[M], *, if_none_match: ETag | None = None
+    ) -> tuple[M, ETag]:
+        try:
+            return get_document(self._store, key, model, if_none_match=if_none_match)
         except ObjectNotFoundError:
             raise RunNotFoundError(self.run_id) from None
 

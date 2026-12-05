@@ -15,6 +15,7 @@ import pytest
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
+    NotModifiedError,
     ObjectNotFoundError,
     PreconditionFailedError,
 )
@@ -71,6 +72,18 @@ class ArtifactStoreContract:
             store.get(f"{prefix}missing")
         with pytest.raises(ObjectNotFoundError):
             store.head(f"{prefix}missing")
+
+    def test_conditional_get_sends_only_a_changed_object(
+        self, store: ArtifactStore, prefix: str
+    ) -> None:
+        first = store.put(f"{prefix}a", BytesIO(b"one"))
+        with pytest.raises(NotModifiedError):
+            store.get(f"{prefix}a", if_none_match=first)
+        second = store.put(f"{prefix}a", BytesIO(b"two"))
+        body, etag = store.get(f"{prefix}a", if_none_match=first)
+        assert (body.read(), etag) == (b"two", second)
+        with pytest.raises(ObjectNotFoundError):
+            store.get(f"{prefix}missing", if_none_match=first)
 
     @pytest.mark.parametrize("body", [b"12345", b""])
     def test_head_reports_metadata(self, store: ArtifactStore, prefix: str, body: bytes) -> None:
