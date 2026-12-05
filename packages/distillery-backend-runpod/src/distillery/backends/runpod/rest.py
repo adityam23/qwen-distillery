@@ -10,19 +10,21 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from distillery.backends.runpod.settings import RunpodSettings
-from distillery.core.api import BackendError, LaunchRejectedError, NoCapacityError
+from distillery.core.api import BackendError, FrozenModel, LaunchRejectedError, NoCapacityError
 from distillery.http import Service, connect
 
 _MAX_PAGES: Final = 100
 _NOT_FOUND: Final = 404
-_UNPLACEABLE: Final = frozenset({400, 403})
-"""Create answers that mean "try the next offer", per Runpod's create-pod error table. Capacity
-exhaustion has no code of its own: it is a ``400`` like a broken cross-field rule, and ``403`` is
-a GPU pool this account cannot use. A rule violation fails on every offer, so the watcher reports
-the last ``detail`` when no offer could be placed."""
-_REJECTED: Final = frozenset({401, 402, 409, 413, 422})
-"""Create answers that no other offer will get past until the user acts: a bad key, too little
-balance, a usage tier limit, a request too large, or a body that fails validation."""
+_BAD_REQUEST: Final = 400
+_NO_POOL_ACCESS: Final = 403
+_NO_CAPACITY_DETAIL: Final = "no longer any instances available"
+"""What Runpod's ``detail`` says when a create finds no host for the GPU. Capacity exhaustion has
+no machine-readable code of its own: it is a ``400`` like a broken cross-field rule, so only the
+wording tells them apart. Any other ``400`` fails on every offer and rejects the launch."""
+_REJECTED: Final = frozenset({_BAD_REQUEST, 401, 402, 409, 413, 422})
+"""Create answers that no other offer will get past until the user acts: a request that breaks a
+rule, a bad key, too little balance, a usage tier limit, a request too large, or a body that fails
+validation."""
 
 
 class RunpodApiError(BackendError):
@@ -81,9 +83,9 @@ class GpuType(_Reply):
 
     def deployable(self, cloud: Cloud, count: int) -> bool:
         """Offered in ``cloud`` with ``count`` GPUs on one pod, and in stock now."""
-        offered = self.secure if cloud is Cloud.SECURE else self.community
+        offered = _PerCloud(community=self.community, secure=self.secure)
         return (
-            offered
+            offered.of(cloud)
             and self.max_count.of(cloud) >= count
             and self.availability is not Availability.NONE
         )
@@ -109,10 +111,8 @@ class _PodPage(_Reply):
     pagination: _Pagination = _Pagination()
 
 
-class PodShape(BaseModel):
+class PodShape(FrozenModel):
     """The machine of an on-demand GPU pod: where it runs and what it has."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     cloud: Cloud
     gpu_type: str
@@ -122,10 +122,8 @@ class PodShape(BaseModel):
     disk_gb: int
 
 
-class PodSpec(BaseModel):
+class PodSpec(FrozenModel):
     """An on-demand GPU pod to create."""
-
-    model_config = ConfigDict(frozen=True)
 
     name: str
     image: str
@@ -191,12 +189,19 @@ class RestApi:
         if spec.registry is not None:
             body["registry"] = spec.registry
         response = self._runpod.request("POST", "/pods", json=body)
-        if response.status_code in _UNPLACEABLE:
+        if self._unplaceable(response):
             detail = self._runpod.detail(response)
             raise NoCapacityError(f"{shape.gpu_type} in {shape.cloud.value}: {detail}")
         if response.status_code in _REJECTED:
             raise LaunchRejectedError(self._runpod.describe(response))
         return self._runpod.parse(response, Pod)
+
+    def _unplaceable(self, response: httpx.Response) -> bool:
+        """Whether a create answer means "try the next offer": no host for the GPU, or a GPU pool
+        this account cannot use (Runpod's create-pod error table)."""
+        if response.status_code == _BAD_REQUEST:
+            return _NO_CAPACITY_DETAIL in self._runpod.detail(response).lower()
+        return response.status_code == _NO_POOL_ACCESS
 
     def get_pod(self, pod_id: str) -> Pod | None:
         """The pod, or ``None`` once Runpod no longer knows it."""

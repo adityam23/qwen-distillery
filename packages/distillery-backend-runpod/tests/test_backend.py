@@ -18,12 +18,11 @@ from distillery.core.api import (
     NoCapacityError,
     NodeLaunch,
     NodeStatus,
-    Offer,
     PluginGroup,
     ResourceRequirement,
     StageName,
 )
-from distillery.core.testing import ONE_GPU, check_entry_point, node_tags
+from distillery.core.testing import ONE_GPU, check_entry_point, gpu_offer, node_tags
 from distillery.core.testing.contracts import BackendContract
 
 TAGS = node_tags(stage=StageName("train"), attempt="a1b2")
@@ -145,16 +144,17 @@ def test_provision_that_runpod_cannot_place_raises_no_capacity(
         fake_backend.provision(fake_backend.offers(ONE_GPU)[0], LAUNCH)
 
 
+def test_provision_on_a_pool_the_account_cannot_use_raises_no_capacity(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    offer = fake_backend.offers(ONE_GPU)[0]
+    runpod.failure = 403
+    with pytest.raises(NoCapacityError, match="RTX A4000 in COMMUNITY: upstream trouble"):
+        fake_backend.provision(offer, LAUNCH)
+
+
 def test_provision_refuses_foreign_offers(fake_backend: RunpodBackend) -> None:
-    offer = Offer(
-        backend="other",
-        offer_id="x",
-        gpu_type=None,
-        gpu_count=1,
-        gpu_memory_gb=0,
-        price_per_hour=Decimal(1),
-        interruptible=False,
-    )
+    offer = gpu_offer().model_copy(update={"backend": "other"})
     with pytest.raises(RunpodApiError, match="not a runpod offer"):
         fake_backend.provision(offer, LAUNCH)
 
@@ -221,7 +221,7 @@ def test_requests_without_a_reply_raise_runpod_api_errors(
         fake_backend.offers(ONE_GPU)
 
 
-@pytest.mark.parametrize("status", [401, 402, 409, 413, 422])
+@pytest.mark.parametrize("status", [400, 401, 402, 409, 413, 422])
 def test_account_and_request_errors_reject_the_launch(
     fake_backend: RunpodBackend, runpod: FakeRunpod, status: int
 ) -> None:

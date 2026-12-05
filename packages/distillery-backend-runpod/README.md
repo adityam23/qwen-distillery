@@ -25,7 +25,7 @@ Runpod pulls a public node image without credentials. For a private one, save a 
 
 The launch's environment and its secret environment both become the pod's environment variables. Anyone who can read the pod's settings in the Runpod console can read them, so nodes get credentials of their own with the least access they need.
 
-When Runpod cannot place a pod (HTTP 400 or 403), `provision` raises `NoCapacityError` and the watcher tries the next offer. Other API errors raise `RunpodApiError`. A pod that no longer exists reports as terminated, so a pod deleted behind the watcher's back is recovered like any other lost node.
+When Runpod has no host for the GPU (an HTTP 400 whose detail says no instances are available) or the account cannot use its pool (HTTP 403), `provision` raises `NoCapacityError` and the watcher tries the next offer. Any other 400, like a bad key (401), too little balance (402), a usage tier limit (409), a request too large (413) or a body that fails validation (422), raises `LaunchRejectedError`, because no other offer gets past it until the user acts. Other API errors raise `RunpodApiError`. A pod that no longer exists reports as terminated, so a pod deleted behind the watcher's back is recovered like any other lost node.
 
 ## Conformance
 
