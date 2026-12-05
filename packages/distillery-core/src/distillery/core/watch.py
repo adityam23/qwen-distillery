@@ -4,9 +4,14 @@
 
 - a ``pending`` stage whose needs have all succeeded is started: from the cache if its outputs
   already exist, otherwise on the cheapest node a Backend offers;
+- an active attempt whose heartbeat lease has gone stale is declared lost: the stage goes back
+  to ``pending`` and restarts from its last checkpoint, or fails after too many losses that
+  were not preemptions;
 - an ended attempt whose node was not yet released has its node terminated;
 - a run with nothing left to start or watch is settled: an event is written and its marker
   removed.
+
+After the runs, nodes that no live attempt owns are terminated.
 
 Every change is one conditional write through ``RunRepository.update``, so a second watcher
 or a laptop command racing this one cannot start a stage twice.
@@ -17,8 +22,15 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Final
 
-from distillery.core.api.backend import Backend, NoCapacityError, NodeLaunch, NodeTags
+from distillery.core.api.backend import (
+    Backend,
+    NoCapacityError,
+    NodeLaunch,
+    NodeStatus,
+    NodeTags,
+)
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind, StageStatus
@@ -26,14 +38,17 @@ from distillery.core.api.store import ArtifactStore
 from distillery.core.clock import Clock, system_clock
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache
+from distillery.core.run.orphans import terminate_orphans
 from distillery.core.run.plan import Plan, StageSpec
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.stage_key import stage_key
-from distillery.core.run.state import RunState, StaleAttemptError
+from distillery.core.run.state import Attempt, RunState, StageState, StaleAttemptError
 from distillery.core.stages.program import StageProgram, default_programs
 from distillery.core.supervisor import supervisor_command
 
 _log = logging.getLogger(__name__)
+
+_ACTIVE: Final = frozenset(s for s in StageStatus if s.is_active)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +58,14 @@ class WatcherSettings:
     poll_interval: timedelta = timedelta(seconds=15)
     max_capacity_wait: timedelta = timedelta(minutes=30)
     """How long a stage waits for capacity before it is marked ``stalled``."""
+    lost_after: timedelta = timedelta(minutes=3)
+    """How old an attempt's lease may get before its node counts as lost."""
+    boot_timeout: timedelta = timedelta(minutes=20)
+    """How long a new attempt may go without writing its first lease (provisioning, image
+    pull and bootstrap) before its node counts as lost."""
+    max_lost_retries: int = 2
+    """How often a stage is restarted after losing a node for a reason other than
+    preemption, before it fails. Preemptions are always restarted."""
 
 
 class RunWatcher:
@@ -70,15 +93,60 @@ class RunWatcher:
                 self.check_run(run_id)
             except Exception:
                 _log.exception("checking run %s failed", run_id)
+        try:
+            for node in terminate_orphans(self._store, self._backend):
+                _log.warning("terminated orphan node %s", node.node_id)
+        except Exception:
+            _log.exception("orphan cleanup failed")
 
     def check_run(self, run_id: RunId) -> None:
         repo = RunRepository(self._store, run_id, clock=self._clock)
         plan = repo.plan()
+        self._recover_lost(repo)
         self._release_nodes(repo)
         for spec in plan.graph.stages:
             if _is_ready(spec, repo.state()):
                 self._start(repo, spec)
         self._settle(repo, plan)
+
+    def _recover_lost(self, repo: RunRepository) -> None:
+        for name, stage in repo.state().stages.items():
+            attempt = stage.current_attempt
+            if stage.status.is_active and attempt is not None and attempt.ended_at is None:
+                self._check_alive(repo, name, stage, attempt)
+
+    def _check_alive(
+        self, repo: RunRepository, name: StageName, stage: StageState, attempt: Attempt
+    ) -> None:
+        now = self._clock()
+        lease = repo.read_lease(name)
+        if lease is not None and lease[0].attempt_id == attempt.attempt_id:
+            silent_for, limit = now - lease[1], self._settings.lost_after
+        else:
+            silent_for, limit = now - attempt.started_at, self._settings.boot_timeout
+        if silent_for <= limit:
+            return
+        node_status = None if attempt.node is None else self._backend.status(attempt.node)
+        _log.warning("%s/%s lost its node (%s)", repo.run_id, name, node_status)
+        attempt_id = attempt.attempt_id
+        preempted = node_status is NodeStatus.PREEMPTED
+        losses = sum(a.outcome is StageStatus.FAILED for a in stage.attempts[:-1])
+        if not preempted and losses >= self._settings.max_lost_retries:
+            if _apply(
+                repo,
+                lambda s: s.transition(
+                    name, attempt_id=attempt_id, expected=_ACTIVE, to=StageStatus.FAILED, now=now
+                ),
+            ):
+                repo.record_status(name, attempt_id, StageStatus.FAILED)
+            return
+        outcome = StageStatus.PREEMPTED if preempted else StageStatus.FAILED
+        if _apply(
+            repo,
+            lambda s: s.requeue_lost(name, attempt_id=attempt_id, outcome=outcome, now=now),
+        ):
+            repo.record_status(name, attempt_id, outcome)
+            repo.record_status(name, None, StageStatus.PENDING)
 
     def _release_nodes(self, repo: RunRepository) -> None:
         for name, stage in repo.state().stages.items():

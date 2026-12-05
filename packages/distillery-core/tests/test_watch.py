@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -5,18 +6,27 @@ from pathlib import Path
 import pytest
 
 from distillery.core.api import (
+    AttemptId,
     EventType,
     NoCapacityError,
     NodeHandle,
     NodeLaunch,
+    NodeStatus,
     Offer,
     RunId,
+    StageKey,
     StageName,
     StageStatus,
 )
-from distillery.core.run import ActiveRuns, Plan, RunRepository
+from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
 from distillery.core.supervisor import SupervisorSettings
-from distillery.core.testing import FakeBackend, InMemoryStore, InProcessLauncher, ManualClock
+from distillery.core.testing import (
+    FakeBackend,
+    InMemoryStore,
+    InProcessLauncher,
+    ManualClock,
+    NullLauncher,
+)
 from distillery.core.watch import RunWatcher, WatcherSettings
 
 FIRST, SECOND = StageName("first"), StageName("second")
@@ -37,15 +47,17 @@ def _offer(offer_id: str = "cpu", price: str = "0.10") -> Offer:
 
 
 class _Env:
-    def __init__(self, tmp_path: Path, plan: Plan, stock: int = 1) -> None:
-        self.store = InMemoryStore()
+    def __init__(
+        self, tmp_path: Path, plan: Plan, stock: int = 1, *, nodes_run: bool = True
+    ) -> None:
         self.clock = ManualClock(T0)
+        self.store = InMemoryStore(self.clock)
         self.launcher = InProcessLauncher(
             self.store,
             tmp_path,
             settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20)),
         )
-        self.backend = FakeBackend(launcher=self.launcher)
+        self.backend = FakeBackend(launcher=self.launcher if nodes_run else NullLauncher())
         if stock:
             self.backend.add_offer(_offer(), stock=stock)
         self.repo = RunRepository(self.store, plan.run_id)
@@ -181,3 +193,93 @@ def test_one_broken_run_does_not_stop_the_others(
 
     env.run_stage(FIRST)
     assert "checking run missing failed" in caplog.text
+
+
+def _wait_for_checkpoint(store: InMemoryStore, run_id: RunId, stage: StageName) -> int:
+    checkpoints = Checkpoints(store, run_id, stage)
+    deadline = time.monotonic() + 30
+    while (latest := checkpoints.latest()) is None:
+        assert time.monotonic() < deadline, "no checkpoint was saved"
+        time.sleep(0.01)
+    return latest
+
+
+def test_a_preempted_stage_restarts_from_its_checkpoint(tmp_path: Path, plan: Plan) -> None:
+    slow = plan.model_copy(
+        update={
+            "graph": plan.graph.model_copy(
+                update={
+                    "stages": (
+                        plan.graph.stages[0].model_copy(
+                            update={
+                                "params": {
+                                    "steps": 400,
+                                    "checkpoint_every": 5,
+                                    "step_seconds": 0.01,
+                                }
+                            }
+                        ),
+                        plan.graph.stages[1],
+                    )
+                }
+            )
+        }
+    )
+    env = _Env(tmp_path, slow)
+    env.watcher.check_once()
+    lost = env.node(FIRST)
+    _wait_for_checkpoint(env.store, slow.run_id, FIRST)
+
+    env.backend.preempt(lost)
+    assert isinstance(env.launcher.wait(lost), BaseException)
+    env.clock.advance(SETTINGS.lost_after + timedelta(seconds=1))
+    env.watcher.check_once()
+
+    first = env.repo.state().stage(FIRST)
+    assert [a.outcome for a in first.attempts] == [StageStatus.PREEMPTED, None]
+    assert first.attempts[0].node_released
+    assert env.backend.status(lost) is NodeStatus.TERMINATED
+    retry = env.node(FIRST)
+    assert env.launcher.wait(retry) is StageStatus.SUCCEEDED
+    assert (tmp_path / retry.node_id / "resume").is_dir()
+
+
+def test_a_silent_node_is_retried_then_fails_the_stage(tmp_path: Path, plan: Plan) -> None:
+    env = _Env(tmp_path, plan, stock=5, nodes_run=False)
+    env.watcher.check_once()
+    for _ in range(SETTINGS.max_lost_retries + 1):
+        env.clock.advance(SETTINGS.boot_timeout + timedelta(seconds=1))
+        env.watcher.check_once()
+
+    first = env.repo.state().stage(FIRST)
+    assert first.status is StageStatus.FAILED
+    assert len(first.attempts) == SETTINGS.max_lost_retries + 1
+    env.watcher.check_once()
+    assert env.backend.nodes() == []
+    assert env.run_events() == [EventType.RUN_FAILED]
+
+
+def test_a_live_lease_keeps_the_attempt(tmp_path: Path, plan: Plan) -> None:
+    env = _Env(tmp_path, plan, nodes_run=False)
+    env.watcher.check_once()
+    attempt = env.repo.state().stage(FIRST).current_attempt
+    assert attempt is not None
+    env.clock.advance(SETTINGS.boot_timeout)
+    env.repo.write_lease(FIRST, attempt.attempt_id)
+    env.clock.advance(SETTINGS.lost_after)
+    env.watcher.check_once()
+    assert env.repo.state().stage(FIRST).current_attempt == attempt
+
+
+def test_a_claim_without_a_node_is_requeued(tmp_path: Path, plan: Plan) -> None:
+    env = _Env(tmp_path, plan, stock=0)
+    env.repo.update(
+        lambda s: s.start_attempt(
+            FIRST, attempt_id=AttemptId("a1"), stage_key=StageKey("k"), now=T0
+        )
+    )
+    env.clock.advance(SETTINGS.boot_timeout + timedelta(seconds=1))
+    env.watcher.check_once()
+    first = env.repo.state().stage(FIRST)
+    assert first.status is StageStatus.PENDING
+    assert first.attempts[0].outcome is StageStatus.FAILED
