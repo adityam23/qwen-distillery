@@ -11,7 +11,7 @@ Use `uv run` for every Python invocation. Never use the system `python3`, not ev
 ```sh
 make sync               # install every workspace package and the dev tools
 make fmt                # ruff format + ruff check --fix
-make check              # lint, typecheck (pyright strict), import contracts, tests with coverage
+make check              # lint, typecheck (pyright strict), import contracts, duplicate code, tests with coverage
 make test-integration   # tests marked `integration`: throwaway RustFS, ntfy and MLflow containers
                         # unless their DISTILLERY_*_TEST_* variables name servers; the OS keyring;
                         # billed Runpod pods if the keyring holds RUNPOD_API_KEY
@@ -61,6 +61,7 @@ These rules exist because duplication crept in one PR at a time, each copying th
 - **The second occurrence means refactor.** When a change would write the same logic, boilerplate or guard a second time, extract it into one shared place first, in the same PR. If a feature needs the same edit at several call sites, change the underlying mechanism instead.
 - **An existing copy-paste is a defect, not a template.** If the code you extend is already duplicated, consolidate it as part of the change.
 - **No speculative surface.** Do not add optional parameters, protocol members, enum values or config fields that nothing uses yet. If an ADR calls for them in a later milestone, leave them out until a real consumer lands with them.
+- **Copied code fails `make check`.** pylint's `duplicate-code` check (`make duplicates`) runs over every package's sources and tests and fails on four or more repeated lines. Fix a hit by extracting the shared code, never by raising the threshold or disabling the check.
 - **Self-review the diff for duplication before every commit.** For each new symbol, grep for siblings. In the PR body, state what was reused and what was consolidated.
 - **Code is the source of truth.** Comments, docs and ADRs can be out of date. Check the real implementation before relying on them, and fix stale ones you touch.
 
