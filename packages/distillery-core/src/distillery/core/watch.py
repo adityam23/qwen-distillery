@@ -217,9 +217,10 @@ class RunWatcher:
         """
         for name, stage in repo.known_state().stages.items():
             for attempt in stage.attempts:
-                if attempt.ended is None or attempt.node is None or attempt.node_released:
+                node = attempt.held_node
+                if attempt.ended is None or node is None:
                     continue
-                self._backend.terminate(attempt.node.handle)
+                self._backend.terminate(node.handle)
                 now = self._clock()
                 repo.ledger.append(
                     f"{name}.{attempt.attempt_id}.compute",
@@ -228,7 +229,7 @@ class RunWatcher:
                         stage=name,
                         attempt_id=attempt.attempt_id,
                         category=CostCategory.COMPUTE,
-                        amount_usd=cost_usd(attempt.node.price_per_hour, now - attempt.started_at),
+                        amount_usd=cost_usd(node.price_per_hour, now - attempt.started_at),
                         basis=CostBasis.ESTIMATED,
                         source="price x uptime",
                     ),
@@ -338,11 +339,7 @@ class RunWatcher:
             return False
         if any(_is_ready(spec, state) for spec in plan.graph.stages):
             return False
-        if any(
-            a.node is not None and not a.node_released
-            for stage in state.stages.values()
-            for a in stage.attempts
-        ):
+        if any(a.held_node is not None for stage in state.stages.values() for a in stage.attempts):
             return False
         if all(s is StageStatus.SUCCEEDED for s in statuses):
             outcome = RunOutcome.SUCCEEDED

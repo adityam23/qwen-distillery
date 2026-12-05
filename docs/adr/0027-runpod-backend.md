@@ -70,7 +70,7 @@ Pods download model weights from our S3 store, falling back to Hugging Face (ADR
 
 - **Self-destruct timer:** the supervisor terminates its own pod when the stage's budgeted time plus the reserve (ADR-0011) has passed, using the pod-scoped `RUNPOD_API_KEY`. This works without the watcher, so a runaway pod ends even if the watcher is down.
 - **Tags:** every pod is named and tagged with its run, stage and attempt.
-- **Orphan cleanup:** the watcher and `distillery gc` list tagged pods and terminate any that no live attempt in `state.json` owns.
+- **Orphan cleanup:** the watcher and `distillery gc` list tagged pods and terminate any that no attempt in `state.json` holds. An ended attempt holds its node until the watcher releases it, so the sweep never races the release that books the node's cost.
 
 ## Consequences
 

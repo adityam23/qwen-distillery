@@ -8,10 +8,13 @@ from distillery.core.run.state import RunState
 
 
 def find_orphans(store: ArtifactStore, backend: Backend) -> list[NodeHandle]:
-    """Nodes whose attempt is unknown, has ended, or runs on a different node.
+    """Nodes that no attempt holds: their attempt is unknown, ended before its node was
+    recorded, released its node, or runs on a different node.
 
     Nodes are listed before any state is read. Because an attempt is written to ``state.json``
     before its node is provisioned, a node that is being started is never taken for an orphan.
+    The node of an ended attempt stays its attempt's until the watcher releases it, so the
+    sweep never races the watcher's release, which also books the node's cost.
     """
     nodes = backend.nodes()
     states: dict[RunId, RunState | None] = {}
@@ -43,10 +46,11 @@ def _state_or_none(store: ArtifactStore, run_id: RunId) -> RunState | None:
 def _is_owned(node: NodeHandle, state: RunState | None) -> bool:
     if state is None or node.tags.stage not in state.stages:
         return False
-    attempt = state.stages[node.tags.stage].current_attempt
-    return (
-        attempt is not None
-        and attempt.attempt_id == node.tags.attempt_id
-        and attempt.ended is None
-        and (attempt.node is None or attempt.node.handle.node_id == node.node_id)
-    )
+    for attempt in state.stages[node.tags.stage].attempts:
+        if attempt.attempt_id != node.tags.attempt_id:
+            continue
+        if attempt.node is None:
+            return attempt.ended is None  # being provisioned
+        held = attempt.held_node
+        return held is not None and held.handle.node_id == node.node_id
+    return False

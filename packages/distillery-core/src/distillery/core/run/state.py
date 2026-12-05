@@ -55,6 +55,11 @@ class Attempt(ApiModel):
     """The node was terminated after the attempt ended."""
 
     @property
+    def held_node(self) -> AttemptNode | None:
+        """The attempt's node until the watcher releases it."""
+        return None if self.node_released else self.node
+
+    @property
     def outcome(self) -> StageStatus | None:
         """How the attempt ended, or ``None`` while it runs."""
         return None if self.ended is None else self.ended.outcome

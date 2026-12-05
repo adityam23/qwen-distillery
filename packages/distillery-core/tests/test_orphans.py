@@ -60,9 +60,33 @@ def test_only_nodes_of_live_attempts_are_kept(plan: Plan) -> None:
             FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=now, reason="lost"
         )
     )
+    assert starting not in find_orphans(store, backend)  # the watcher releases it
+
+    repo.update(lambda s: s.release_node(FIRST, attempt_id=AttemptId("a1")))
     orphans = terminate_orphans(store, backend)
     assert starting in orphans
     assert backend.nodes() == []
+
+
+def test_the_node_of_an_attempt_that_ended_before_it_was_recorded_is_an_orphan(
+    plan: Plan,
+) -> None:
+    store = InMemoryStore()
+    backend = FakeBackend()
+    backend.add_offer(OFFER)
+    repo = RunRepository(store, plan.run_id)
+    repo.create(plan)
+    now = ManualClock()()
+    repo.update(
+        lambda s: s.start_attempt(
+            FIRST, attempt_id=AttemptId("a1"), stage_key=StageKey("k"), now=now
+        )
+    )
+    late = _node(backend, "r1", FIRST, "a1")  # created although provisioning reported failure
+    repo.update(
+        lambda s: s.retract_attempt(FIRST, attempt_id=AttemptId("a1"), now=now, reason="timed out")
+    )
+    assert find_orphans(store, backend) == [late]
 
 
 def _ids(nodes: list[NodeHandle]) -> list[str]:
