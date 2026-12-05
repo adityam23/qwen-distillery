@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from distillery.core.api import StageKind, StageName
+from distillery.core.api import Plugin, PluginGroup, StageKind, StageName
 from distillery.core.config import ConfigError, UserConfig, default_config_path, load_graph
-from distillery.core.plugins import Plugin, PluginGroup, UnknownPluginError, load_plugin
+from distillery.core.plugins import UnknownPluginError, load_plugin
 from distillery.core.testing import FakeBackend, InMemoryStore
 
 _MODULE = "fake_distillery_plugins"
