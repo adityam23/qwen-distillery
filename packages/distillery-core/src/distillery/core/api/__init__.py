@@ -16,7 +16,9 @@ from distillery.core.api.backend import (
     Offer,
     ResourceRequirement,
 )
-from distillery.core.api.ids import AttemptId, RunId, StageKey
+from distillery.core.api.events import EventType, RunEvent
+from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
+from distillery.core.api.stage import NonSemantic, StageKind, StageStatus
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
@@ -27,23 +29,30 @@ from distillery.core.api.store import (
 )
 
 __all__ = [
+    "NAME_PATTERN",
     "ArtifactStore",
     "AttemptId",
     "Backend",
     "BackendCapabilities",
     "BackendError",
     "ETag",
+    "EventType",
     "NoCapacityError",
     "NodeHandle",
     "NodeLaunch",
     "NodeStatus",
     "NodeTags",
+    "NonSemantic",
     "ObjectInfo",
     "ObjectNotFoundError",
     "Offer",
     "PreconditionFailedError",
     "ResourceRequirement",
+    "RunEvent",
     "RunId",
     "StageKey",
+    "StageKind",
+    "StageName",
+    "StageStatus",
     "StoreError",
 ]

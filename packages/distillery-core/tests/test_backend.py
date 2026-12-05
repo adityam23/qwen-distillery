@@ -14,7 +14,7 @@ from distillery.core.api import (
     Offer,
     ResourceRequirement,
     RunId,
-    StageKey,
+    StageName,
 )
 from distillery.core.testing import FakeBackend
 from distillery.core.testing.contracts import BackendContract
@@ -38,7 +38,7 @@ def _launch(run: str = "r1") -> NodeLaunch:
     return NodeLaunch(
         image="img",
         command=("true",),
-        tags=NodeTags(run_id=RunId(run), stage_key=StageKey("s"), attempt_id=AttemptId("1")),
+        tags=NodeTags(run_id=RunId(run), stage=StageName("s"), attempt_id=AttemptId("1")),
     )
 
 
