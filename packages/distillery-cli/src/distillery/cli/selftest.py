@@ -17,14 +17,9 @@ from distillery.core.api.stage import StageStatus
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.plan import StageGraph
 from distillery.core.service import RunService, RunView
-from distillery.core.stages.program import builtin_programs
-from distillery.core.supervisor import SupervisorSettings
-from distillery.core.testing.backend import FakeBackend
-from distillery.core.testing.launcher import InProcessLauncher
-from distillery.core.testing.plugins import node_environment
 from distillery.core.testing.samples import FIRST, gpu_offer, noop_graph
-from distillery.core.testing.store import InMemoryStore
-from distillery.core.watch import RunWatcher, WatcherSettings
+from distillery.core.testing.site import InProcessSite
+from distillery.core.watch import WatcherSettings
 
 LOCAL_IMAGE = "local"
 
@@ -45,43 +40,29 @@ def run_local(
     timeout: float = 120,
 ) -> RunView:
     """Run the selftest in this process on an in-memory store and a fake backend."""
-    store = InMemoryStore()
-    programs = builtin_programs()
     with tempfile.TemporaryDirectory(prefix="distillery-selftest-") as workdir:
-        launcher = InProcessLauncher(
+        site = InProcessSite(
             Path(workdir),
-            programs=programs,
-            settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=100)),
+            settings=WatcherSettings(lost_after=timedelta(seconds=1)),
+            heartbeat=timedelta(milliseconds=100),
         )
-        backend = FakeBackend(launcher=launcher)
-        backend.add_offer(gpu_offer("fake-gpu", "0.20"), stock=2)
+        site.backend.add_offer(gpu_offer("fake-gpu", "0.20"), stock=2)
         try:
             return _drive(
-                RunService(store, backend, programs=programs),
-                RunWatcher(
-                    store,
-                    backend,
-                    WatcherSettings(lost_after=timedelta(seconds=1)),
-                    node_environment=node_environment(store),
-                    programs=programs,
-                ),
-                backend,
-                store,
+                RunService(site.store, site.backend, programs=site.programs),
+                site,
                 lose_node,
                 step_seconds,
                 on_change,
                 timeout,
             )
         finally:
-            for node in backend.nodes():
-                backend.terminate(node)
+            site.close()
 
 
 def _drive(
     service: RunService,
-    watcher: RunWatcher,
-    backend: FakeBackend,
-    store: InMemoryStore,
+    site: InProcessSite,
     lose_node: bool,
     step_seconds: float,
     on_change: Callable[[RunView], None],
@@ -89,7 +70,7 @@ def _drive(
 ) -> RunView:
     plan = service.plan(selftest_graph(step_seconds=step_seconds), image=LOCAL_IMAGE)
     service.start(plan)
-    checkpoints = Checkpoints(store, plan.run_id, FIRST)
+    checkpoints = Checkpoints(site.store, plan.run_id, FIRST)
     deadline = time.monotonic() + timeout
     pending_loss = lose_node
 
@@ -101,9 +82,9 @@ def _drive(
         if pending_loss and checkpoints.latest() is not None:
             node = _running_node(view, FIRST)
             if node is not None:
-                backend.terminate(node)
+                site.backend.terminate(node)
                 pending_loss = False
-        watcher.check_once()
+        site.watcher.check_once()
 
     return service.wait(plan.run_id, poll=0.05, on_change=on_change, on_poll=on_poll)
 

@@ -25,6 +25,7 @@ from distillery.core.testing.samples import (
     stage_run_info,
 )
 from distillery.core.testing.secrets import InMemorySecrets
+from distillery.core.testing.site import InProcessSite
 from distillery.core.testing.store import InMemoryStore
 from distillery.core.testing.tracker import RecordedStage, RecordingTracker
 
@@ -38,6 +39,7 @@ __all__ = [
     "InMemorySecrets",
     "InMemoryStore",
     "InProcessLauncher",
+    "InProcessSite",
     "ManualClock",
     "NodeLauncher",
     "NullLauncher",

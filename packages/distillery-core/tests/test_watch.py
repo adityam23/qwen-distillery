@@ -1,5 +1,5 @@
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -25,55 +25,56 @@ from distillery.core.node import NodeEnvironment
 from distillery.core.notify import FilteredNotifier
 from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
 from distillery.core.run.layout import RunLayout
-from distillery.core.stages import builtin_programs
-from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
     FIRST,
     ONE_GPU,
     SECOND,
     T0,
-    FakeBackend,
     InMemoryStore,
-    InProcessLauncher,
+    InProcessSite,
     ManualClock,
-    NullLauncher,
     RecordingNotifier,
     RecordingTracker,
     gpu_offer,
-    node_environment,
     node_launch,
 )
-from distillery.core.watch import RunWatcher, WatcherSettings
+from distillery.core.watch import WatcherSettings
 
 SETTINGS = WatcherSettings(max_capacity_wait=timedelta(minutes=5))
 
 
 class _Env:
     def __init__(
-        self, tmp_path: Path, plan: Plan, stock: int = 1, *, nodes_run: bool = True
+        self,
+        tmp_path: Path,
+        plan: Plan,
+        stock: int = 1,
+        *,
+        nodes_run: bool = True,
+        notifiers: Sequence[FilteredNotifier] = (),
+        environment: NodeEnvironment | None = None,
     ) -> None:
         self.clock = ManualClock(T0)
-        self.store = InMemoryStore(self.clock)
-        self.launcher = InProcessLauncher(
+        self.tracker = RecordingTracker()
+        site = InProcessSite(
             tmp_path,
-            programs=builtin_programs(),
-            settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20)),
+            settings=SETTINGS,
+            clock=self.clock,
+            tracker=self.tracker,
+            notifiers=notifiers,
+            nodes_run=nodes_run,
+            environment=environment,
         )
-        self.backend = FakeBackend(launcher=self.launcher if nodes_run else NullLauncher())
+        self.store, self.launcher, self.backend, self.watcher = (
+            site.store,
+            site.launcher,
+            site.backend,
+            site.watcher,
+        )
         if stock:
             self.backend.add_offer(gpu_offer(), stock=stock)
         self.repo = RunRepository(self.store, plan.run_id)
         self.repo.create(plan)
-        self.tracker = RecordingTracker()
-        self.watcher = RunWatcher(
-            self.store,
-            self.backend,
-            SETTINGS,
-            tracker=self.tracker,
-            node_environment=node_environment(self.store),
-            programs=builtin_programs(),
-            clock=self.clock,
-        )
 
     def node(self, stage: StageName) -> NodeHandle:
         attempt = self.repo.state().stage(stage).current_attempt
@@ -133,6 +134,29 @@ def test_a_run_is_announced_ended_once_when_settling_is_repeated(
     assert ActiveRuns(env.store).list() == []
 
 
+def test_a_settled_run_stays_active_until_its_events_are_relayed(
+    tmp_path: Path, plan: Plan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notifier = RecordingNotifier()
+    env = _Env(tmp_path, plan, notifiers=[FilteredNotifier("all", notifier, None)])
+    env.run_stage(FIRST)
+    env.run_stage(SECOND)
+
+    def unreachable(*_: object) -> None:
+        raise OSError("cannot record what was sent")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(RunRepository, "mark_notified", unreachable)
+        env.watcher.check_once()
+    assert env.repo.state().outcome is RunOutcome.SUCCEEDED
+    assert ActiveRuns(env.store).list() == [plan.run_id]
+
+    notifier.sent.clear()
+    env.watcher.check_once()
+    assert [e.name for e in notifier.sent][-1] == "run_succeeded"
+    assert ActiveRuns(env.store).list() == []
+
+
 def test_a_second_run_of_the_same_plan_comes_from_the_cache_on_any_image(
     tmp_path: Path, plan: Plan
 ) -> None:
@@ -167,16 +191,8 @@ def test_no_capacity_waits_then_stalls(tmp_path: Path, plan: Plan) -> None:
 
 
 def test_nodes_get_the_node_environment_and_a_deadline(tmp_path: Path, plan: Plan) -> None:
-    env = _Env(tmp_path, plan, nodes_run=False)
     environment = NodeEnvironment(env={"REGION": "eu"}, secret_env={"KEY": SecretStr("k")})
-    env.watcher = RunWatcher(
-        env.store,
-        env.backend,
-        SETTINGS,
-        node_environment=environment,
-        programs=builtin_programs(),
-        clock=env.clock,
-    )
+    env = _Env(tmp_path, plan, nodes_run=False, environment=environment)
 
     env.watcher.check_once()
     launch = env.backend.launches[env.node(FIRST).node_id]
@@ -412,20 +428,18 @@ def test_a_claim_without_a_node_is_requeued(tmp_path: Path, plan: Plan) -> None:
 def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
     tmp_path: Path, plan: Plan
 ) -> None:
-    env = _Env(tmp_path, plan, stock=5, nodes_run=False)
     notifier = RecordingNotifier()
-    watcher = RunWatcher(
-        env.store,
-        env.backend,
-        SETTINGS,
+    env = _Env(
+        tmp_path,
+        plan,
+        stock=5,
+        nodes_run=False,
         notifiers=[FilteredNotifier("all", notifier, None)],
-        programs=builtin_programs(),
-        clock=env.clock,
     )
-    watcher.check_once()
+    env.watcher.check_once()
     env.clock.advance(SETTINGS.boot_timeout + timedelta(seconds=1))
-    watcher.check_once()
-    watcher.check_once()
+    env.watcher.check_once()
+    env.watcher.check_once()
 
     assert [(e.name, e.message) for e in notifier.sent] == [
         ("run_started", ""),

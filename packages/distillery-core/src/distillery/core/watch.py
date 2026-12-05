@@ -152,8 +152,12 @@ class RunWatcher:
         for spec in plan.graph.stages:
             if _is_ready(spec, repo.known_state()):
                 self._start(repo, plan, spec)
-        self._settle(repo, plan)
+        settled = self._settle(repo, plan)
         self._relay.relay(repo)
+        if settled:
+            # Last, so a pass that fails before this point settles and relays the run again,
+            # and the state makes that repeat announce nothing twice.
+            self._active.remove(run_id)
 
     def _repo(self, run_id: RunId) -> RunRepository:
         repo = self._repos.get(run_id)
@@ -327,19 +331,20 @@ class RunWatcher:
             program.implementation_version,
         )
 
-    def _settle(self, repo: RunRepository, plan: Plan) -> None:
+    def _settle(self, repo: RunRepository, plan: Plan) -> bool:
+        """Settle the run once nothing in it can move any more. ``True`` if it is settled."""
         state = repo.known_state()
         statuses = [state.stage(spec.name).status for spec in plan.graph.stages]
         if any(s.is_active or s is StageStatus.PREEMPTED for s in statuses):
-            return
+            return False
         if any(_is_ready(spec, state) for spec in plan.graph.stages):
-            return
+            return False
         if any(
             a.node is not None and not a.node_released
             for stage in state.stages.values()
             for a in stage.attempts
         ):
-            return
+            return False
         if all(s is StageStatus.SUCCEEDED for s in statuses):
             outcome = RunOutcome.SUCCEEDED
         elif any(s is StageStatus.FAILED for s in statuses):
@@ -348,9 +353,7 @@ class RunWatcher:
             outcome = RunOutcome.STOPPED
         if _apply(repo, lambda s: s.settle(outcome)):
             end_run(self._tracker, repo.run_id, outcome)
-        # Last, so a pass that fails before this point settles the run again, and the state
-        # makes that repeat announce nothing twice.
-        self._active.remove(repo.run_id)
+        return True
 
 
 def _apply(repo: RunRepository, change: Callable[[RunState], RunState]) -> bool:
