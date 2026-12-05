@@ -1,4 +1,5 @@
 import hashlib
+from collections.abc import Mapping
 from io import BytesIO
 from pathlib import Path
 
@@ -21,12 +22,17 @@ def _tree(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def _commit(cache: ArtifactCache, local: Path, key: StageKey = KEY) -> ArtifactManifest:
+def _commit(
+    cache: ArtifactCache,
+    local: Path,
+    key: StageKey = KEY,
+    inputs: Mapping[StageName, ArtifactManifest] | None = None,
+) -> ArtifactManifest:
     return cache.commit(
         key,
         local,
         kind=StageKind.NOOP,
-        input_hashes=["b", "a"],
+        inputs=inputs or {},
         run_id=RunId("r1"),
         stage=FIRST,
     )
@@ -35,9 +41,15 @@ def _commit(cache: ArtifactCache, local: Path, key: StageKey = KEY) -> ArtifactM
 def test_commit_then_get_and_download(tmp_path: Path) -> None:
     cache = ArtifactCache(InMemoryStore())
     assert cache.get(KEY) is None
-    manifest = _commit(cache, _tree(tmp_path / "out", {"a.txt": "A", "sub/b.txt": "B"}))
+    inputs = {
+        StageName(name): _commit(cache, _tree(tmp_path / name, {"x": name}), StageKey(name))
+        for name in ("in1", "in2")
+    }
+    manifest = _commit(
+        cache, _tree(tmp_path / "out", {"a.txt": "A", "sub/b.txt": "B"}), KEY, inputs
+    )
     assert [f.path for f in manifest.files] == ["a.txt", "sub/b.txt"]
-    assert manifest.input_hashes == ("a", "b")
+    assert manifest.input_hashes == tuple(sorted(m.content_hash for m in inputs.values()))
     assert cache.get(KEY) == manifest
     cache.download(manifest, tmp_path / "copy")
     assert (tmp_path / "copy" / "sub" / "b.txt").read_text() == "B"

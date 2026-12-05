@@ -47,7 +47,7 @@ from distillery.core.api.tracker import RunOutcome, Tracker
 from distillery.core.node import NodeEnvironment, supervisor_command
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run.active import ActiveRuns
-from distillery.core.run.artifacts import ArtifactCache
+from distillery.core.run.artifacts import ArtifactCache, content_hashes
 from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, cost_usd
 from distillery.core.run.orphans import terminate_orphans
 from distillery.core.run.plan import Plan, StageSpec
@@ -327,7 +327,7 @@ class RunWatcher:
         return stage_key(
             spec.kind,
             program.params_model.model_validate(spec.params),
-            [manifest.content_hash for manifest in self._cache.inputs(spec, state).values()],
+            content_hashes(self._cache.inputs(spec, state)),
             program.implementation_version,
         )
 

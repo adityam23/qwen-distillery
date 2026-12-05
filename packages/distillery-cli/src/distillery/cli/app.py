@@ -11,7 +11,7 @@ from typing import Annotated, cast
 
 import typer
 
-from distillery.cli.render import plan_table, status_table
+from distillery.cli.render import plan_table, status_table, usd
 from distillery.cli.selftest import run_local, selftest_graph
 from distillery.cli.wiring import Services, ServicesFactory, from_config
 from distillery.core import __version__
@@ -96,7 +96,7 @@ def status(ctx: typer.Context, run_id: RunIdArg = None) -> None:
         services = _services(ctx)
         target = _run_id(services, run_id)
         typer.echo(status_table(services.runs.view(target)))
-        typer.echo(f"spent ${services.runs.spent(target)} on ended attempts")
+        typer.echo(f"spent {usd(services.runs.spent(target))} on ended attempts")
 
 
 @app.command()

@@ -17,13 +17,13 @@ def plan_table(plan: Plan) -> str:
             (
                 spec.name,
                 _node(placement.offer),
-                _usd(placement.offer.price_per_hour),
-                _usd(placement.max_price_per_hour),
+                usd(placement.offer.price_per_hour),
+                usd(placement.max_price_per_hour),
                 _duration(placement.estimated_duration),
-                _usd(placement.estimated_cost_usd),
+                usd(placement.estimated_cost_usd),
             )
         )
-    rows.append(("total", "", "", "", "", _usd(plan.estimated_cost_usd)))
+    rows.append(("total", "", "", "", "", usd(plan.estimated_cost_usd)))
     return f"run {plan.run_id}, image {plan.image}\n{_table(rows)}"
 
 
@@ -48,7 +48,7 @@ def _node(offer: Offer) -> str:
     return f"{offer.gpu_count}x {offer.gpu_type} {kind}"
 
 
-def _usd(amount: Decimal) -> str:
+def usd(amount: Decimal) -> str:
     return f"${amount:.2f}"
 
 

@@ -101,7 +101,7 @@ class RunpodBackend:
                 name=pod_name(launch.tags),
                 image=launch.image,
                 command=_with_lifetime(launch),
-                env=launch.env | {k: v.get_secret_value() for k, v in launch.secret_env.items()},
+                env=launch.environment(),
                 shape=_shape(offer),
                 registry=self._registry,
             )

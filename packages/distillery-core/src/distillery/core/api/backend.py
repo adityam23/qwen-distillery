@@ -77,6 +77,13 @@ class NodeLaunch(ApiModel):
     time, not a duration, so a node that restarts cannot extend it."""
     tags: NodeTags
 
+    def environment(self) -> dict[str, str]:
+        """The node's environment: ``env`` and the revealed ``secret_env``. Hand it only to the
+        node; never print or log it."""
+        return self.env | {
+            name: value.get_secret_value() for name, value in self.secret_env.items()
+        }
+
 
 class NodeHandle(ApiModel):
     """A reference to a provisioned node."""

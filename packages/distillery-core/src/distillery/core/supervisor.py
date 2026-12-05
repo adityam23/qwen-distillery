@@ -167,7 +167,7 @@ class Supervisor:
         try:
             return await self._supervise()
         finally:
-            for task in (heartbeat, self._uploader):
+            for task in (heartbeat, self._uploader, self._exit_task):
                 if task is not None:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
@@ -212,7 +212,6 @@ class Supervisor:
             _log.error("cannot start %s: %s", spec.name, error)
             return await self._end(StageStatus.FAILED)
         inputs = await asyncio.to_thread(self._download_inputs, manifests)
-        input_hashes = [manifest.content_hash for manifest in manifests.values()]
         resume_dir = self._workdir / "resume"
         if await asyncio.to_thread(self._checkpoints.download_latest, resume_dir) is not None:
             self._resume_from = resume_dir
@@ -241,7 +240,7 @@ class Supervisor:
                     stage_key,
                     context.output_dir,
                     kind=spec.kind,
-                    input_hashes=input_hashes,
+                    inputs=manifests,
                     run_id=self._tags.run_id,
                     stage=spec.name,
                 )
@@ -394,5 +393,5 @@ def _remove(paths: Sequence[Path]) -> None:
 
 
 def _empty_dir(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
+    _remove([path])
     path.mkdir(parents=True)

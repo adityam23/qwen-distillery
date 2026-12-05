@@ -89,7 +89,7 @@ class RunService:
         self,
         run_id: RunId,
         *,
-        poll: float = 5,
+        poll: float,
         on_change: Callable[[RunView], None] = lambda _: None,
         on_poll: Callable[[RunView], None] = lambda _: None,
     ) -> RunView:

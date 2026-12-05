@@ -103,7 +103,7 @@ def test_run_starts_after_confirmation_and_blocks_a_second_run(
     assert status.exit_code == 0
     assert status.output.splitlines()[0] == f"run {run_id} (active)"
     assert status.output.splitlines()[2].split() == ["first", "pending", "0"]
-    assert status.output.splitlines()[-1] == "spent $0 on ended attempts"
+    assert status.output.splitlines()[-1] == "spent $0.00 on ended attempts"
 
     second = invoke("run", "--yes", str(run_file))
     assert second.exit_code == 1
