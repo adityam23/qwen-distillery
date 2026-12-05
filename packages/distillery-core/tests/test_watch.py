@@ -22,6 +22,7 @@ from distillery.core.api import (
 from distillery.core.node import NodeEnvironment
 from distillery.core.notify import FilteredNotifier
 from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
+from distillery.core.run.layout import RunLayout
 from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
@@ -37,6 +38,7 @@ from distillery.core.testing import (
     RecordingTracker,
     gpu_offer,
     node_environment,
+    node_launch,
 )
 from distillery.core.watch import RunWatcher, WatcherSettings
 
@@ -397,3 +399,33 @@ def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
         ("stage_pending", "restarting from the last checkpoint"),
         ("stage_provisioning", ""),
     ]
+
+
+def test_a_quiet_pass_reads_each_run_once_and_sends_nothing(tmp_path: Path, plan: Plan) -> None:
+    env = _Env(tmp_path, plan, stock=0)
+    env.watcher.check_once()  # the first stage starts waiting for capacity
+    env.store.requests.clear()
+    env.watcher.check_once()
+    layout = RunLayout(plan.run_id)
+    assert [r for r in env.store.requests if r[1].startswith(layout.root)] == [
+        ("get", layout.state)
+    ]
+
+
+def test_orphans_are_swept_once_per_interval(tmp_path: Path, plan: Plan) -> None:
+    env = _Env(tmp_path, plan, stock=0)
+    above_the_cap = gpu_offer("spare", "5")
+    env.backend.add_offer(above_the_cap, stock=2)
+
+    def orphan() -> NodeHandle:
+        return env.backend.provision(above_the_cap, node_launch(plan.run_id, FIRST, "gone"))
+
+    first = orphan()
+    env.watcher.check_once()
+    assert env.backend.status(first) is NodeStatus.TERMINATED
+    second = orphan()
+    env.watcher.check_once()
+    assert env.backend.status(second) is not NodeStatus.TERMINATED
+    env.clock.advance(SETTINGS.orphan_sweep_interval)
+    env.watcher.check_once()
+    assert env.backend.status(second) is NodeStatus.TERMINATED

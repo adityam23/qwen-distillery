@@ -323,8 +323,55 @@ def test_create_marks_the_run_active(store: InMemoryStore, plan: Plan) -> None:
     RunRepository(store, plan.run_id).create(plan)
     active = ActiveRuns(store)
     assert active.list() == [plan.run_id]
+    assert active.contains(plan.run_id)
     active.remove(plan.run_id)
     assert active.list() == []
+    assert not active.contains(plan.run_id)
+
+
+def _requests_for(store: InMemoryStore, key: str) -> list[str]:
+    return [method for method, target in store.requests if target == key]
+
+
+def test_the_plan_is_read_once(store: InMemoryStore, plan: Plan) -> None:
+    RunRepository(store, plan.run_id).create(plan)
+    reader = RunRepository(store, plan.run_id)
+    assert reader.plan() == reader.plan() == plan
+    assert _requests_for(store, RunLayout(plan.run_id).plan).count("get") == 1
+
+
+def test_an_update_after_a_write_needs_no_read(store: InMemoryStore, plan: Plan) -> None:
+    repo = RunRepository(store, plan.run_id)
+    repo.create(plan)
+    store.requests.clear()
+    repo.update(claim)
+    assert _requests_for(store, RunLayout(plan.run_id).state) == ["put"]
+
+
+def test_an_update_on_a_stale_state_reads_and_applies_again(
+    store: InMemoryStore, plan: Plan
+) -> None:
+    repo = RunRepository(store, plan.run_id)
+    repo.create(plan)
+    RunRepository(store, plan.run_id).update(
+        lambda s: s.model_copy(update={"stop_requested": True})
+    )
+    store.requests.clear()
+    written = repo.update(claim)
+    assert written.stop_requested
+    assert written.stage(FIRST).status is StageStatus.PROVISIONING
+    assert _requests_for(store, RunLayout(plan.run_id).state) == ["put", "get", "put"]
+    assert repo.state() == written
+
+
+def test_a_change_that_no_longer_applies_to_the_known_state_is_checked_on_the_stored_one(
+    store: InMemoryStore, plan: Plan
+) -> None:
+    repo = RunRepository(store, plan.run_id)
+    repo.create(plan)
+    RunRepository(store, plan.run_id).update(claim)
+    with pytest.raises(ClaimLostError):
+        repo.update(claim)  # the known state is pending; the stored one is claimed
 
 
 def test_resume_restarts_every_wait_for_capacity(plan: Plan) -> None:

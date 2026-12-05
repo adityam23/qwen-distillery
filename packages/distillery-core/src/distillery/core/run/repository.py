@@ -157,7 +157,8 @@ class RunRepository:
         """Write ``change(current)`` if ``current`` is still the stored state, else ``None``.
 
         A state that was not ``fresh`` from the store may be out of date, so a change that does
-        not apply to it, or leaves it as it is, is tried again on the stored state.
+        not apply to it is tried again on the stored state. A change that leaves it as it is
+        writes nothing, as it would on a state read a moment before another writer's change.
         """
         try:
             new = change(current)
@@ -166,7 +167,7 @@ class RunRepository:
                 raise
             return None
         if new == current:
-            return current if fresh else None
+            return current
         self._write_events(current)
         new = _with_events(new, events.changes(current, new, now=self._clock()), current)
         try:

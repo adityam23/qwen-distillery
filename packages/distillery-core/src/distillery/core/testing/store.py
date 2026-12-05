@@ -28,12 +28,14 @@ class InMemoryStore:
     """Thread-safe in-memory ArtifactStore.
 
     ETags are content hashes, as in S3, so tests see the same behaviour a real store shows.
+    ``requests`` records each request as ``(method, key or prefix)``, for tests that count them.
     """
 
     def __init__(self, clock: Clock = system_clock) -> None:
         self._clock = clock
         self._objects: dict[str, _Object] = {}
         self._lock = threading.Lock()
+        self.requests: list[tuple[str, str]] = []
 
     def put(
         self,
@@ -45,6 +47,7 @@ class InMemoryStore:
     ) -> ETag:
         if if_match is not None and if_none_match:
             raise ValueError("if_match and if_none_match are mutually exclusive")
+        self._record("put", key)
         content = data.read()
         etag = ETag(f'"{hashlib.md5(content, usedforsecurity=False).hexdigest()}"')
         with self._lock:
@@ -57,22 +60,31 @@ class InMemoryStore:
         return etag
 
     def get(self, key: str) -> tuple[BinaryIO, ETag]:
+        self._record("get", key)
         obj = self._find(key)
         return BytesIO(obj.data), obj.etag
 
     def head(self, key: str) -> ObjectInfo:
+        self._record("head", key)
         return self._info(key, self._find(key))
 
     def list(self, prefix: str) -> Iterator[ObjectInfo]:
+        self._record("list", prefix)
         with self._lock:
             snapshot = sorted((k, o) for k, o in self._objects.items() if k.startswith(prefix))
         for key, obj in snapshot:
             yield self._info(key, obj)
 
     def delete(self, *keys: str) -> None:
+        if keys:
+            self._record("delete", ",".join(keys))
         with self._lock:
             for key in keys:
                 self._objects.pop(key, None)
+
+    def _record(self, method: str, target: str) -> None:
+        with self._lock:
+            self.requests.append((method, target))
 
     def _find(self, key: str) -> _Object:
         with self._lock:
