@@ -30,8 +30,16 @@ class AppendLog[T: BaseModel]:
 
     def read(self) -> list[T]:
         """Every entry, in key order."""
-        entries: list[T] = []
-        for info in self._store.list(self._prefix):
-            body, _ = self._store.get(info.key)
-            entries.append(self._model.model_validate_json(body.read()))
-        return entries
+        return [entry for _, entry in self.entries()]
+
+    def list_keys(self) -> list[str]:
+        """The key of every entry, in key order."""
+        return [info.key for info in self._store.list(self._prefix)]
+
+    def get(self, key: str) -> T:
+        body, _ = self._store.get(key)
+        return self._model.model_validate_json(body.read())
+
+    def entries(self) -> list[tuple[str, T]]:
+        """Every entry with its key, in key order."""
+        return [(key, self.get(key)) for key in self.list_keys()]

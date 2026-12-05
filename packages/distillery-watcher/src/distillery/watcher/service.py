@@ -21,13 +21,14 @@ _log = logging.getLogger(__name__)
 
 
 def build(config: UserConfig, settings: WatcherSettings | None = None) -> RunWatcher:
-    """The watcher of ``config``: its store and backend, and its node environment."""
+    """The watcher of ``config``: its store, backend, notifiers and node environment."""
     secrets = config.make_secrets()
     return RunWatcher(
         config.make_store(secrets),
         config.make_backend(secrets),
         settings,
         node_environment=config.node_environment(secrets),
+        notifiers=config.make_notifiers(secrets),
     )
 
 

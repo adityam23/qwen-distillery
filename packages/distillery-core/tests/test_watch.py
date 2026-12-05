@@ -20,6 +20,7 @@ from distillery.core.api import (
     StageStatus,
 )
 from distillery.core.node import NodeEnvironment
+from distillery.core.notify import FilteredNotifier
 from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
@@ -28,6 +29,7 @@ from distillery.core.testing import (
     InProcessLauncher,
     ManualClock,
     NullLauncher,
+    RecordingNotifier,
 )
 from distillery.core.watch import RunWatcher, WatcherSettings
 
@@ -300,3 +302,30 @@ def test_a_claim_without_a_node_is_requeued(tmp_path: Path, plan: Plan) -> None:
     first = env.repo.state().stage(FIRST)
     assert first.status is StageStatus.PENDING
     assert first.attempts[0].outcome is StageStatus.FAILED
+
+
+def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
+    tmp_path: Path, plan: Plan
+) -> None:
+    env = _Env(tmp_path, plan, stock=5, nodes_run=False)
+    notifier = RecordingNotifier()
+    watcher = RunWatcher(
+        env.store,
+        env.backend,
+        SETTINGS,
+        notifiers=[FilteredNotifier("all", notifier, None)],
+        clock=env.clock,
+    )
+    watcher.check_once()
+    env.clock.advance(SETTINGS.boot_timeout + timedelta(seconds=1))
+    watcher.check_once()
+    watcher.check_once()
+
+    # The manual clock stands still within a pass, so events of one pass share a time and
+    # their order in the log is arbitrary.
+    assert sorted((e.name, e.message) for e in notifier.sent) == [
+        ("stage_failed", "node lost: silent for 0:20:01, node running"),
+        ("stage_pending", "restarting from the last checkpoint"),
+        ("stage_provisioning", ""),
+        ("stage_provisioning", ""),
+    ]

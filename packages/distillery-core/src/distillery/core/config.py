@@ -1,24 +1,35 @@
 """User configuration and run files (ADR-0006).
 
 M1 reads two files: the user config at ``~/.config/distillery/config.yaml``, which says
-which secret provider, store and backend to use and what stage nodes are given, and a run file
-that lists the stages of a run. Layering, presets and ``--set`` come in M2.
+which secret provider, store, backend and notifiers to use and what stage nodes are given,
+and a run file that lists the stages of a run. Layering, presets and ``--set`` come in M2.
 """
 
 import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, Literal, Self, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    SecretStr,
+    ValidationError,
+    field_validator,
+)
 
 from distillery.core.api.backend import Backend
+from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES
+from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.secrets import SECRET_SCHEME, SecretError, SecretProvider, SecretRef
 from distillery.core.api.store import ArtifactStore
 from distillery.core.node import STORE_ENV, NodeEnvironment
+from distillery.core.notify import FilteredNotifier
 from distillery.core.plugins import load_plugin
 from distillery.core.run.plan import StageGraph
 from distillery.core.secrets import plaintext_secrets, resolve_secrets
@@ -55,6 +66,22 @@ class NodeSection(BaseModel):
     values must be ``secret://`` references; nodes get them resolved."""
 
 
+class NotifierSection(PluginSection):
+    """A notifier: ``kind`` picks the plugin, ``events`` the event names it is sent."""
+
+    events: Literal["all"] | frozenset[str] = DEFAULT_NOTIFIED
+    """``all``, or names such as ``run_failed`` and ``stage_stalled`` (``RunEvent.name``). By
+    default the run's end and every stage that stopped early (ADR-0021)."""
+
+    @field_validator("events")
+    @classmethod
+    def _known(cls, events: Literal["all"] | frozenset[str]) -> Literal["all"] | frozenset[str]:
+        if events != "all" and (unknown := events - EVENT_NAMES):
+            known = ", ".join(sorted(EVENT_NAMES))
+            raise ValueError(f"unknown events {sorted(unknown)}; known: {known}")
+        return events
+
+
 class UserConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -63,6 +90,8 @@ class UserConfig(BaseModel):
     store: PluginSection
     backend: PluginSection
     node: NodeSection = NodeSection()
+    notifiers: list[NotifierSection] = Field(default_factory=list[NotifierSection])
+    """Where the watcher sends run events (ADR-0021)."""
 
     @classmethod
     def load(cls, path: Path | None = None) -> Self:
@@ -81,6 +110,18 @@ class UserConfig(BaseModel):
         """The compute backend; ``secrets`` defaults to ``make_secrets()``."""
         provider = secrets or self.make_secrets()
         return cast(Backend, _build(PluginGroup.BACKENDS, self.backend, provider))
+
+    def make_notifiers(self, secrets: SecretProvider | None = None) -> list[FilteredNotifier]:
+        """The notifiers with their event filters; ``secrets`` defaults to ``make_secrets()``."""
+        provider = secrets or self.make_secrets()
+        return [
+            FilteredNotifier(
+                name=section.kind,
+                notifier=cast(Notifier, _build(PluginGroup.NOTIFIERS, section, provider)),
+                events=None if section.events == "all" else section.events,
+            )
+            for section in self.notifiers
+        ]
 
     def node_environment(self, secrets: SecretProvider | None = None) -> NodeEnvironment:
         """What the watcher passes to every node: the ``node`` section's variables and the

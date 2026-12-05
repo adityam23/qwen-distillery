@@ -2,7 +2,8 @@
 
 Layout under ``runs/<run_id>/``: ``plan.json`` (written once), ``state.json`` (changed only by
 conditional write through ``RunRepository.update``), ``events/`` and ``ledger/`` (append-only),
-and ``leases/<stage>.json`` (heartbeats).
+``leases/<stage>.json`` (heartbeats), and ``notified.json`` (the events the watcher has sent
+to the notifiers).
 """
 
 from collections.abc import Callable
@@ -37,6 +38,12 @@ class Lease(ApiModel):
     attempt_id: AttemptId
     written_at: datetime
     """The node's own clock. For people reading the lease, not for liveness decisions."""
+
+
+class Notified(ApiModel):
+    """The keys of the run's events that were sent to the notifiers."""
+
+    keys: list[str]
 
 
 class RunNotFoundError(LookupError):
@@ -127,7 +134,11 @@ class RunRepository:
         raise StateConflictError(f"{self._state_key} changed {self._max_update_tries} times")
 
     def record_status(
-        self, stage: StageName, attempt_id: AttemptId | None, status: StageStatus
+        self,
+        stage: StageName,
+        attempt_id: AttemptId | None,
+        status: StageStatus,
+        message: str = "",
     ) -> None:
         """Append a ``stage_status_changed`` event."""
         self.events.append(
@@ -138,6 +149,7 @@ class RunRepository:
                 stage=stage,
                 attempt_id=attempt_id,
                 status=status,
+                message=message,
             )
         )
 
@@ -154,6 +166,23 @@ class RunRepository:
         except ObjectNotFoundError:
             return None
         return Lease.model_validate_json(body.read()), info.last_modified
+
+    def notified(self) -> frozenset[str]:
+        """The keys of the events already sent to the notifiers."""
+        try:
+            body, _ = self._store.get(self._notified_key)
+        except ObjectNotFoundError:
+            return frozenset()
+        return frozenset(Notified.model_validate_json(body.read()).keys)
+
+    def mark_notified(self, keys: frozenset[str]) -> None:
+        """Replace the sent keys. Only the watcher writes them, so no conditional write."""
+        body = Notified(keys=sorted(keys)).model_dump_json().encode()
+        self._store.put(self._notified_key, BytesIO(body))
+
+    @property
+    def _notified_key(self) -> str:
+        return f"{self._root}notified.json"
 
     def _lease_key(self, stage: StageName) -> str:
         return f"{self._root}leases/{stage}.json"

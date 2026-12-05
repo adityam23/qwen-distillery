@@ -20,7 +20,7 @@ Commands that take a run id default to the active run. Only one run is active at
 
 ## Files
 
-The user config lives at `~/.config/distillery/config.yaml` (or under `$XDG_CONFIG_HOME`), and `--config` points elsewhere. It names the secret provider, store and backend plugins and the stage image:
+The user config lives at `~/.config/distillery/config.yaml` (or under `$XDG_CONFIG_HOME`), and `--config` points elsewhere. It names the secret provider, store, backend and notifier plugins and the stage image:
 
 ```yaml
 secrets:
@@ -41,6 +41,11 @@ node:
     AWS_ACCESS_KEY_ID: secret://NODE_STORE_KEY_ID
     AWS_SECRET_ACCESS_KEY: secret://NODE_STORE_SECRET
     TS_AUTHKEY: secret://NODE_TAILNET_KEY
+notifiers:          # optional; the watcher sends run events to each
+  - kind: ntfy
+    url: https://ntfy.tailnet.example
+    topic: distillery
+    events: all     # optional; "all" or a list of event names, default the important ones
 ```
 
 The file never holds secret values. A setting names a secret as `secret://NAME`, and the secret provider resolves it; values that look like credentials are refused. With the `keyring` provider, store a secret with `keyring set distillery NAME`.

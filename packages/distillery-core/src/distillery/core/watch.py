@@ -9,7 +9,8 @@
   were not preemptions;
 - an ended attempt whose node was not yet released has its node terminated;
 - a run with nothing left to start or watch is settled: an event is written and its marker
-  removed.
+  removed;
+- the run's events not yet sent go to the notifiers (``notify``).
 
 After the runs, nodes that no live attempt owns are terminated.
 
@@ -19,7 +20,7 @@ or a laptop command racing this one cannot start a stage twice.
 
 import logging
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Final
@@ -37,6 +38,7 @@ from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.clock import Clock, system_clock
 from distillery.core.node import NodeEnvironment
+from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache
 from distillery.core.run.orphans import terminate_orphans
@@ -78,12 +80,14 @@ class RunWatcher:
         settings: WatcherSettings | None = None,
         *,
         node_environment: NodeEnvironment | None = None,
+        notifiers: Sequence[FilteredNotifier] = (),
         programs: Mapping[StageKind, StageProgram] | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._store = store
         self._backend = backend
         self._node_environment = node_environment or NodeEnvironment()
+        self._relay = EventRelay(notifiers)
         self._settings = settings or WatcherSettings()
         self._programs = programs if programs is not None else default_programs()
         self._clock = clock
@@ -112,6 +116,7 @@ class RunWatcher:
             if _is_ready(spec, repo.state()):
                 self._start(repo, plan, spec)
         self._settle(repo, plan)
+        self._relay.relay(repo)
 
     def _recover_lost(self, repo: RunRepository) -> None:
         for name, stage in repo.state().stages.items():
@@ -131,7 +136,8 @@ class RunWatcher:
         if silent_for <= limit:
             return
         node_status = None if attempt.node is None else self._backend.status(attempt.node)
-        _log.warning("%s/%s lost its node (%s)", repo.run_id, name, node_status)
+        lost = f"node lost: silent for {silent_for}, node {node_status or 'unknown'}"
+        _log.warning("%s/%s %s", repo.run_id, name, lost)
         attempt_id = attempt.attempt_id
         preempted = node_status is NodeStatus.PREEMPTED
         losses = sum(a.outcome is StageStatus.FAILED for a in stage.attempts[:-1])
@@ -142,15 +148,19 @@ class RunWatcher:
                     name, attempt_id=attempt_id, expected=_ACTIVE, to=StageStatus.FAILED, now=now
                 ),
             ):
-                repo.record_status(name, attempt_id, StageStatus.FAILED)
+                repo.record_status(
+                    name, attempt_id, StageStatus.FAILED, message=f"{lost}; too many losses"
+                )
             return
         outcome = StageStatus.PREEMPTED if preempted else StageStatus.FAILED
         if _apply(
             repo,
             lambda s: s.requeue_lost(name, attempt_id=attempt_id, outcome=outcome, now=now),
         ):
-            repo.record_status(name, attempt_id, outcome)
-            repo.record_status(name, None, StageStatus.PENDING)
+            repo.record_status(name, attempt_id, outcome, message=lost)
+            repo.record_status(
+                name, None, StageStatus.PENDING, message="restarting from the last checkpoint"
+            )
 
     def _release_nodes(self, repo: RunRepository) -> None:
         for name, stage in repo.state().stages.items():
