@@ -17,7 +17,7 @@ class Services:
 
     def image(self) -> str:
         if self.node_image is None:
-            raise ConfigError("set node_image in the config to the stage image, pinned by digest")
+            raise ConfigError("set node.image in the config to the stage image, pinned by digest")
         return self.node_image
 
 
@@ -31,6 +31,6 @@ def from_config(path: Path | None) -> ServicesFactory:
         config = UserConfig.load(path)
         secrets = config.make_secrets()
         runs = RunService(config.make_store(secrets), config.make_backend(secrets))
-        return Services(runs=runs, node_image=config.node_image)
+        return Services(runs=runs, node_image=config.node.image)
 
     return build

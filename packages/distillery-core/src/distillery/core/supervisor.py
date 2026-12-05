@@ -10,10 +10,13 @@ moved the stage on (for example the watcher declared this node lost), the transi
 ``StaleAttemptError`` and the supervisor stops its child and gives up.
 """
 
+import argparse
 import asyncio
 import contextlib
 import logging
-from collections.abc import Collection, Mapping
+import os
+import tempfile
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -22,9 +25,11 @@ from typing import Final
 from pydantic import ValidationError
 
 from distillery.core.api.backend import NodeTags
+from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.clock import Clock, system_clock
+from distillery.core.config import ConfigError, store_from_env
 from distillery.core.run.artifacts import ArtifactCache
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.plan import StageSpec
@@ -65,6 +70,39 @@ def supervisor_command(tags: NodeTags) -> tuple[str, ...]:
         "--attempt",
         tags.attempt_id,
     )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``distillery-supervisor``: supervise one attempt on this node, against the store the
+    watcher named in the environment. Exits 0 once the attempt's outcome is recorded."""
+    parser = argparse.ArgumentParser(
+        prog="distillery-supervisor", description="Supervise one stage attempt on this node."
+    )
+    parser.add_argument("--run", required=True)
+    parser.add_argument("--stage", required=True)
+    parser.add_argument("--attempt", required=True)
+    parser.add_argument(
+        "--workdir",
+        type=Path,
+        default=Path(tempfile.gettempdir()) / "distillery",
+        help="Where inputs, checkpoints and outputs are kept on the node.",
+    )
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    tags = NodeTags(
+        run_id=RunId(args.run), stage=StageName(args.stage), attempt_id=AttemptId(args.attempt)
+    )
+    try:
+        store = store_from_env(os.environ)
+        status = asyncio.run(Supervisor(store, tags, args.workdir / tags.attempt_id).run())
+    except ConfigError as error:
+        _log.error("%s", error)
+        return 1
+    except StaleAttemptError as error:
+        _log.error("this attempt is no longer the stage's current one: %s", error)
+        return 1
+    _log.info("%s/%s ended %s", tags.run_id, tags.stage, status)
+    return 0
 
 
 class _InputMissingError(Exception):

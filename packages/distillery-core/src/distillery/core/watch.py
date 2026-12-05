@@ -36,6 +36,7 @@ from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.clock import Clock, system_clock
+from distillery.core.node import NodeEnvironment
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache
 from distillery.core.run.orphans import terminate_orphans
@@ -64,6 +65,9 @@ class WatcherSettings:
     max_lost_retries: int = 2
     """How often a stage is restarted after losing a node for a reason other than
     preemption, before it fails. Preemptions are always restarted."""
+    lifetime_reserve: timedelta = timedelta(hours=1)
+    """Added to a stage's estimated duration to give its node's maximum lifetime, after which
+    the backend ends the node even if no watcher is left."""
 
 
 class RunWatcher:
@@ -73,11 +77,13 @@ class RunWatcher:
         backend: Backend,
         settings: WatcherSettings | None = None,
         *,
+        node_environment: NodeEnvironment | None = None,
         programs: Mapping[StageKind, StageProgram] | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._store = store
         self._backend = backend
+        self._node_environment = node_environment or NodeEnvironment()
         self._settings = settings or WatcherSettings()
         self._programs = programs if programs is not None else default_programs()
         self._clock = clock
@@ -176,7 +182,16 @@ class RunWatcher:
             return
         repo.record_status(spec.name, attempt_id, StageStatus.PROVISIONING)
         tags = NodeTags(run_id=repo.run_id, stage=spec.name, attempt_id=attempt_id)
-        launch = NodeLaunch(image=plan.image, command=supervisor_command(tags), tags=tags)
+        node_environment = self._node_environment
+        launch = NodeLaunch(
+            image=plan.image,
+            command=supervisor_command(tags),
+            env=dict(node_environment.env),
+            secret_env=dict(node_environment.secret_env),
+            max_lifetime=plan.placements[spec.name].estimated_duration
+            + self._settings.lifetime_reserve,
+            tags=tags,
+        )
         for offer in offers:
             try:
                 node = self._backend.provision(offer, launch)

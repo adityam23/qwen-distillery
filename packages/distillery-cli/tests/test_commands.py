@@ -74,7 +74,7 @@ def test_plan_needs_a_node_image(services: Services, run_file: Path) -> None:
         app, ["plan", str(run_file)], obj=lambda: replace(services, node_image=None)
     )
     assert result.exit_code == 1
-    assert "set node_image" in result.output
+    assert "set node.image" in result.output
 
 
 def test_missing_config_is_reported(tmp_path: Path, run_file: Path) -> None:

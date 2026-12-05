@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from distillery.core.api import (
     AttemptId,
@@ -18,6 +19,7 @@ from distillery.core.api import (
     StageName,
     StageStatus,
 )
+from distillery.core.node import NodeEnvironment
 from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
@@ -138,6 +140,21 @@ class _RacedBackend(FakeBackend):
         if offer.offer_id in self._taken:
             raise NoCapacityError(offer.offer_id)
         return super().provision(offer, launch)
+
+
+def test_nodes_get_the_node_environment_and_a_lifetime(tmp_path: Path, plan: Plan) -> None:
+    env = _Env(tmp_path, plan, nodes_run=False)
+    environment = NodeEnvironment(env={"REGION": "eu"}, secret_env={"KEY": SecretStr("k")})
+    env.watcher = RunWatcher(
+        env.store, env.backend, SETTINGS, node_environment=environment, clock=env.clock
+    )
+
+    env.watcher.check_once()
+    launch = env.backend.launches[env.node(FIRST).node_id]
+    assert launch.env == {"REGION": "eu"}
+    assert launch.secret_env == {"KEY": SecretStr("k")}
+    estimate = plan.placements[FIRST].estimated_duration
+    assert launch.max_lifetime == estimate + SETTINGS.lifetime_reserve
 
 
 def test_an_offer_gone_out_of_stock_falls_back_to_the_next(tmp_path: Path, plan: Plan) -> None:

@@ -40,8 +40,9 @@ class NullLauncher:
 class FakeBackend:
     """Thread-safe in-memory Backend.
 
-    Offers and their stock are added with ``add_offer``. Nodes start ``RUNNING`` at once.
-    ``preempt`` simulates the provider reclaiming an interruptible node.
+    Offers and their stock are added with ``add_offer``. Nodes start ``RUNNING`` at once and
+    never reach their ``max_lifetime``; ``launches`` keeps what each node was started with, by
+    node id. ``preempt`` simulates the provider reclaiming an interruptible node.
     """
 
     def __init__(
@@ -61,6 +62,7 @@ class FakeBackend:
         self._nodes: dict[str, tuple[NodeHandle, str, NodeStatus]] = {}
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
+        self.launches: dict[str, NodeLaunch] = {}
 
     @property
     def name(self) -> str:
@@ -98,6 +100,7 @@ class FakeBackend:
                 backend=self._name, node_id=f"{self._name}-{next(self._ids)}", tags=launch.tags
             )
             self._nodes[handle.node_id] = (handle, offer.offer_id, NodeStatus.RUNNING)
+            self.launches[handle.node_id] = launch
         self._launcher.start(handle, launch)
         return handle
 

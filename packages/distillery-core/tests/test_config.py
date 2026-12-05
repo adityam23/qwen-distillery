@@ -1,3 +1,4 @@
+import json
 import sys
 import types
 from importlib.metadata import EntryPoint, EntryPoints
@@ -7,7 +8,14 @@ import pytest
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from distillery.core.api import Plugin, PluginGroup, StageKind, StageName
-from distillery.core.config import ConfigError, UserConfig, default_config_path, load_graph
+from distillery.core.config import (
+    ConfigError,
+    UserConfig,
+    default_config_path,
+    load_graph,
+    store_from_env,
+)
+from distillery.core.node import STORE_ENV
 from distillery.core.plugins import UnknownPluginError, load_plugin
 from distillery.core.testing import FakeBackend, InMemorySecrets, InMemoryStore
 
@@ -16,6 +24,8 @@ _MODULE = "fake_distillery_plugins"
 
 class _MemoryConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    token: SecretStr | None = None
 
 
 class _FakeConfig(BaseModel):
@@ -65,10 +75,10 @@ def _write(tmp_path: Path, text: str) -> Path:
 def test_config_builds_plugins_from_their_sections(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
-        "store: {kind: memory}\nbackend: {kind: fake, name: lab}\nnode_image: img@sha256:1\n",
+        "store: {kind: memory}\nbackend: {kind: fake, name: lab}\nnode: {image: img@sha256:1}\n",
     )
     config = UserConfig.load(path)
-    assert config.node_image == "img@sha256:1"
+    assert config.node.image == "img@sha256:1"
     assert isinstance(config.make_store(), InMemoryStore)
     backend = config.make_backend()
     assert isinstance(backend, FakeBackend)
@@ -201,3 +211,67 @@ stages:
     assert first.resources.gpu_count == 1
     assert second.needs == (StageName("first"),)
     assert first.params == {"steps": 3}
+
+
+NODE_SECRETS = InMemorySecrets(
+    {"secret://S3_KEY": "s3-secret", "secret://TS": "ts-secret", "secret://TOKEN": "t"}
+)
+
+
+def test_node_environment_resolves_secrets_into_secret_env(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(
+            tmp_path,
+            "store: {kind: memory, token: secret://TOKEN}\nbackend: {kind: fake, name: lab}\n"
+            "node:\n  env: {REGION: eu, AWS_SECRET_ACCESS_KEY: secret://S3_KEY, TS: secret://TS}\n",
+        )
+    )
+    environment = config.node_environment(NODE_SECRETS)
+    assert environment.env == {"REGION": "eu"}
+    secret_env = {k: v.get_secret_value() for k, v in environment.secret_env.items()}
+    assert json.loads(secret_env.pop(STORE_ENV)) == {"kind": "memory", "token": "t"}
+    assert secret_env == {"AWS_SECRET_ACCESS_KEY": "s3-secret", "TS": "ts-secret"}
+
+
+def test_node_store_section_replaces_the_store_for_nodes(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(
+            tmp_path,
+            "store: {kind: memory, token: secret://TOKEN}\nbackend: {kind: fake, name: lab}\n"
+            "node: {store: {kind: memory}}\n",
+        )
+    )
+    store = config.node_environment(NODE_SECRETS).secret_env[STORE_ENV]
+    assert json.loads(store.get_secret_value()) == {"kind": "memory"}
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ("{TS: tskey-auth-0123456789abcdefghij}", "node env holds secret values in TS"),
+        ("{TS: secret://MISSING}", "node env TS: secret://MISSING"),
+    ],
+)
+def test_node_env_needs_resolvable_references(tmp_path: Path, env: str, message: str) -> None:
+    config = UserConfig.load(
+        _write(
+            tmp_path,
+            f"store: {{kind: memory}}\nbackend: {{kind: fake, name: lab}}\nnode: {{env: {env}}}\n",
+        )
+    )
+    with pytest.raises(ConfigError, match=message):
+        config.node_environment(NODE_SECRETS)
+
+
+def test_nodes_build_their_store_from_the_environment() -> None:
+    environ = {STORE_ENV: json.dumps({"kind": "memory", "token": "resolved"})}
+    assert isinstance(store_from_env(environ), InMemoryStore)
+
+
+@pytest.mark.parametrize(
+    ("environ", "message"),
+    [({}, "DISTILLERY_STORE is not set"), ({STORE_ENV: "[]"}, "DISTILLERY_STORE is invalid")],
+)
+def test_nodes_without_a_store_environment(environ: dict[str, str], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        store_from_env(environ)
