@@ -186,7 +186,7 @@ class RunWatcher:
                 )
 
     def _start(self, repo: RunRepository, plan: Plan, spec: StageSpec) -> None:
-        key = self._stage_key(plan, spec, repo.state())
+        key = self._stage_key(spec, repo.state())
         if self._cache.get(key) is not None:
             _apply(repo, lambda s: s.complete_from_cache(spec.name, stage_key=key))
             return
@@ -268,14 +268,13 @@ class RunWatcher:
     def _stall(self, repo: RunRepository, stage: StageName, reason: str) -> None:
         _apply(repo, lambda s: s.stall(stage, reason=reason))
 
-    def _stage_key(self, plan: Plan, spec: StageSpec, state: RunState) -> StageKey:
+    def _stage_key(self, spec: StageSpec, state: RunState) -> StageKey:
         program = self._programs[spec.kind]
         return stage_key(
             spec.kind,
             program.params_model.model_validate(spec.params),
             [manifest.content_hash for manifest in self._cache.inputs(spec, state).values()],
             program.implementation_version,
-            plan.image,
         )
 
     def _settle(self, repo: RunRepository, plan: Plan) -> None:

@@ -17,7 +17,9 @@ class StageProgram(Protocol):
 
     @property
     def implementation_version(self) -> str:
-        """Changes whenever the program's results could change. Part of the stage key."""
+        """The version of the stage's runtime: changes whenever the program's results could
+        change, including when the engine or libraries it runs change. Part of the stage key,
+        which leaves out the node image (ADR-0004)."""
         ...
 
     @property

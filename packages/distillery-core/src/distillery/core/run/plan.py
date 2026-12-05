@@ -84,8 +84,8 @@ class Plan(ApiModel):
     run_id: RunId = Field(pattern=NAME_PATTERN)
     created_at: datetime
     image: str = Field(min_length=1)
-    """The node image, pinned by digest, for every stage of the run. It is part of every
-    stage key, so the whole run and any replay of it use the same one."""
+    """The node image, pinned by digest, for every stage of the run, so the whole run and
+    any replay of it use the same one."""
     graph: StageGraph
     placements: dict[StageName, StagePlacement]
 

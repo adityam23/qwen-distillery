@@ -22,7 +22,9 @@ A run is made of steps with very different needs: teacher generation is API-boun
 
 ### Stage keys and caching
 
-`stage_key = sha256(kind, canonical(params), sorted(input artifact hashes), stage implementation version, image digest)`.
+`stage_key = sha256(kind, canonical(params), sorted(input artifact hashes), stage implementation version)`.
+
+The stage implementation version is the version of the stage's runtime: the stage program declares it and changes it whenever its results could change, including when the engine or libraries it runs change. The node image digest is not part of the key. The image also carries the store, backend and tracker plugins, so keying on it would throw away every cached output whenever any plugin is upgraded. The run's plan still records the image, so a replay uses the same one.
 
 Before provisioning a stage, the runner or relay looks up the manifest `cache/<stage_key>.json` in the ArtifactStore. A hit skips the stage and reuses its outputs, which live under `artifacts/<stage_key>/files/`. Cache entries are write-once; concurrent writers are prevented by conditional writes (ADR-0020). This is what makes generated datasets reusable across runs, and the calculator prices cached stages at zero.
 

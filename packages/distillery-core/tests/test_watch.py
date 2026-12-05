@@ -122,13 +122,15 @@ def test_a_run_is_announced_ended_once_when_settling_is_repeated(
     assert ActiveRuns(env.store).list() == []
 
 
-def test_a_second_run_of_the_same_plan_comes_from_the_cache(tmp_path: Path, plan: Plan) -> None:
+def test_a_second_run_of_the_same_plan_comes_from_the_cache_on_any_image(
+    tmp_path: Path, plan: Plan
+) -> None:
     env = _Env(tmp_path, plan)
     env.run_stage(FIRST)
     env.run_stage(SECOND)
     env.watcher.check_once()
 
-    again = plan.model_copy(update={"run_id": RunId("r2")})
+    again = plan.model_copy(update={"run_id": RunId("r2"), "image": "img@sha256:new"})
     RunRepository(env.store, again.run_id).create(again)
     env.watcher.check_once()
 
