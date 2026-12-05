@@ -13,6 +13,7 @@ COPY packages ./packages
 # Exactly what the lockfile pins for the packages a node runs.
 RUN uv export --frozen --no-dev --no-hashes --no-editable \
         --package distillery-store-s3 --package distillery-backend-runpod \
+        --package distillery-tracker-mlflow \
         --output-file /tmp/requirements.txt \
     && uv venv /opt/distillery \
     && uv pip install --python /opt/distillery/bin/python --no-deps -r /tmp/requirements.txt

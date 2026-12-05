@@ -8,8 +8,8 @@
   to ``pending`` and restarts from its last checkpoint, or fails after too many losses that
   were not preemptions;
 - an ended attempt whose node was not yet released has its node terminated;
-- a run with nothing left to start or watch is settled: an event is written and its marker
-  removed;
+- a run with nothing left to start or watch is settled: an event is written, its marker
+  removed and its tracked run ended;
 - the run's events not yet sent go to the notifiers (``notify``).
 
 After the runs, nodes that no live attempt owns are terminated.
@@ -36,6 +36,7 @@ from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.store import ArtifactStore
+from distillery.core.api.tracker import RunOutcome, Tracker
 from distillery.core.clock import Clock, system_clock
 from distillery.core.node import NodeEnvironment
 from distillery.core.notify import EventRelay, FilteredNotifier
@@ -48,10 +49,16 @@ from distillery.core.run.stage_key import stage_key
 from distillery.core.run.state import Attempt, RunState, StageState, StaleAttemptError
 from distillery.core.stages.program import StageProgram, default_programs
 from distillery.core.supervisor import supervisor_command
+from distillery.core.tracking import end_run
 
 _log = logging.getLogger(__name__)
 
 _ACTIVE: Final = frozenset(s for s in StageStatus if s.is_active)
+_RUN_ENDED: Final = {
+    RunOutcome.SUCCEEDED: EventType.RUN_SUCCEEDED,
+    RunOutcome.FAILED: EventType.RUN_FAILED,
+    RunOutcome.STOPPED: EventType.RUN_STOPPED,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +88,7 @@ class RunWatcher:
         *,
         node_environment: NodeEnvironment | None = None,
         notifiers: Sequence[FilteredNotifier] = (),
+        tracker: Tracker | None = None,
         programs: Mapping[StageKind, StageProgram] | None = None,
         clock: Clock = system_clock,
     ) -> None:
@@ -88,6 +96,7 @@ class RunWatcher:
         self._backend = backend
         self._node_environment = node_environment or NodeEnvironment()
         self._relay = EventRelay(notifiers)
+        self._tracker = tracker
         self._settings = settings or WatcherSettings()
         self._programs = programs if programs is not None else default_programs()
         self._clock = clock
@@ -257,13 +266,16 @@ class RunWatcher:
         ):
             return
         if all(s is StageStatus.SUCCEEDED for s in statuses):
-            event_type = EventType.RUN_SUCCEEDED
+            outcome = RunOutcome.SUCCEEDED
         elif any(s is StageStatus.FAILED for s in statuses):
-            event_type = EventType.RUN_FAILED
+            outcome = RunOutcome.FAILED
         else:
-            event_type = EventType.RUN_STOPPED
-        repo.events.append(RunEvent(time=self._clock(), type=event_type, run_id=repo.run_id))
+            outcome = RunOutcome.STOPPED
+        repo.events.append(
+            RunEvent(time=self._clock(), type=_RUN_ENDED[outcome], run_id=repo.run_id)
+        )
         self._active.remove(repo.run_id)
+        end_run(self._tracker, repo.run_id, outcome)
 
 
 def _apply(repo: RunRepository, change: Callable[[RunState], RunState]) -> bool:
