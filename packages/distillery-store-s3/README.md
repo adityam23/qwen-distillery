@@ -12,6 +12,7 @@ store:
   region: us-east-1                      # optional
   prefix: ""                             # optional; prepended to every key
   profile: null                          # optional AWS profile
+  proxy_url: null                        # optional; an HTTP proxy for store requests only
   multipart_threshold_mb: 64             # optional; larger objects upload in parts
 ```
 
