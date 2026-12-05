@@ -1,4 +1,5 @@
 import time
+from collections.abc import Iterator
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -13,6 +14,7 @@ from distillery.core.api import (
     NoCapacityError,
     NodeHandle,
     NodeStatus,
+    ObjectInfo,
     RunId,
     RunOutcome,
     StageKey,
@@ -27,6 +29,7 @@ from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
     FIRST,
+    ONE_GPU,
     SECOND,
     T0,
     FakeBackend,
@@ -265,6 +268,35 @@ def test_one_broken_run_does_not_stop_the_others(
 
     env.run_stage(FIRST)
     assert "checking run missing failed" in caplog.text
+
+
+def test_a_pass_that_cannot_list_the_runs_still_sweeps_orphans(
+    tmp_path: Path, plan: Plan, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _Env(tmp_path, plan)
+    env.backend.provision(env.backend.offers(ONE_GPU)[0], node_launch())
+
+    def unreachable(prefix: str) -> Iterator[ObjectInfo]:
+        raise OSError(f"cannot list {prefix}")
+
+    monkeypatch.setattr(env.store, "list", unreachable)
+    env.watcher.check_once()
+    assert "listing the active runs failed" in caplog.text
+    assert env.backend.nodes() == []
+
+
+def test_a_failed_orphan_sweep_is_logged_and_the_runs_go_on(
+    tmp_path: Path, plan: Plan, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _Env(tmp_path, plan)
+
+    def unreachable() -> list[NodeHandle]:
+        raise OSError("cannot list nodes")
+
+    monkeypatch.setattr(env.backend, "nodes", unreachable)
+    env.watcher.check_once()
+    assert "orphan cleanup failed" in caplog.text
+    assert env.repo.state().stage(FIRST).current_attempt is not None
 
 
 def _wait_for_checkpoint(store: InMemoryStore, run_id: RunId, stage: StageName) -> int:

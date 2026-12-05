@@ -25,7 +25,8 @@ events from the changes; the watcher never writes one.
 
 import logging
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -121,25 +122,26 @@ class RunWatcher:
         self._last_sweep: datetime | None = None
 
     def check_once(self) -> None:
-        """One pass over every active run. A failure in one run does not stop the others."""
-        active = self._active.list()
-        self._repos = {run_id: self._repo(run_id) for run_id in active}
-        for run_id in active:
-            try:
-                self.check_run(run_id)
-            except Exception:
-                _log.exception("checking run %s failed", run_id)
+        """One pass over every active run, then the orphan sweep when it is due.
+
+        Never raises: a failure is logged and the pass goes on, because nothing else starts
+        stages or ends nodes. A failure in one run does not stop the others.
+        """
+        with _logged_failure("listing the active runs"):
+            active = self._active.list()
+            self._repos = {run_id: self._repo(run_id) for run_id in active}
+            for run_id in active:
+                with _logged_failure("checking run %s", run_id):
+                    self.check_run(run_id)
         now = self._clock()
         if (
             self._last_sweep is None
             or now - self._last_sweep >= self._settings.orphan_sweep_interval
         ):
             self._last_sweep = now
-            try:
+            with _logged_failure("orphan cleanup"):
                 for node in terminate_orphans(self._store, self._backend):
                     _log.warning("terminated orphan node %s", node.node_id)
-            except Exception:
-                _log.exception("orphan cleanup failed")
 
     def check_run(self, run_id: RunId) -> None:
         repo = self._repo(run_id)
@@ -367,3 +369,12 @@ def _is_ready(spec: StageSpec, state: RunState) -> bool:
         and state.stage(spec.name).status is StageStatus.PENDING
         and all(state.stage(n).status is StageStatus.SUCCEEDED for n in spec.needs)
     )
+
+
+@contextmanager
+def _logged_failure(what: str, *args: object) -> Generator[None]:
+    """Log an exception raised in the block as ``<what> failed`` and carry on."""
+    try:
+        yield
+    except Exception:
+        _log.exception(f"{what} failed", *args)

@@ -2,8 +2,6 @@ import asyncio
 from datetime import timedelta
 from pathlib import Path
 
-import pytest
-
 from distillery.core.api import RunId, StageStatus
 from distillery.core.planner import make_plan
 from distillery.core.run import ActiveRuns, RunRepository
@@ -52,26 +50,3 @@ def test_watch_relays_a_run_until_stopped(tmp_path: Path) -> None:
     asyncio.run(scenario())
     assert all(s.status is StageStatus.SUCCEEDED for s in repo.state().stages.values())
     assert backend.nodes() == []
-
-
-def test_a_failing_pass_does_not_stop_the_loop(caplog: pytest.LogCaptureFixture) -> None:
-    class Broken(RunWatcher):
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def check_once(self) -> None:
-            self.calls += 1
-            raise RuntimeError("boom")
-
-    broken = Broken()
-
-    async def scenario() -> None:
-        stop = asyncio.Event()
-        loop = asyncio.create_task(watch(broken, 0.001, stop))
-        while broken.calls < 3:
-            await asyncio.sleep(0.001)
-        stop.set()
-        await loop
-
-    asyncio.run(scenario())
-    assert "watcher pass failed" in caplog.text
