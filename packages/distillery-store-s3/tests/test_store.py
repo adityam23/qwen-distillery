@@ -8,9 +8,11 @@ import boto3
 import pytest
 from botocore.stub import ANY, Stubber
 
+from distillery.core.api import PluginGroup
 from distillery.core.api.mesh import MESH_PROXY_ENV
 from distillery.core.api.store import ETag, ObjectNotFoundError, PreconditionFailedError
-from distillery.stores.s3 import S3Settings, S3Store
+from distillery.core.testing import check_entry_point
+from distillery.stores.s3 import PLUGIN, S3Settings, S3Store
 from distillery.stores.s3.store import make_client
 
 PROXY = "http://localhost:1055"
@@ -117,3 +119,7 @@ def test_the_client_goes_through_the_mesh_proxy_on_mesh_nodes(
         monkeypatch.setenv(MESH_PROXY_ENV, proxy)
     client = make_client(S3Settings(bucket="bucket"))
     assert vars(client.meta.config)["proxies"] == proxies  # not in the botocore stubs
+
+
+def test_the_s3_entry_point_builds_a_store() -> None:
+    check_entry_point(PluginGroup.STORES, "s3", PLUGIN, {"bucket": "bucket"})

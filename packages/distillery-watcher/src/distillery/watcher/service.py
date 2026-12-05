@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from distillery.core.config import ConfigError, UserConfig
-from distillery.core.plugins import UnknownPluginError
 from distillery.core.stages import builtin_programs
 from distillery.core.watch import RunWatcher, WatcherSettings
 from distillery.watcher.loop import watch
@@ -59,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = WatcherSettings()
     try:
         watcher = build(UserConfig.load(args.config), settings)
-    except (ConfigError, UnknownPluginError) as error:
+    except ConfigError as error:
         print(f"distillery-watcher: {error}", file=sys.stderr)
         return 2
     _log.info("watching every %s", settings.poll_interval)

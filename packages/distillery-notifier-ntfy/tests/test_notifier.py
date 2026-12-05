@@ -3,10 +3,9 @@ from collections.abc import Callable
 import pytest
 
 from distillery.core.api import EventType, Notifier, PluginGroup, StageStatus
-from distillery.core.plugins import load_plugin
-from distillery.core.testing import run_event, stage_event
+from distillery.core.testing import check_entry_point, run_event, stage_event
 from distillery.core.testing.contracts import NotifierContract
-from distillery.notifiers.ntfy import PLUGIN, NtfyNotifier
+from distillery.notifiers.ntfy import PLUGIN
 from distillery.notifiers.ntfy.testing import FakeNtfy, published
 
 
@@ -70,6 +69,6 @@ def test_priority_follows_how_urgent_the_event_is(
 
 
 def test_the_ntfy_entry_point_builds_a_notifier() -> None:
-    plugin = load_plugin(PluginGroup.NOTIFIERS, "ntfy")
-    assert plugin is PLUGIN
-    assert isinstance(plugin.build({"url": "https://ntfy.test", "topic": "runs"}), NtfyNotifier)
+    check_entry_point(
+        PluginGroup.NOTIFIERS, "ntfy", PLUGIN, {"url": "https://ntfy.test", "topic": "runs"}
+    )

@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 from pydantic import SecretStr
 
-from distillery.backends.runpod import PLUGIN, RunpodBackend, RunpodSettings
+from distillery.backends.runpod import PLUGIN, RunpodBackend
 from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
 from distillery.backends.runpod.rest import RunpodApiError
@@ -21,10 +21,12 @@ from distillery.core.api import (
     NodeStatus,
     NodeTags,
     Offer,
+    PluginGroup,
     ResourceRequirement,
     RunId,
     StageName,
 )
+from distillery.core.testing import check_entry_point
 from distillery.core.testing.contracts import BackendContract
 
 TAGS = NodeTags(run_id=RunId("r1"), stage=StageName("train"), attempt_id=AttemptId("a1b2"))
@@ -247,9 +249,8 @@ def test_pod_names_round_trip() -> None:
     assert parse_pod_name(pod_name(TAGS)) == TAGS
 
 
-def test_plugin_builds_the_backend_from_settings() -> None:
-    assert isinstance(PLUGIN.build({"api_key": "k"}), RunpodBackend)
-    assert PLUGIN.config_model is RunpodSettings
+def test_the_runpod_entry_point_builds_a_backend() -> None:
+    check_entry_point(PluginGroup.BACKENDS, "runpod", PLUGIN, {"api_key": "k"})
 
 
 def test_provision_passes_secrets_in_the_env_and_guards_the_lifetime(
