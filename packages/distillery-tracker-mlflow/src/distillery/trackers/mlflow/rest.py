@@ -126,6 +126,13 @@ class MlflowApi:
             },
         )
 
+    def metric_history(self, run_id: str, key: str) -> list[dict[str, Any]]:
+        """Every value logged for ``key`` in the run, each with its step and timestamp."""
+        reply = self._call(
+            "GET", "/metrics/get-history", params={"run_id": run_id, "metric_key": key}
+        )
+        return list(reply.get("metrics", []))
+
     def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         response = self._client.request(method, _PREFIX + path, **kwargs)
         if response.is_error:

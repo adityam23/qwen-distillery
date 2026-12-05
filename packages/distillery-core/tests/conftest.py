@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -23,5 +22,5 @@ def plan() -> Plan:
         backend=backend,
         programs=builtin_programs(),
         settings=PlannerSettings(price_margin=Decimal(9)),
-        clock=ManualClock(datetime(2026, 1, 1, tzinfo=UTC)),
+        clock=ManualClock(),
     )

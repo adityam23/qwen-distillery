@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -36,9 +36,7 @@ from distillery.core.run import (
     total_usd,
 )
 from distillery.core.run.layout import RunLayout
-from distillery.core.testing import FIRST, SECOND, InMemoryStore, ManualClock
-
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
+from distillery.core.testing import FIRST, SECOND, T0, InMemoryStore, ManualClock
 
 
 @pytest.fixture

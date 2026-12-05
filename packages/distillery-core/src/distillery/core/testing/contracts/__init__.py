@@ -5,6 +5,16 @@ it directly. An implementation's tests subclass it and provide the fixtures it d
 """
 
 from distillery.core.testing.contracts.backend import BackendContract
+from distillery.core.testing.contracts.notifier import NotifierContract
+from distillery.core.testing.contracts.secrets import SecretProviderContract
 from distillery.core.testing.contracts.store import ArtifactStoreContract
+from distillery.core.testing.contracts.tracker import TrackerContract, TrackerView
 
-__all__ = ["ArtifactStoreContract", "BackendContract"]
+__all__ = [
+    "ArtifactStoreContract",
+    "BackendContract",
+    "NotifierContract",
+    "SecretProviderContract",
+    "TrackerContract",
+    "TrackerView",
+]

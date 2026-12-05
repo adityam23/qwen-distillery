@@ -1,4 +1,5 @@
-"""An in-process stand-in for the parts of MLflow's REST API the tracker uses."""
+"""An in-process stand-in for the parts of MLflow's REST API the tracker uses, and a read of
+what a tracker recorded there."""
 
 import itertools
 import json
@@ -7,13 +8,36 @@ from typing import Any, Final
 
 import httpx
 
-from distillery.trackers.mlflow.rest import MlflowApi
+from distillery.core.api import RunId, StageName
+from distillery.trackers.mlflow.rest import MlflowApi, RunStatus
 from distillery.trackers.mlflow.settings import MlflowSettings
-from distillery.trackers.mlflow.tracker import MlflowTracker
+from distillery.trackers.mlflow.tracker import RUN_ID_TAG, STAGE_TAG, MlflowTracker
 
 _URL: Final = "https://mlflow.test"
 _PREFIX: Final = "/api/2.0/mlflow"
 _CONDITION: Final = re.compile(r"tags\.`([^`]+)` = '((?:[^'\\]|\\.)*)'")
+
+
+class MlflowView:
+    """What an ``MlflowTracker`` recorded in ``experiment``, read back over the REST API."""
+
+    def __init__(self, api: MlflowApi, experiment: str = "distillery") -> None:
+        self._api = api
+        self._experiment = experiment
+
+    def metrics(self, run_id: RunId, stage: StageName, key: str) -> list[tuple[int, float]]:
+        run = self._stage_run(run_id, stage)
+        history = [] if run is None else self._api.metric_history(run["info"]["run_id"], key)
+        return sorted((m["step"], m["value"]) for m in history)
+
+    def is_open(self, run_id: RunId, stage: StageName) -> bool:
+        run = self._stage_run(run_id, stage)
+        return run is not None and run["info"]["status"] == RunStatus.RUNNING
+
+    def _stage_run(self, run_id: RunId, stage: StageName) -> dict[str, Any] | None:
+        experiment_id = self._api.experiment_id(self._experiment)
+        found = self._api.search_runs(experiment_id, {RUN_ID_TAG: run_id, STAGE_TAG: stage})
+        return found[0] if found else None
 
 
 class FakeMlflow:
@@ -31,10 +55,11 @@ class FakeMlflow:
         self.failure: int | None = None
         self._ids = itertools.count(1)
 
+    def api(self) -> MlflowApi:
+        return MlflowApi(httpx.Client(base_url=_URL, transport=httpx.MockTransport(self.handle)))
+
     def tracker(self, experiment: str = "distillery") -> MlflowTracker:
-        settings = MlflowSettings(url=_URL, experiment=experiment)
-        client = httpx.Client(base_url=_URL, transport=httpx.MockTransport(self.handle))
-        return MlflowTracker(settings, MlflowApi(client))
+        return MlflowTracker(MlflowSettings(url=_URL, experiment=experiment), self.api())
 
     def runs_tagged(self, **tags: str) -> list[dict[str, Any]]:
         return [r for r in self.runs.values() if _matches(r, tags)]
@@ -112,6 +137,12 @@ class FakeMlflow:
         data["tags"].update({t["key"]: t["value"] for t in body["tags"]})
         data["metrics"].extend(body["metrics"])
         return httpx.Response(200, json={})
+
+    def _metrics_get_history(self, request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        logged = self.runs[params["run_id"]]["data"]["metrics"]
+        history = [m for m in logged if m["key"] == params["metric_key"]]
+        return httpx.Response(200, json={"metrics": history} if history else {})
 
 
 def _body(request: httpx.Request) -> dict[str, Any]:

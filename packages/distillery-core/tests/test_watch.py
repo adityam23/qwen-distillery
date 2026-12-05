@@ -1,5 +1,5 @@
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -26,6 +26,7 @@ from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
     FIRST,
     SECOND,
+    T0,
     FakeBackend,
     InMemoryStore,
     InProcessLauncher,
@@ -38,7 +39,6 @@ from distillery.core.testing import (
 )
 from distillery.core.watch import RunWatcher, WatcherSettings
 
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
 SETTINGS = WatcherSettings(max_capacity_wait=timedelta(minutes=5))
 
 

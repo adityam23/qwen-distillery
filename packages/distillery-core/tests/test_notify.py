@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from collections.abc import Callable
 
 import pytest
 
@@ -6,31 +6,39 @@ from distillery.core.api import (
     DEFAULT_NOTIFIED,
     EVENT_NAMES,
     EventType,
-    RunEvent,
-    RunId,
+    Notifier,
     RunOutcome,
     StageStatus,
     event_name,
 )
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run import Plan, RunRepository
-from distillery.core.testing import FIRST, InMemoryStore, RecordingNotifier
-
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def _stage(status: StageStatus) -> RunEvent:
-    return RunEvent(
-        time=T0,
-        type=EventType.STAGE_STATUS_CHANGED,
-        run_id=RunId("r1"),
-        stage=FIRST,
-        status=status,
-    )
+from distillery.core.testing import (
+    FIRST,
+    InMemoryStore,
+    RecordingNotifier,
+    run_event,
+    stage_event,
+)
+from distillery.core.testing.contracts import NotifierContract
 
 
-def _run(event_type: EventType) -> RunEvent:
-    return RunEvent(time=T0, type=event_type, run_id=RunId("r1"))
+class TestRecordingNotifier(NotifierContract):
+    @pytest.fixture
+    def recording(self) -> RecordingNotifier:
+        return RecordingNotifier()
+
+    @pytest.fixture
+    def notifier(self, recording: RecordingNotifier) -> Notifier:
+        return recording
+
+    @pytest.fixture
+    def delivered(self, recording: RecordingNotifier) -> Callable[[], int]:
+        return lambda: len(recording.sent)
+
+    @pytest.fixture
+    def unreachable(self) -> Notifier:
+        return RecordingNotifier(failing=True)
 
 
 @pytest.fixture
@@ -41,9 +49,9 @@ def repo(plan: Plan) -> RunRepository:
 
 
 def test_event_names_are_the_type_or_the_stage_status() -> None:
-    assert _run(EventType.RUN_FAILED).name == "run_failed"
-    assert _stage(StageStatus.STALLED).name == "stage_stalled"
-    assert _stage(StageStatus.STOPPED_BUDGET).name == "stage_stopped:budget"
+    assert run_event(EventType.RUN_FAILED).name == "run_failed"
+    assert stage_event(StageStatus.STALLED).name == "stage_stalled"
+    assert stage_event(StageStatus.STOPPED_BUDGET).name == "stage_stopped:budget"
     assert DEFAULT_NOTIFIED <= EVENT_NAMES
     with pytest.raises(ValueError, match="named by its status"):
         event_name(EventType.STAGE_STATUS_CHANGED)

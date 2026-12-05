@@ -4,7 +4,7 @@ import os
 import sys
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -38,6 +38,7 @@ from distillery.core.supervisor import Supervisor, SupervisorSettings, main
 from distillery.core.testing import (
     FIRST,
     SECOND,
+    T0,
     FakeBackend,
     InMemoryStore,
     ManualClock,
@@ -48,7 +49,6 @@ from distillery.core.testing import (
 )
 
 RUN = RunId("r1")
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
 FAST = SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20), max_crash_retries=1)
 
 

@@ -12,8 +12,9 @@ Use `uv run` for every Python invocation. Never use the system `python3`, not ev
 make sync               # install every workspace package and the dev tools
 make fmt                # ruff format + ruff check --fix
 make check              # lint, typecheck (pyright strict), import contracts, tests with coverage
-make test-integration   # tests marked `integration` (starts a throwaway RustFS container unless
-                        # DISTILLERY_S3_TEST_ENDPOINT and DISTILLERY_S3_TEST_BUCKET are set)
+make test-integration   # tests marked `integration`: throwaway RustFS, ntfy and MLflow containers
+                        # unless their DISTILLERY_*_TEST_* variables name servers; the OS keyring;
+                        # billed Runpod pods if the keyring holds RUNPOD_API_KEY
 uv run pytest packages/distillery-core/tests/test_watch.py::test_name -q   # one test
 uv run distillery --help
 ```
@@ -47,8 +48,9 @@ Plugin interfaces are synchronous. The supervisor and watcher are asyncio and ca
 ### Testing
 
 - Fakes, fixtures and harnesses live in `distillery.core.testing` (in-memory store, fake backend shaped like Runpod with an in-process launcher, recording notifier and tracker, in-memory secrets, manual clock, sample offers and graphs). In-process nodes start through `run_node` like real ones and find the test's store and tracker through the `memory` and `recording` plugins (`testing.node_environment`). Plugin-specific stand-ins live in that plugin's own `testing.py` (for example `FakeRunpod`). Import them; never re-declare a fake in a test file.
-- Every implementation of a plugin protocol must pass its shared contract suite in `distillery.core.testing.contracts` (`ArtifactStoreContract`, `BackendContract`), by subclassing it and providing the fixture. Add a protocol, add its contract suite.
-- Live-service tests are marked `integration`.
+- Every implementation of a plugin protocol must pass its shared contract suite in `distillery.core.testing.contracts` (`ArtifactStoreContract`, `BackendContract`, `SecretProviderContract`, `NotifierContract`, `TrackerContract`), by subclassing it and providing its fixtures. Write-only protocols take a read-back fixture (`delivered`, a `TrackerView`). The fakes, the plugins' stand-ins and the live services all run the same suite. Add a protocol, add its contract suite.
+- Sample offers, graphs, events and tracking labels come from `distillery.core.testing` (`gpu_offer`, `noop_graph`, `stage_event`, `stage_run_info`, ...).
+- Live-service tests are marked `integration`. They get their server from `distillery.core.testing.services` (`live_service`, `throwaway_container`), which starts a container and removes it afterwards.
 
 ## Rules for changes
 
