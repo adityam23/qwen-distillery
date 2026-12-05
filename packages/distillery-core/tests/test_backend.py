@@ -1,28 +1,16 @@
 import pytest
 
 from distillery.core.api import (
-    AttemptId,
     Backend,
     BackendError,
     NoCapacityError,
     NodeHandle,
     NodeLaunch,
     NodeStatus,
-    NodeTags,
     ResourceRequirement,
-    RunId,
-    StageName,
 )
-from distillery.core.testing import FakeBackend, gpu_offer
+from distillery.core.testing import ONE_GPU, FakeBackend, gpu_offer, node_launch, node_tags
 from distillery.core.testing.contracts import BackendContract
-
-
-def _launch(run: str = "r1") -> NodeLaunch:
-    return NodeLaunch(
-        image="img",
-        command=("true",),
-        tags=NodeTags(run_id=RunId(run), stage=StageName("s"), attempt_id=AttemptId("1")),
-    )
 
 
 class RecordingLauncher:
@@ -69,12 +57,12 @@ def test_offers_filter_by_count_memory_and_pinned_types(fake: FakeBackend) -> No
 def test_stock_runs_out_and_returns_on_terminate(fake: FakeBackend) -> None:
     offer = gpu_offer("one", "1", gpu_type="A")
     fake.add_offer(offer, stock=1)
-    node = fake.provision(offer, _launch())
-    assert fake.offers(ResourceRequirement(gpu_count=1)) == []
+    node = fake.provision(offer, node_launch())
+    assert fake.offers(ONE_GPU) == []
     with pytest.raises(NoCapacityError):
-        fake.provision(offer, _launch())
+        fake.provision(offer, node_launch())
     fake.terminate(node)
-    assert fake.offers(ResourceRequirement(gpu_count=1)) == [offer]
+    assert fake.offers(ONE_GPU) == [offer]
 
 
 def test_terminate_stops_the_workload_and_forgets_the_node(fake: FakeBackend) -> None:
@@ -82,7 +70,7 @@ def test_terminate_stops_the_workload_and_forgets_the_node(fake: FakeBackend) ->
     fake = FakeBackend(launcher=launcher)
     offer = gpu_offer()
     fake.add_offer(offer)
-    node = fake.provision(offer, _launch())
+    node = fake.provision(offer, node_launch())
     assert fake.status(node) is NodeStatus.RUNNING
     fake.terminate(node)
     fake.terminate(node)
@@ -102,7 +90,7 @@ def test_offers_only_on_demand_gpu_nodes_like_runpod(
 
 
 def test_unknown_node_reads_as_terminated(fake: FakeBackend) -> None:
-    ghost = NodeHandle(backend="fake", node_id="ghost", tags=_launch().tags)
+    ghost = NodeHandle(backend="fake", node_id="ghost", tags=node_tags())
     assert fake.status(ghost) is NodeStatus.TERMINATED
     fake.terminate(ghost)
 
@@ -111,4 +99,4 @@ def test_rejects_foreign_and_unknown_offers(fake: FakeBackend) -> None:
     with pytest.raises(ValueError, match="backend"):
         fake.add_offer(gpu_offer("x").model_copy(update={"backend": "other"}))
     with pytest.raises(BackendError, match="unknown offer"):
-        fake.provision(gpu_offer("x"), _launch())
+        fake.provision(gpu_offer("x"), node_launch())

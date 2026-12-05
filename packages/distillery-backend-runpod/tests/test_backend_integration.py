@@ -18,6 +18,7 @@ from distillery.core.api import (
     SecretRef,
 )
 from distillery.core.plugins import load_plugin
+from distillery.core.testing import ONE_GPU
 from distillery.core.testing.contracts import BackendContract
 
 pytestmark = pytest.mark.integration
@@ -40,4 +41,4 @@ class TestRunpodLive(BackendContract):
 
     @pytest.fixture
     def requirement(self) -> ResourceRequirement:
-        return ResourceRequirement(gpu_count=1)
+        return ONE_GPU

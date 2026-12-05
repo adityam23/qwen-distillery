@@ -21,10 +21,10 @@ from distillery.core.api.backend import (
     NodeHandle,
     NodeLaunch,
     NodeStatus,
-    NodeTags,
     ResourceRequirement,
 )
-from distillery.core.api.ids import AttemptId, RunId, StageName
+from distillery.core.api.ids import RunId, StageName
+from distillery.core.testing.samples import node_launch
 
 _LIVE = {NodeStatus.PENDING, NodeStatus.RUNNING}
 
@@ -35,14 +35,12 @@ class BackendContract:
     @pytest.fixture
     def launch(self) -> NodeLaunch:
         """What the suite starts on a node. Override to use an image the provider can pull."""
-        return NodeLaunch(
+        return node_launch(
+            RunId("contract-run"),
+            StageName("contract-stage"),
+            "1",
             image="busybox:latest",
             command=("sleep", "600"),
-            tags=NodeTags(
-                run_id=RunId("contract-run"),
-                stage=StageName("contract-stage"),
-                attempt_id=AttemptId("1"),
-            ),
         )
 
     @pytest.fixture

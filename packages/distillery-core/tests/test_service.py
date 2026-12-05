@@ -4,10 +4,7 @@ from decimal import Decimal
 import pytest
 
 from distillery.core.api import (
-    AttemptId,
     EventType,
-    NodeLaunch,
-    NodeTags,
     ResourceRequirement,
     RunId,
     StageKind,
@@ -30,6 +27,7 @@ from distillery.core.testing import (
     InMemoryStore,
     ManualClock,
     gpu_offer,
+    node_launch,
     noop_graph,
 )
 from distillery.core.watch import RunWatcher
@@ -144,10 +142,7 @@ def test_start_stop_resume(backend: FakeBackend) -> None:
 
 def test_gc_terminates_orphans(backend: FakeBackend) -> None:
     store = InMemoryStore()
-    tags = NodeTags(run_id=RunId("gone"), stage=FIRST, attempt_id=AttemptId("a1"))
-    node = backend.provision(
-        gpu_offer("cheap", "0.20"), NodeLaunch(image="i", command=("x",), tags=tags)
-    )
+    node = backend.provision(gpu_offer("cheap", "0.20"), node_launch(RunId("gone")))
     assert RunService(store, backend, programs=builtin_programs()).gc() == [node]
     assert backend.nodes() == []
     assert ActiveRuns(store).list() == []

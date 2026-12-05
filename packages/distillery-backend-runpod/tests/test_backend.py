@@ -13,30 +13,27 @@ from distillery.backends.runpod.naming import parse_pod_name, pod_name
 from distillery.backends.runpod.rest import RunpodApiError
 from distillery.backends.runpod.testing import FakeRunpod
 from distillery.core.api import (
-    AttemptId,
     Backend,
     LaunchRejectedError,
     NoCapacityError,
     NodeLaunch,
     NodeStatus,
-    NodeTags,
     Offer,
     PluginGroup,
     ResourceRequirement,
     RunId,
     StageName,
 )
-from distillery.core.testing import check_entry_point
+from distillery.core.testing import ONE_GPU, check_entry_point, node_tags
 from distillery.core.testing.contracts import BackendContract
 
-TAGS = NodeTags(run_id=RunId("r1"), stage=StageName("train"), attempt_id=AttemptId("a1b2"))
+TAGS = node_tags(stage=StageName("train"), attempt="a1b2")
 LAUNCH = NodeLaunch(
     image="ghcr.io/x/node@sha256:1",
     command=("distillery-supervisor", "--run", "r1", "--stage", "two words"),
     env={"DISTILLERY_BOOTSTRAP": "x"},
     tags=TAGS,
 )
-ONE_GPU = ResourceRequirement(gpu_count=1)
 DEADLINE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
 

@@ -13,7 +13,6 @@ from pydantic import BaseModel
 from distillery.core.api import (
     AttemptId,
     EventType,
-    NodeTags,
     RunId,
     StageKey,
     StageKind,
@@ -45,6 +44,7 @@ from distillery.core.testing import (
     RecordingTracker,
     gpu_offer,
     node_environment,
+    node_tags,
     noop_graph,
 )
 
@@ -91,10 +91,9 @@ def _supervisor(
     programs: StagePrograms | None = None,
     tracker: RecordingTracker | None = None,
 ) -> Supervisor:
-    tags = NodeTags(run_id=RUN, stage=stage, attempt_id=AttemptId(attempt))
     return Supervisor(
         store,
-        tags,
+        node_tags(RUN, stage, attempt),
         tmp_path / attempt,
         programs=programs or builtin_programs(),
         settings=FAST,
