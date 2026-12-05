@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Final, Self
+from typing import Final, NewType, Self
 
 from pydantic import model_validator
 
@@ -20,6 +20,22 @@ class EventType(StrEnum):
     STAGE_STATUS_CHANGED = "stage_status_changed"
     STAGE_SHORTENED = "stage_shortened"
     """The overrun policy shortened a stage to fit its budget (ADR-0011)."""
+
+
+EventName = NewType("EventName", str)
+"""What notifier filters match, such as ``run_failed`` or ``stage_stalled``."""
+
+
+def event_name(of: EventType | StageStatus) -> EventName:
+    """The name of an event of type ``of``, or of a stage's change to status ``of``.
+
+    The only place a name is built, so a name can only be one that events carry.
+    """
+    if of is EventType.STAGE_STATUS_CHANGED:
+        raise ValueError("a stage status change is named by its status")
+    if isinstance(of, StageStatus):
+        return EventName(f"stage_{of}")
+    return EventName(of.value)
 
 
 class RunEvent(ApiModel):
@@ -46,29 +62,27 @@ class RunEvent(ApiModel):
         return self
 
     @property
-    def name(self) -> str:
-        """What notifier filters match: the type, or ``stage_<status>`` for a status change,
-        such as ``run_failed`` or ``stage_stalled``."""
-        if self.status is not None:
-            return f"stage_{self.status}"
-        return self.type.value
+    def name(self) -> EventName:
+        """The type, or ``stage_<status>`` for a status change."""
+        return event_name(self.type if self.status is None else self.status)
 
 
 EVENT_NAMES: Final = frozenset(
-    {t.value for t in EventType if t is not EventType.STAGE_STATUS_CHANGED}
-    | {f"stage_{s}" for s in StageStatus}
+    {event_name(t) for t in EventType if t is not EventType.STAGE_STATUS_CHANGED}
+    | {event_name(s) for s in StageStatus}
 )
 """Every ``RunEvent.name``."""
 
 DEFAULT_NOTIFIED: Final = frozenset(
-    {
-        "run_succeeded",
-        "run_failed",
-        "run_stopped",
-        "stage_shortened",
-        f"stage_{StageStatus.STALLED}",
-        f"stage_{StageStatus.STOPPED_BUDGET}",
-        f"stage_{StageStatus.STOPPED_DEGRADED}",
-    }
+    event_name(of)
+    for of in (
+        EventType.RUN_SUCCEEDED,
+        EventType.RUN_FAILED,
+        EventType.RUN_STOPPED,
+        EventType.STAGE_SHORTENED,
+        StageStatus.STALLED,
+        StageStatus.STOPPED_BUDGET,
+        StageStatus.STOPPED_DEGRADED,
+    )
 )
 """The events a notifier sends unless configured otherwise (ADR-0021)."""

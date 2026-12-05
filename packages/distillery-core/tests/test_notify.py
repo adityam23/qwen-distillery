@@ -11,6 +11,7 @@ from distillery.core.api import (
     RunOutcome,
     StageName,
     StageStatus,
+    event_name,
 )
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run import Plan, RunRepository
@@ -46,6 +47,8 @@ def test_event_names_are_the_type_or_the_stage_status() -> None:
     assert _stage(StageStatus.STALLED).name == "stage_stalled"
     assert _stage(StageStatus.STOPPED_BUDGET).name == "stage_stopped:budget"
     assert DEFAULT_NOTIFIED <= EVENT_NAMES
+    with pytest.raises(ValueError, match="named by its status"):
+        event_name(EventType.STAGE_STATUS_CHANGED)
     assert "stage_status_changed" not in EVENT_NAMES
 
 
@@ -54,7 +57,7 @@ def test_each_event_is_sent_once_to_the_notifiers_that_want_it(repo: RunReposito
     relay = EventRelay(
         [
             FilteredNotifier("all", everything, None),
-            FilteredNotifier("failures", failures, frozenset({"run_failed"})),
+            FilteredNotifier("failures", failures, frozenset({event_name(EventType.RUN_FAILED)})),
         ]
     )
     repo.update(lambda s: s.stall(FIRST, reason="no offer"))

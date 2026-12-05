@@ -17,7 +17,14 @@ from distillery.core.api.backend import (
     Offer,
     ResourceRequirement,
 )
-from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventType, RunEvent
+from distillery.core.api.events import (
+    DEFAULT_NOTIFIED,
+    EVENT_NAMES,
+    EventName,
+    EventType,
+    RunEvent,
+    event_name,
+)
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
@@ -52,6 +59,7 @@ __all__ = [
     "BackendCapabilities",
     "BackendError",
     "ETag",
+    "EventName",
     "EventType",
     "LaunchRejectedError",
     "NoCapacityError",
@@ -83,4 +91,5 @@ __all__ = [
     "StoreError",
     "TrackedStage",
     "Tracker",
+    "event_name",
 ]

@@ -10,23 +10,30 @@ from typing import Final
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from distillery.core.api import RunEvent, StageStatus
+from distillery.core.api import EventName, EventType, RunEvent, StageStatus, event_name
 
 _HIGH: Final = 4
 _DEFAULT: Final = 3
 _LOW: Final = 2
 
 _URGENT: Final = frozenset(
-    {
-        "run_failed",
-        f"stage_{StageStatus.FAILED}",
-        f"stage_{StageStatus.STALLED}",
-        f"stage_{StageStatus.STOPPED_BUDGET}",
-        f"stage_{StageStatus.STOPPED_DEGRADED}",
-    }
+    event_name(of)
+    for of in (
+        EventType.RUN_FAILED,
+        StageStatus.FAILED,
+        StageStatus.STALLED,
+        StageStatus.STOPPED_BUDGET,
+        StageStatus.STOPPED_DEGRADED,
+    )
 )
 _NOTABLE: Final = frozenset(
-    {"run_succeeded", "run_stopped", "stage_shortened", f"stage_{StageStatus.PREEMPTED}"}
+    event_name(of)
+    for of in (
+        EventType.RUN_SUCCEEDED,
+        EventType.RUN_STOPPED,
+        EventType.STAGE_SHORTENED,
+        StageStatus.PREEMPTED,
+    )
 )
 
 
@@ -67,7 +74,7 @@ def message(topic: str, event: RunEvent) -> dict[str, object]:
     }
 
 
-def _priority(name: str) -> int:
+def _priority(name: EventName) -> int:
     if name in _URGENT:
         return _HIGH
     if name in _NOTABLE:

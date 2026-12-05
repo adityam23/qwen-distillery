@@ -11,7 +11,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from distillery.core.api.events import RunEvent
+from distillery.core.api.events import EventName, RunEvent
 from distillery.core.api.notify import Notifier
 from distillery.core.run.repository import RunRepository
 
@@ -24,7 +24,7 @@ class FilteredNotifier:
 
     name: str
     notifier: Notifier
-    events: frozenset[str] | None
+    events: frozenset[EventName] | None
 
     def wants(self, event: RunEvent) -> bool:
         return self.events is None or event.name in self.events

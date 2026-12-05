@@ -24,7 +24,7 @@ from pydantic import (
 )
 
 from distillery.core.api.backend import Backend
-from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES
+from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventName
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.secrets import SECRET_SCHEME, SecretError, SecretProvider, SecretRef
@@ -74,13 +74,15 @@ class NodeSection(BaseModel):
 class NotifierSection(PluginSection):
     """A notifier: ``kind`` picks the plugin, ``events`` the event names it is sent."""
 
-    events: Literal["all"] | frozenset[str] = DEFAULT_NOTIFIED
+    events: Literal["all"] | frozenset[EventName] = DEFAULT_NOTIFIED
     """``all``, or names such as ``run_failed`` and ``stage_stalled`` (``RunEvent.name``). By
     default the run's end and every stage that stopped early (ADR-0021)."""
 
     @field_validator("events")
     @classmethod
-    def _known(cls, events: Literal["all"] | frozenset[str]) -> Literal["all"] | frozenset[str]:
+    def _known(
+        cls, events: Literal["all"] | frozenset[EventName]
+    ) -> Literal["all"] | frozenset[EventName]:
         if events != "all" and (unknown := events - EVENT_NAMES):
             known = ", ".join(sorted(EVENT_NAMES))
             raise ValueError(f"unknown events {sorted(unknown)}; known: {known}")
