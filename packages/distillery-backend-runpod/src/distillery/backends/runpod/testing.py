@@ -43,9 +43,11 @@ class FakeRunpod:
         self.failure: int | None = None
         self.page_size = 2
 
+    def rest(self) -> RestApi:
+        return RestApi(httpx.Client(base_url=_URL, transport=httpx.MockTransport(self._handle)))
+
     def backend(self) -> RunpodBackend:
-        client = httpx.Client(base_url=_URL, transport=httpx.MockTransport(self._handle))
-        return RunpodBackend(RestApi(client))
+        return RunpodBackend(self.rest())
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         if self.failure is not None:
