@@ -7,6 +7,7 @@ version = "0.0.0"
 requires-python = ">=3.12"
 dependencies = [
     "distillery-core",
+    "distillery-http",
     "distillery-cli",
     "distillery-watcher",
     "distillery-engine-axolotl",
@@ -43,6 +44,7 @@ members = ["packages/*"]
 
 [tool.uv.sources]
 distillery-core = { workspace = true }
+distillery-http = { workspace = true }
 distillery-cli = { workspace = true }
 distillery-watcher = { workspace = true }
 distillery-engine-axolotl = { workspace = true }
@@ -111,7 +113,7 @@ testpaths = ["tests", "packages"]
 
 [tool.coverage.run]
 branch = true
-source = ["distillery.core"]
+source = ["distillery.core", "distillery.http"]
 
 [tool.coverage.report]
 fail_under = 85
@@ -125,12 +127,13 @@ root_packages = ["distillery"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Core depends on no plugin, the CLI or the watcher"
+name = "Core depends on no plugin, plugin library, the CLI or the watcher"
 type = "forbidden"
 source_modules = ["distillery.core"]
 forbidden_modules = [
     "distillery.cli",
     "distillery.watcher",
+    "distillery.http",
     "distillery.engines",
     "distillery.backends",
     "distillery.stores",
@@ -151,9 +154,10 @@ forbidden_modules = ["torch", "mlflow", "sky", "boto3", "ray", "transformers", "
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Plugins use only the public core API"
+name = "Plugins and plugin libraries use only the public core API"
 type = "forbidden"
 source_modules = [
+    "distillery.http",
     "distillery.engines",
     "distillery.backends",
     "distillery.stores",
@@ -192,6 +196,26 @@ name = "CLI and watcher discover plugins through entry points, never import them
 type = "forbidden"
 source_modules = ["distillery.cli", "distillery.watcher"]
 forbidden_modules = [
+    "distillery.http",
+    "distillery.engines",
+    "distillery.backends",
+    "distillery.stores",
+    "distillery.trackers",
+    "distillery.secrets",
+    "distillery.notifiers",
+    "distillery.teachers",
+    "distillery.sandbox",
+    "distillery.models",
+    "distillery.domains",
+]
+
+[[tool.importlinter.contracts]]
+name = "Plugin libraries depend on no plugin, the CLI or the watcher"
+type = "forbidden"
+source_modules = ["distillery.http"]
+forbidden_modules = [
+    "distillery.cli",
+    "distillery.watcher",
     "distillery.engines",
     "distillery.backends",
     "distillery.stores",

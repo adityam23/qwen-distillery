@@ -1,6 +1,5 @@
 """An in-process stand-in for the parts of Runpod's REST API v2 the backend uses."""
 
-import json
 import secrets
 from typing import Any, Final
 
@@ -8,21 +7,24 @@ import httpx
 
 from distillery.backends.runpod.backend import RunpodBackend
 from distillery.backends.runpod.rest import RestApi
+from distillery.http.testing import FakeService, json_body
 
 _URL: Final = "https://rest.runpod.test/v2"
 _NO_CAPACITY: Final = "There are no longer any instances available with the requested specs."
 
 
-class FakeRunpod:
+class FakeRunpod(FakeService):
     """Pods by id, the GPU catalog with stock per cloud, and every pod body and catalog query
     the backend sent.
 
     GPU types in ``unplaceable`` stay listed in stock, but creating a pod on one gets Runpod's
     capacity ``400``, as when the last host is taken between the catalog read and the create.
-    Set ``failure`` to answer every request with that HTTP status.
     """
 
+    url = _URL
+
     def __init__(self) -> None:
+        super().__init__()
         self.pods: dict[str, dict[str, Any]] = {}
         self.catalog: dict[str, list[dict[str, Any]]] = {
             "COMMUNITY": [
@@ -40,25 +42,22 @@ class FakeRunpod:
         self.created: list[dict[str, Any]] = []
         self.catalog_queries: list[dict[str, str]] = []
         self.unplaceable: set[str] = set()
-        self.failure: int | None = None
         self.page_size = 2
 
     def rest(self) -> RestApi:
-        return RestApi(httpx.Client(base_url=_URL, transport=httpx.MockTransport(self._handle)))
+        return RestApi(self.client())
 
     def backend(self, *, registry: str | None = None) -> RunpodBackend:
         return RunpodBackend(self.rest(), registry=registry)
 
-    def _handle(self, request: httpx.Request) -> httpx.Response:
-        if self.failure is not None:
-            return _problem(self.failure, "upstream trouble")
+    def answer(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v2")
         if path == "/catalog/gpus" and request.method == "GET":
             return self._catalog(dict(request.url.params))
         if path == "/pods" and request.method == "GET":
             return self._list(request.url.params.get("cursor"))
         if path == "/pods" and request.method == "POST":
-            return self._create(json.loads(request.content))
+            return self._create(json_body(request))
         pod = self.pods.get(path.removeprefix("/pods/"))
         if pod is None:
             return _problem(404, "pod not found")
@@ -66,6 +65,9 @@ class FakeRunpod:
             del self.pods[pod["id"]]
             return httpx.Response(204)
         return httpx.Response(200, json=pod)
+
+    def failed(self, status: int) -> httpx.Response:
+        return _problem(status, "upstream trouble")
 
     def _catalog(self, params: dict[str, str]) -> httpx.Response:
         self.catalog_queries.append(params)

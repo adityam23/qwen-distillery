@@ -22,8 +22,6 @@ from datetime import UTC, datetime
 from types import FrameType
 from typing import Final
 
-import httpx
-
 from distillery.backends.runpod.rest import RestApi
 from distillery.backends.runpod.settings import RunpodSettings
 from distillery.core.api import BackendError
@@ -132,7 +130,7 @@ def _delete(
     for attempt in range(1, attempts + 1):
         try:
             delete_pod()
-        except (BackendError, httpx.HTTPError) as error:
+        except BackendError as error:
             _log.warning("deleting the pod failed (attempt %d of %d): %s", attempt, attempts, error)
             if attempt < attempts:
                 sleep(retry_every)

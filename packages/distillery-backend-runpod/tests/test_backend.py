@@ -209,6 +209,14 @@ def test_http_errors_raise_runpod_api_errors(
         fake_backend.nodes()
 
 
+def test_requests_without_a_reply_raise_runpod_api_errors(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    runpod.unreachable = True
+    with pytest.raises(RunpodApiError, match="GET /catalog/gpus: unreachable"):
+        fake_backend.offers(ONE_GPU)
+
+
 @pytest.mark.parametrize("status", [401, 402, 409, 413, 422])
 def test_account_and_request_errors_reject_the_launch(
     fake_backend: RunpodBackend, runpod: FakeRunpod, status: int

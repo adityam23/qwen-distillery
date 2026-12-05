@@ -2,13 +2,13 @@
 what a tracker recorded there."""
 
 import itertools
-import json
 import re
 from typing import Any, Final
 
 import httpx
 
 from distillery.core.api import RunId, StageName
+from distillery.http.testing import FakeService, json_body
 from distillery.trackers.mlflow.rest import MlflowApi, RunStatus
 from distillery.trackers.mlflow.settings import MlflowSettings
 from distillery.trackers.mlflow.tracker import RUN_ID_TAG, STAGE_TAG, MlflowTracker
@@ -40,23 +40,24 @@ class MlflowView:
         return found[0] if found else None
 
 
-class FakeMlflow:
+class FakeMlflow(FakeService):
     """Experiments by name, and runs by id with their status, tags, params and metrics.
 
     Runs are dicts shaped like MLflow's ``Run``, except that ``data.tags`` and ``data.params``
-    are plain dicts and ``data.metrics`` lists every logged entry. Set ``failure`` to answer
-    every request with that HTTP status.
+    are plain dicts and ``data.metrics`` lists every logged entry.
     """
 
+    url = _URL
+
     def __init__(self) -> None:
+        super().__init__()
         self.experiments: dict[str, str] = {}
         self.runs: dict[str, dict[str, Any]] = {}
         self.deleted: list[str] = []
-        self.failure: int | None = None
         self._ids = itertools.count(1)
 
     def api(self) -> MlflowApi:
-        return MlflowApi(httpx.Client(base_url=_URL, transport=httpx.MockTransport(self.handle)))
+        return MlflowApi(self.client())
 
     def tracker(self, experiment: str = "distillery") -> MlflowTracker:
         return MlflowTracker(MlflowSettings(url=_URL, experiment=experiment), self.api())
@@ -64,12 +65,13 @@ class FakeMlflow:
     def runs_tagged(self, **tags: str) -> list[dict[str, Any]]:
         return [r for r in self.runs.values() if _matches(r, tags)]
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        if self.failure is not None:
-            return httpx.Response(self.failure, json={"error_code": "INTERNAL_ERROR"})
+    def answer(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix(_PREFIX)
         handler = getattr(self, "_" + path.strip("/").replace("/", "_").replace("-", "_"))
         return handler(request)
+
+    def failed(self, status: int) -> httpx.Response:
+        return _error(status, "INTERNAL_ERROR")
 
     def _experiments_get_by_name(self, request: httpx.Request) -> httpx.Response:
         name = request.url.params["experiment_name"]
@@ -78,14 +80,14 @@ class FakeMlflow:
         return httpx.Response(200, json={"experiment": {"experiment_id": self.experiments[name]}})
 
     def _experiments_create(self, request: httpx.Request) -> httpx.Response:
-        body = _body(request)
+        body = json_body(request)
         if body["name"] in self.experiments:
             return _error(400, "RESOURCE_ALREADY_EXISTS")
         self.experiments[body["name"]] = str(next(self._ids))
         return httpx.Response(200, json={"experiment_id": self.experiments[body["name"]]})
 
     def _runs_search(self, request: httpx.Request) -> httpx.Response:
-        body = _body(request)
+        body = json_body(request)
         tags = {k: v.replace("\\'", "'") for k, v in _CONDITION.findall(body["filter"])}
         found = [
             r
@@ -95,7 +97,7 @@ class FakeMlflow:
         return httpx.Response(200, json={"runs": [_wire(r) for r in found]} if found else {})
 
     def _runs_create(self, request: httpx.Request) -> httpx.Response:
-        body = _body(request)
+        body = json_body(request)
         run_id = f"run{next(self._ids)}"
         self.runs[run_id] = {
             "info": {
@@ -114,13 +116,13 @@ class FakeMlflow:
         return httpx.Response(200, json={"run": _wire(self.runs[run_id])})
 
     def _runs_delete(self, request: httpx.Request) -> httpx.Response:
-        body = _body(request)
+        body = json_body(request)
         self.deleted.append(body["run_id"])
         del self.runs[body["run_id"]]
         return httpx.Response(200, json={})
 
     def _runs_update(self, request: httpx.Request) -> httpx.Response:
-        body = _body(request)
+        body = json_body(request)
         info = self.runs[body["run_id"]]["info"]
         info["status"] = body["status"]
         if "end_time" in body:
@@ -128,7 +130,7 @@ class FakeMlflow:
         return httpx.Response(200, json={"run_info": info})
 
     def _runs_log_batch(self, request: httpx.Request) -> httpx.Response:
-        body = _body(request)
+        body = json_body(request)
         data = self.runs[body["run_id"]]["data"]
         for param in body["params"]:
             if data["params"].get(param["key"], param["value"]) != param["value"]:
@@ -143,10 +145,6 @@ class FakeMlflow:
         logged = self.runs[params["run_id"]]["data"]["metrics"]
         history = [m for m in logged if m["key"] == params["metric_key"]]
         return httpx.Response(200, json={"metrics": history} if history else {})
-
-
-def _body(request: httpx.Request) -> dict[str, Any]:
-    return json.loads(request.content)
 
 
 def _matches(run: dict[str, Any], tags: dict[str, str]) -> bool:

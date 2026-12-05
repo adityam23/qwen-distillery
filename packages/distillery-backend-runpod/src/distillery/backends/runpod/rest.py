@@ -7,10 +7,11 @@ from enum import StrEnum
 from typing import Final, Self
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from distillery.backends.runpod.settings import RunpodSettings
 from distillery.core.api import BackendError, LaunchRejectedError, NoCapacityError
+from distillery.http import Service, connect
 
 _MAX_PAGES: Final = 100
 _NOT_FOUND: Final = 404
@@ -103,10 +104,6 @@ class _PodPage(_Reply):
     pagination: _Pagination = _Pagination()
 
 
-class _Problem(_Reply):
-    detail: str = ""
-
-
 class PodSpec(BaseModel):
     """An on-demand GPU pod to create."""
 
@@ -129,16 +126,16 @@ class PodSpec(BaseModel):
 
 class RestApi:
     def __init__(self, client: httpx.Client) -> None:
-        self._client = client
+        self._runpod = Service(client, RunpodApiError)
 
     @classmethod
     def connect(cls, settings: RunpodSettings) -> Self:
         """The API at ``settings.rest_url``, authenticated with ``settings.api_key``."""
         return cls(
-            httpx.Client(
-                base_url=settings.rest_url,
+            connect(
+                settings.rest_url,
+                timeout_seconds=settings.timeout_seconds,
                 headers={"Authorization": f"Bearer {settings.api_key.get_secret_value()}"},
-                timeout=httpx.Timeout(settings.timeout_seconds),
             )
         )
 
@@ -155,7 +152,8 @@ class RestApi:
             "minVcpuCountPerGpu": min_vcpus_per_gpu,
             "minRamPerGpu": min_ram_gb_per_gpu,
         }
-        return _parse(self._client.get("/catalog/gpus", params=params), _Catalog).gpus
+        response = self._runpod.request("GET", "/catalog/gpus", params=params)
+        return self._runpod.parse(response, _Catalog).gpus
 
     def create_pod(self, spec: PodSpec) -> Pod:
         """Create the pod. Raises ``NoCapacityError`` when Runpod cannot place it and
@@ -178,28 +176,28 @@ class RestApi:
         }
         if spec.registry is not None:
             body["registry"] = spec.registry
-        response = self._client.post("/pods", json=body)
+        response = self._runpod.request("POST", "/pods", json=body)
         if response.status_code in _UNPLACEABLE:
-            raise NoCapacityError(f"{spec.gpu_type} in {spec.cloud.value}: {_detail(response)}")
+            detail = self._runpod.detail(response)
+            raise NoCapacityError(f"{spec.gpu_type} in {spec.cloud.value}: {detail}")
         if response.status_code in _REJECTED:
-            raise LaunchRejectedError(
-                f"{_request(response)}: {response.status_code} {_detail(response)}"
-            )
-        return _parse(response, Pod)
+            raise LaunchRejectedError(self._runpod.describe(response))
+        return self._runpod.parse(response, Pod)
 
     def get_pod(self, pod_id: str) -> Pod | None:
         """The pod, or ``None`` once Runpod no longer knows it."""
-        response = self._client.get(f"/pods/{pod_id}")
+        response = self._runpod.request("GET", f"/pods/{pod_id}")
         if response.status_code == _NOT_FOUND:
             return None
-        return _parse(response, Pod)
+        return self._runpod.parse(response, Pod)
 
     def pods(self) -> Iterator[Pod]:
         """Every pod of the account, across all pages."""
         cursor: str | None = None
         for _ in range(_MAX_PAGES):
             params = {} if cursor is None else {"cursor": cursor}
-            page = _parse(self._client.get("/pods", params=params), _PodPage)
+            response = self._runpod.request("GET", "/pods", params=params)
+            page = self._runpod.parse(response, _PodPage)
             yield from page.pods
             cursor = page.pagination.next_cursor
             if not page.pagination.has_next_page or cursor is None:
@@ -208,32 +206,6 @@ class RestApi:
 
     def delete_pod(self, pod_id: str) -> None:
         """Terminate the pod. A pod that is already gone is fine."""
-        response = self._client.delete(f"/pods/{pod_id}")
+        response = self._runpod.request("DELETE", f"/pods/{pod_id}")
         if response.status_code != _NOT_FOUND:
-            _check(response)
-
-
-def _parse[R: _Reply](response: httpx.Response, reply: type[R]) -> R:
-    _check(response)
-    try:
-        return reply.model_validate_json(response.content)
-    except ValidationError as error:
-        raise RunpodApiError(f"{_request(response)}: unexpected reply: {error}") from None
-
-
-def _check(response: httpx.Response) -> None:
-    if response.is_error:
-        raise RunpodApiError(f"{_request(response)}: {response.status_code} {_detail(response)}")
-
-
-def _detail(response: httpx.Response) -> str:
-    """The problem ``detail`` of an error reply, or the start of its body."""
-    try:
-        detail = _Problem.model_validate_json(response.content).detail
-    except ValidationError:
-        detail = ""
-    return detail or response.text[:300]
-
-
-def _request(response: httpx.Response) -> str:
-    return f"{response.request.method} {response.request.url.path}"
+            self._runpod.check(response)

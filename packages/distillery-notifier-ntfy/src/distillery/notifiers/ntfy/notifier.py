@@ -17,8 +17,8 @@ from distillery.core.api import (
     RunEvent,
     StageStatus,
     event_name,
-    mesh_proxy,
 )
+from distillery.http import Service, connect
 
 _HIGH: Final = 4
 _DEFAULT: Final = 3
@@ -54,16 +54,18 @@ class NtfySettings(FrozenModel):
     timeout_seconds: float = Field(default=10, gt=0)
 
 
+class NtfyError(Exception):
+    """ntfy did not take a message."""
+
+
 class NtfyNotifier:
     def __init__(self, settings: NtfySettings, client: httpx.Client | None = None) -> None:
         self._topic = settings.topic
-        self._client = client or httpx.Client(
-            base_url=settings.url, proxy=mesh_proxy(), timeout=settings.timeout_seconds
-        )
+        client = client or connect(settings.url, timeout_seconds=settings.timeout_seconds)
+        self._ntfy = Service(client, NtfyError, detail="error")
 
     def notify(self, event: RunEvent) -> None:
-        response = self._client.post("/", json=message(self._topic, event))
-        response.raise_for_status()
+        self._ntfy.call("POST", "/", json=message(self._topic, event))
 
 
 def message(topic: str, event: RunEvent) -> dict[str, object]:

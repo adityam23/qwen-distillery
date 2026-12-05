@@ -9,9 +9,8 @@ from enum import StrEnum
 from typing import Any, Final, Self, cast
 
 import httpx
-from pydantic import BaseModel, ValidationError
 
-from distillery.core.api import mesh_proxy
+from distillery.http import Service, connect, field
 from distillery.trackers.mlflow.settings import MlflowSettings
 
 _PREFIX: Final = "/api/2.0/mlflow"
@@ -27,11 +26,6 @@ class MlflowError(Exception):
         self.code = code
 
 
-class _Problem(BaseModel):
-    error_code: str = ""
-    message: str = ""
-
-
 class RunStatus(StrEnum):
     RUNNING = "RUNNING"
     FINISHED = "FINISHED"
@@ -42,19 +36,18 @@ class RunStatus(StrEnum):
 type Tags = Mapping[str, str]
 
 
+class _Mlflow(Service):
+    def failed(self, response: httpx.Response) -> MlflowError:
+        return MlflowError(self.describe(response), field(response, "error_code"))
+
+
 class MlflowApi:
     def __init__(self, client: httpx.Client) -> None:
-        self._client = client
+        self._mlflow = _Mlflow(client, MlflowError, detail="message")
 
     @classmethod
     def connect(cls, settings: MlflowSettings) -> Self:
-        return cls(
-            httpx.Client(
-                base_url=settings.url,
-                proxy=mesh_proxy(),
-                timeout=httpx.Timeout(settings.timeout_seconds),
-            )
-        )
+        return cls(connect(settings.url, timeout_seconds=settings.timeout_seconds))
 
     def experiment_id(self, name: str) -> str:
         """The id of the experiment ``name``, which is created if missing."""
@@ -135,16 +128,7 @@ class MlflowApi:
         return list(reply.get("metrics", []))
 
     def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        response = self._client.request(method, _PREFIX + path, **kwargs)
-        if response.is_error:
-            try:
-                problem = _Problem.model_validate_json(response.content)
-            except ValidationError:
-                problem = _Problem()
-            detail = problem.message or response.text[:300]
-            raise MlflowError(
-                f"{method} {path}: {response.status_code} {detail}", problem.error_code
-            )
+        response = self._mlflow.call(method, _PREFIX + path, **kwargs)
         return cast(dict[str, Any], response.json()) if response.content else {}
 
 
