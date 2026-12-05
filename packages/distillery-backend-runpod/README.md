@@ -1,3 +1,25 @@
 # distillery-backend-runpod
 
-Runpod compute backend (ADR-0027). Part of [qwen-distillery](../../README.md).
+Runpod compute backend: on-demand GPU pods through Runpod's REST API v2 (ADR-0027). Part of [qwen-distillery](../../README.md).
+
+## Config
+
+```yaml
+backend:
+  kind: runpod
+  api_key: secret://RUNPOD_API_KEY      # resolved by the secret provider, never written here
+  rest_url: https://api.runpod.io/v2    # optional
+  timeout_seconds: 30                   # optional; per HTTP request
+```
+
+## Offers and pods
+
+Runpod has retired spot pods, so every offer is an on-demand pod at its list price and none is interruptible. For a stage with GPUs, the backend asks the GPU catalog of Community Cloud and Secure Cloud for types in stock that can hold the stage's GPU count and meet its per-GPU vCPU and RAM floors, then keeps the types with enough GPU memory that the stage allows. Offers are sorted cheapest first, with Community Cloud ahead of Secure Cloud at the same price. The plan's price cap is the only spend guard. Stages without GPUs get no offers.
+
+A pod is named `distillery.<run_id>.<stage>.<attempt_id>`, because the pod create API takes no tags. That name is how `nodes` and `distillery gc` find the pods a run owns; pods with any other name are never touched. Pods get no volume disk, since a stopped pod keeps billing for it; checkpoints live in the artifact store.
+
+When Runpod cannot place a pod (HTTP 400 or 403), `provision` raises `NoCapacityError` and the watcher tries the next offer. Other API errors raise `RunpodApiError`. A pod that no longer exists reports as terminated, so a pod deleted behind the watcher's back is recovered like any other lost node.
+
+## Conformance
+
+`make test-integration` runs the backend contract suite against the real Runpod API with the key from the local `keyring` provider (`secret://RUNPOD_API_KEY`), and is skipped without one. Each provisioning test rents the cheapest 1-GPU offer for a few minutes and terminates every pod it starts, so it costs money.

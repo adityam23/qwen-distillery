@@ -1,0 +1,229 @@
+"""RunpodBackend against the in-process Runpod stand-in of ``runpod.testing``."""
+
+import json
+from decimal import Decimal
+
+import pytest
+
+from distillery.backends.runpod import PLUGIN, RunpodBackend, RunpodSettings
+from distillery.backends.runpod.naming import parse_pod_name, pod_name
+from distillery.backends.runpod.rest import RunpodApiError
+from distillery.backends.runpod.testing import FakeRunpod
+from distillery.core.api import (
+    AttemptId,
+    Backend,
+    NoCapacityError,
+    NodeLaunch,
+    NodeStatus,
+    NodeTags,
+    Offer,
+    ResourceRequirement,
+    RunId,
+    StageName,
+)
+from distillery.core.testing.contracts import BackendContract
+
+TAGS = NodeTags(run_id=RunId("r1"), stage=StageName("train"), attempt_id=AttemptId("a1b2"))
+LAUNCH = NodeLaunch(
+    image="ghcr.io/x/node@sha256:1",
+    command=("distillery-supervisor", "--run", "r1", "--stage", "two words"),
+    env={"DISTILLERY_BOOTSTRAP": "x"},
+    tags=TAGS,
+)
+ONE_GPU = ResourceRequirement(gpu_count=1)
+
+
+class TestRunpodContract(BackendContract):
+    @pytest.fixture
+    def backend(self, fake_backend: RunpodBackend) -> Backend:
+        return fake_backend
+
+    @pytest.fixture
+    def requirement(self) -> ResourceRequirement:
+        return ONE_GPU
+
+
+class TestRunpodContractWhenTheCheapestCannotBePlaced(TestRunpodContract):
+    @pytest.fixture
+    def backend(self, fake_backend: RunpodBackend, runpod: FakeRunpod) -> Backend:
+        runpod.unplaceable = {"NVIDIA RTX A4000"}
+        return fake_backend
+
+
+def test_offers_are_on_demand_in_stock_cheapest_first_community_before_secure(
+    fake_backend: RunpodBackend,
+) -> None:
+    offers = fake_backend.offers(ResourceRequirement(gpu_count=2))
+    assert [(o.gpu_type, json.loads(o.offer_id)["cloud"], o.price_per_hour) for o in offers] == [
+        ("NVIDIA RTX A4000", "COMMUNITY", Decimal("0.34")),
+        ("NVIDIA RTX A4000", "SECURE", Decimal("0.34")),
+        ("NVIDIA GeForce RTX 4090", "COMMUNITY", Decimal("0.68")),
+        ("NVIDIA H100 80GB HBM3", "SECURE", Decimal("5.38")),
+    ]
+    assert not any(o.interruptible for o in offers)
+    assert all(o.gpu_count == 2 for o in offers)
+
+
+def test_offers_skip_gpus_that_cannot_hold_the_count(fake_backend: RunpodBackend) -> None:
+    single = {o.gpu_type for o in fake_backend.offers(ONE_GPU)}
+    double = {o.gpu_type for o in fake_backend.offers(ResourceRequirement(gpu_count=2))}
+    assert "NVIDIA B200" in single
+    assert "NVIDIA B200" not in double
+
+
+def test_offers_ask_the_catalog_for_host_floors_per_gpu(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    fake_backend.offers(ResourceRequirement(gpu_count=2, min_vcpus=7, min_memory_gb=33))
+    assert runpod.catalog_queries == [
+        {
+            "include": "AVAILABILITY",
+            "product": "POD",
+            "cloud": cloud,
+            "count": "2",
+            "minVcpuCountPerGpu": "4",
+            "minRamPerGpu": "17",
+        }
+        for cloud in ("COMMUNITY", "SECURE")
+    ]
+
+
+def test_offers_filter_by_memory_and_pinned_types(fake_backend: RunpodBackend) -> None:
+    big = fake_backend.offers(ResourceRequirement(gpu_count=1, min_gpu_memory_gb=80))
+    assert {o.gpu_type for o in big} == {"NVIDIA H100 80GB HBM3", "NVIDIA B200"}
+    pinned = ResourceRequirement(gpu_count=1, gpu_types=frozenset({"NVIDIA H100 80GB HBM3"}))
+    assert [o.gpu_type for o in fake_backend.offers(pinned)] == ["NVIDIA H100 80GB HBM3"]
+
+
+def test_cpu_only_stages_get_no_offers(fake_backend: RunpodBackend) -> None:
+    assert fake_backend.offers(ResourceRequirement(gpu_count=0)) == []
+
+
+def test_provision_creates_a_named_pod_for_the_offer(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    requirement = ResourceRequirement(gpu_count=2, min_vcpus=8, min_memory_gb=32, disk_gb=40)
+    offer = fake_backend.offers(requirement)[2]
+    node = fake_backend.provision(offer, LAUNCH)
+    (body,) = runpod.created
+    assert body == {
+        "name": "distillery.r1.train.a1b2",
+        "image": "ghcr.io/x/node@sha256:1",
+        "cmd": ["distillery-supervisor", "--run", "r1", "--stage", "two words"],
+        "env": {"DISTILLERY_BOOTSTRAP": "x"},
+        "cloud": "COMMUNITY",
+        "gpu": {
+            "id": "NVIDIA GeForce RTX 4090",
+            "count": 2,
+            "minVcpuCountPerGpu": 4,
+            "minRamPerGpu": 16,
+        },
+        "disk": 40,
+        "startSsh": False,
+    }
+    assert node.tags == TAGS
+    assert runpod.pods[node.node_id]["name"] == body["name"]
+
+
+def test_provision_that_runpod_cannot_place_raises_no_capacity(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    runpod.unplaceable = {"NVIDIA RTX A4000"}
+    with pytest.raises(NoCapacityError, match="RTX A4000 in COMMUNITY: There are no longer"):
+        fake_backend.provision(fake_backend.offers(ONE_GPU)[0], LAUNCH)
+
+
+def test_provision_refuses_foreign_offers(fake_backend: RunpodBackend) -> None:
+    offer = Offer(
+        backend="other",
+        offer_id="x",
+        gpu_type=None,
+        gpu_count=1,
+        gpu_memory_gb=0,
+        price_per_hour=Decimal(1),
+        interruptible=False,
+    )
+    with pytest.raises(RunpodApiError, match="not a runpod offer"):
+        fake_backend.provision(offer, LAUNCH)
+
+
+@pytest.mark.parametrize(
+    ("pod_status", "expected"),
+    [
+        ("PROVISIONING", NodeStatus.PENDING),
+        ("STARTING", NodeStatus.PENDING),
+        ("RUNNING", NodeStatus.RUNNING),
+        ("EXITED", NodeStatus.STOPPED),
+        ("ERROR", NodeStatus.FAILED),
+        ("TERMINATED", NodeStatus.TERMINATED),
+    ],
+)
+def test_status_maps_pod_status(
+    fake_backend: RunpodBackend, runpod: FakeRunpod, pod_status: str, expected: NodeStatus
+) -> None:
+    node = fake_backend.provision(fake_backend.offers(ONE_GPU)[0], LAUNCH)
+    runpod.pods[node.node_id]["status"] = pod_status
+    assert fake_backend.status(node) is expected
+
+
+def test_a_pod_deleted_behind_our_back_is_terminated(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    node = fake_backend.provision(fake_backend.offers(ONE_GPU)[0], LAUNCH)
+    del runpod.pods[node.node_id]
+    assert fake_backend.status(node) is NodeStatus.TERMINATED
+
+
+def test_nodes_skip_foreign_and_terminated_pods_across_pages(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    runpod.pods["mine"] = {"id": "mine", "name": "jupyter", "status": "RUNNING"}
+    runpod.pods["gone"] = {"id": "gone", "name": pod_name(TAGS), "status": "TERMINATED"}
+    nodes = [fake_backend.provision(fake_backend.offers(ONE_GPU)[0], LAUNCH) for _ in range(3)]
+    assert fake_backend.nodes() == nodes
+    assert fake_backend.nodes(RunId("r2")) == []
+
+
+def test_http_errors_raise_runpod_api_errors(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    offer = fake_backend.offers(ONE_GPU)[0]
+    node = fake_backend.provision(offer, LAUNCH)
+    runpod.failure = 500
+    with pytest.raises(RunpodApiError, match="GET /v2/catalog/gpus: 500 upstream trouble"):
+        fake_backend.offers(ONE_GPU)
+    with pytest.raises(RunpodApiError, match="POST /v2/pods: 500"):
+        fake_backend.provision(offer, LAUNCH)
+    with pytest.raises(RunpodApiError, match=r"GET /v2/pods/.*: 500"):
+        fake_backend.status(node)
+    with pytest.raises(RunpodApiError, match="DELETE"):
+        fake_backend.terminate(node)
+    with pytest.raises(RunpodApiError, match="GET /v2/pods: 500"):
+        fake_backend.nodes()
+
+
+@pytest.mark.parametrize("status", [402, 409, 422])
+def test_account_and_request_errors_are_not_capacity(
+    fake_backend: RunpodBackend, runpod: FakeRunpod, status: int
+) -> None:
+    offer = fake_backend.offers(ONE_GPU)[0]
+    runpod.failure = status
+    with pytest.raises(RunpodApiError, match=f"POST /v2/pods: {status} upstream trouble"):
+        fake_backend.provision(offer, LAUNCH)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["jupyter", "distillery.r1.train", "distillery.r1.train.a1b2.spot", "distillery.r.1.a.b"],
+)
+def test_foreign_pod_names_do_not_parse(name: str) -> None:
+    assert parse_pod_name(name) is None
+
+
+def test_pod_names_round_trip() -> None:
+    assert parse_pod_name(pod_name(TAGS)) == TAGS
+
+
+def test_plugin_builds_the_backend_from_settings() -> None:
+    assert isinstance(PLUGIN.build({"api_key": "k"}), RunpodBackend)
+    assert PLUGIN.config_model is RunpodSettings

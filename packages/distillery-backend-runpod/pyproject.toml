@@ -1,11 +1,15 @@
 [project]
 name = "distillery-backend-runpod"
 version = "0.0.0"
-description = "Runpod compute backend (ADR-0027)."
+description = "Runpod compute backend: on-demand GPU pods (ADR-0027)."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["distillery-core"]
+dependencies = [
+    "distillery-core",
+    "httpx>=0.28",
+    "pydantic>=2.10",
+]
 
 [build-system]
 requires = ["hatchling>=1.27"]
@@ -13,3 +17,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/distillery"]
+
+[project.entry-points."distillery.backends"]
+runpod = "distillery.backends.runpod:PLUGIN"
