@@ -15,6 +15,7 @@ from distillery.core.api import (
     NodeStatus,
     Offer,
     RunId,
+    RunOutcome,
     StageKey,
     StageName,
     StageStatus,
@@ -30,6 +31,7 @@ from distillery.core.testing import (
     ManualClock,
     NullLauncher,
     RecordingNotifier,
+    RecordingTracker,
 )
 from distillery.core.watch import RunWatcher, WatcherSettings
 
@@ -66,7 +68,10 @@ class _Env:
             self.backend.add_offer(_offer(), stock=stock)
         self.repo = RunRepository(self.store, plan.run_id)
         self.repo.create(plan)
-        self.watcher = RunWatcher(self.store, self.backend, SETTINGS, clock=self.clock)
+        self.tracker = RecordingTracker()
+        self.watcher = RunWatcher(
+            self.store, self.backend, SETTINGS, tracker=self.tracker, clock=self.clock
+        )
 
     def node(self, stage: StageName) -> NodeHandle:
         attempt = self.repo.state().stage(stage).current_attempt
@@ -99,6 +104,7 @@ def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
     assert env.backend.nodes() == []
     assert env.run_events() == [EventType.RUN_SUCCEEDED]
     assert ActiveRuns(env.store).list() == []
+    assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.SUCCEEDED)]
 
 
 def test_a_second_run_of_the_same_plan_comes_from_the_cache(tmp_path: Path, plan: Plan) -> None:
@@ -128,6 +134,7 @@ def test_no_capacity_waits_then_stalls(tmp_path: Path, plan: Plan) -> None:
     env.watcher.check_once()
     assert env.repo.state().stage(FIRST).status is StageStatus.STALLED
     assert env.run_events() == [EventType.RUN_STOPPED]
+    assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.STOPPED)]
     assert ActiveRuns(env.store).list() == []
 
 
@@ -193,6 +200,7 @@ def test_a_failed_stage_fails_the_run(tmp_path: Path, plan: Plan) -> None:
     env.watcher.check_once()
     assert env.repo.state().stage(SECOND).status is StageStatus.PENDING
     assert env.run_events() == [EventType.RUN_FAILED]
+    assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.FAILED)]
 
 
 def test_a_stop_request_starts_nothing(tmp_path: Path, plan: Plan) -> None:

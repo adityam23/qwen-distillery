@@ -2,8 +2,9 @@
 
 It claims its attempt, keeps the heartbeat lease fresh, downloads inputs and the latest
 checkpoint, runs the stage program as a child process, uploads checkpoints as the child
-reports them, and commits the outputs. Store and backend calls are synchronous (ADR-0005) and
-run in threads so the heartbeat never waits on them.
+reports them, sends its metrics to the tracker if there is one (ADR-0018), and commits the
+outputs. Store, backend and tracker calls are synchronous (ADR-0005) and run in threads so the
+heartbeat never waits on them.
 
 Every write to ``state.json`` is a transition on behalf of this attempt. If another actor has
 moved the stage on (for example the watcher declared this node lost), the transition raises
@@ -28,8 +29,9 @@ from distillery.core.api.backend import NodeTags
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.store import ArtifactStore
+from distillery.core.api.tracker import StageRunInfo, Tracker
 from distillery.core.clock import Clock, system_clock
-from distillery.core.config import ConfigError, store_from_env
+from distillery.core.config import ConfigError, store_from_env, tracker_from_env
 from distillery.core.run.artifacts import ArtifactCache
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.plan import StageSpec
@@ -44,6 +46,7 @@ from distillery.core.stages.protocol import (
     StageContext,
     parse_message,
 )
+from distillery.core.tracking import StageTracking
 
 _log = logging.getLogger(__name__)
 
@@ -94,7 +97,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     try:
         store = store_from_env(os.environ)
-        status = asyncio.run(Supervisor(store, tags, args.workdir / tags.attempt_id).run())
+        supervisor = Supervisor(
+            store, tags, args.workdir / tags.attempt_id, tracker=tracker_from_env(os.environ)
+        )
+        status = asyncio.run(supervisor.run())
     except ConfigError as error:
         _log.error("%s", error)
         return 1
@@ -118,12 +124,15 @@ class Supervisor:
         *,
         programs: Mapping[StageKind, StageProgram] | None = None,
         settings: SupervisorSettings | None = None,
+        tracker: Tracker | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._tags = tags
         self._workdir = workdir
         self._programs = programs if programs is not None else default_programs()
         self._settings = settings or SupervisorSettings()
+        self._tracker = tracker
+        self._tracking = StageTracking()
         self._repo = RunRepository(store, tags.run_id, clock=clock)
         self._cache = ArtifactCache(store, clock)
         self._checkpoints = Checkpoints(store, tags.run_id, tags.stage)
@@ -150,6 +159,7 @@ class Supervisor:
             with contextlib.suppress(asyncio.CancelledError):
                 await heartbeat
             await self._kill_child()
+            await self._tracking.close()
 
     def request_exit(self, reason: StageStatus) -> None:
         """Ask the stage to checkpoint and exit, ending the attempt as ``reason``.
@@ -169,9 +179,22 @@ class Supervisor:
         state = await asyncio.to_thread(self._repo.state)
         spec = plan.graph.stage(self._tags.stage)
         stage_key = state.stage(spec.name).stage_key
+        if stage_key is None:
+            _log.error("cannot start %s: it has no stage key", spec.name)
+            return await self._end(StageStatus.FAILED)
+        self._tracking = await StageTracking.open(
+            self._tracker,
+            StageRunInfo(
+                run_id=self._tags.run_id,
+                stage=spec.name,
+                attempt_id=self._tags.attempt_id,
+                kind=spec.kind,
+                stage_key=stage_key,
+                image=plan.image,
+                params=spec.params,
+            ),
+        )
         try:
-            if stage_key is None:
-                raise _InputMissingError(f"stage {spec.name!r} has no stage key")
             inputs, input_hashes = await asyncio.to_thread(self._download_inputs, spec, state)
         except _InputMissingError as error:
             _log.error("cannot start %s: %s", spec.name, error)
@@ -258,6 +281,7 @@ class Supervisor:
             self._latest_checkpoint = message.path
         else:
             self.last_progress = message
+            self._tracking.log(message.metrics, step=message.step, time=self._clock())
 
     async def _begin_exit(self) -> None:
         """Pass the exit request to the running stage process, once per process. Without a
@@ -305,6 +329,7 @@ class Supervisor:
 
     async def _end(self, status: StageStatus) -> StageStatus:
         await self._move(status, expected=_ACTIVE)
+        await self._tracking.end(status)
         return status
 
     async def _move(self, to: StageStatus, *, expected: Collection[StageStatus]) -> None:

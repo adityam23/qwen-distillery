@@ -10,6 +10,7 @@ from distillery.core.testing.launcher import InProcessLauncher
 from distillery.core.testing.notify import RecordingNotifier
 from distillery.core.testing.secrets import InMemorySecrets
 from distillery.core.testing.store import InMemoryStore
+from distillery.core.testing.tracker import RecordedStage, RecordingTracker
 
 __all__ = [
     "FakeBackend",
@@ -19,5 +20,7 @@ __all__ = [
     "ManualClock",
     "NodeLauncher",
     "NullLauncher",
+    "RecordedStage",
     "RecordingNotifier",
+    "RecordingTracker",
 ]

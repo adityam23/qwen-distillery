@@ -34,7 +34,7 @@ from distillery.core.run import (
 )
 from distillery.core.stages import StageProgram
 from distillery.core.supervisor import Supervisor, SupervisorSettings, main
-from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock
+from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock, RecordingTracker
 
 RUN, FIRST, SECOND = RunId("r1"), StageName("first"), StageName("second")
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -86,9 +86,12 @@ def _supervisor(
     stage: StageName = FIRST,
     attempt: str = "a1",
     programs: dict[StageKind, StageProgram] | None = None,
+    tracker: RecordingTracker | None = None,
 ) -> Supervisor:
     tags = NodeTags(run_id=RUN, stage=stage, attempt_id=AttemptId(attempt))
-    return Supervisor(store, tags, tmp_path / attempt, programs=programs, settings=FAST)
+    return Supervisor(
+        store, tags, tmp_path / attempt, programs=programs, settings=FAST, tracker=tracker
+    )
 
 
 @pytest.fixture
@@ -137,6 +140,37 @@ def test_successful_attempt_commits_outputs_and_records_each_status(
     manifest = ArtifactCache(store).get(StageKey("k1"))
     assert manifest is not None
     assert [f.path for f in manifest.files] == ["output.json"]
+
+
+def test_the_stage_run_is_tracked_with_its_metrics_and_outcome(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(step_seconds=0))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    tracker = RecordingTracker()
+    asyncio.run(_supervisor(store, tmp_path, tracker=tracker).run())
+
+    [stage] = tracker.stages
+    assert (stage.info.run_id, stage.info.stage, stage.info.attempt_id) == (RUN, FIRST, "a1")
+    assert (stage.info.kind, stage.info.stage_key, stage.info.image) == (
+        StageKind.NOOP,
+        "k1",
+        "img",
+    )
+    assert stage.info.params == {"steps": 3, "step_seconds": 0}
+    assert [step for step, _ in stage.metrics] == [1, 2, 3]
+    assert stage.metrics[-1][1] == {"loss": 1 / 3, "decay": 0.0}
+    assert stage.ended is StageStatus.SUCCEEDED
+
+
+def test_an_unreachable_tracker_does_not_stop_the_stage(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(step_seconds=0))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    tracker = RecordingTracker(failing=True)
+    status = asyncio.run(_supervisor(store, tmp_path, tracker=tracker).run())
+    assert status is StageStatus.SUCCEEDED
 
 
 def test_next_stage_receives_its_inputs(

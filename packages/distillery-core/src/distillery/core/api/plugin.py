@@ -14,6 +14,7 @@ class PluginGroup(StrEnum):
     STORES = "distillery.stores"
     SECRETS = "distillery.secrets"
     NOTIFIERS = "distillery.notifiers"
+    TRACKERS = "distillery.trackers"
 
 
 @dataclass(frozen=True, slots=True)

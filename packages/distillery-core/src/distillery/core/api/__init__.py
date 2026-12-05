@@ -37,6 +37,7 @@ from distillery.core.api.store import (
     PreconditionFailedError,
     StoreError,
 )
+from distillery.core.api.tracker import RunOutcome, StageRunInfo, TrackedStage, Tracker
 
 __all__ = [
     "DEFAULT_NOTIFIED",
@@ -67,6 +68,7 @@ __all__ = [
     "ResourceRequirement",
     "RunEvent",
     "RunId",
+    "RunOutcome",
     "SecretError",
     "SecretNotFoundError",
     "SecretProvider",
@@ -74,6 +76,9 @@ __all__ = [
     "StageKey",
     "StageKind",
     "StageName",
+    "StageRunInfo",
     "StageStatus",
     "StoreError",
+    "TrackedStage",
+    "Tracker",
 ]

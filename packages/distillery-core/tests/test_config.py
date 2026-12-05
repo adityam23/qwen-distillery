@@ -14,14 +14,16 @@ from distillery.core.config import (
     default_config_path,
     load_graph,
     store_from_env,
+    tracker_from_env,
 )
-from distillery.core.node import STORE_ENV
+from distillery.core.node import STORE_ENV, TRACKER_ENV
 from distillery.core.plugins import UnknownPluginError, load_plugin
 from distillery.core.testing import (
     FakeBackend,
     InMemorySecrets,
     InMemoryStore,
     RecordingNotifier,
+    RecordingTracker,
 )
 
 _MODULE = "fake_distillery_plugins"
@@ -49,13 +51,14 @@ class _SecretsConfig(BaseModel):
 @pytest.fixture(autouse=True)
 def fake_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     """Entry points for a ``keyring`` secret provider, a ``memory`` store, a ``fake`` backend,
-    a ``record`` notifier and one that is not a Plugin."""
+    ``record`` notifier and tracker, and one that is not a Plugin."""
     module = types.ModuleType(_MODULE)
     module.__dict__.update(
         SECRETS=Plugin(_SecretsConfig, lambda c: InMemorySecrets(c.values)),
         STORE=Plugin(_MemoryConfig, lambda _: InMemoryStore()),
         BACKEND=Plugin(_FakeConfig, lambda c: FakeBackend(name=c.name)),
         NOTIFIER=Plugin(_MemoryConfig, lambda _: RecordingNotifier()),
+        TRACKER=Plugin(_MemoryConfig, lambda _: RecordingTracker()),
         BROKEN=object(),
     )
     monkeypatch.setitem(sys.modules, _MODULE, module)
@@ -65,6 +68,7 @@ def fake_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
         EntryPoint("fake", f"{_MODULE}:BACKEND", PluginGroup.BACKENDS.value),
         EntryPoint("broken", f"{_MODULE}:BROKEN", PluginGroup.BACKENDS.value),
         EntryPoint("record", f"{_MODULE}:NOTIFIER", PluginGroup.NOTIFIERS.value),
+        EntryPoint("record", f"{_MODULE}:TRACKER", PluginGroup.TRACKERS.value),
     ]
 
     def entry_points(group: str) -> EntryPoints:
@@ -319,3 +323,30 @@ def test_unknown_notifier_events_are_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(ConfigError, match=r"unknown events \['run_exploded'\]"):
         UserConfig.load(path)
+
+
+def test_the_tracker_is_optional(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(tmp_path, "store: {kind: memory}\nbackend: {kind: fake, name: lab}\n")
+    )
+    assert config.make_tracker(NODE_SECRETS) is None
+    assert TRACKER_ENV not in config.node_environment(NODE_SECRETS).secret_env
+    assert tracker_from_env({}) is None
+
+
+def test_nodes_get_the_tracker_or_their_own_tracker_section(tmp_path: Path) -> None:
+    base = "store: {kind: memory}\nbackend: {kind: fake, name: lab}\ntracker: {kind: record, token: secret://TOKEN}\n"
+    config = UserConfig.load(_write(tmp_path, base))
+    assert isinstance(config.make_tracker(NODE_SECRETS), RecordingTracker)
+    tracker = config.node_environment(NODE_SECRETS).secret_env[TRACKER_ENV]
+    assert json.loads(tracker.get_secret_value()) == {"kind": "record", "token": "t"}
+
+    config = UserConfig.load(_write(tmp_path, base + "node: {tracker: {kind: record}}\n"))
+    tracker = config.node_environment(NODE_SECRETS).secret_env[TRACKER_ENV]
+    assert json.loads(tracker.get_secret_value()) == {"kind": "record"}
+    assert isinstance(tracker_from_env({TRACKER_ENV: tracker.get_secret_value()}), RecordingTracker)
+
+
+def test_an_invalid_tracker_environment_is_refused() -> None:
+    with pytest.raises(ConfigError, match="DISTILLERY_TRACKER is invalid"):
+        tracker_from_env({TRACKER_ENV: "[]"})

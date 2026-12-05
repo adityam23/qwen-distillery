@@ -558,10 +558,14 @@ version = "0.0.0"
 source = { editable = "packages/distillery-tracker-mlflow" }
 dependencies = [
     { name = "distillery-core" },
+    { name = "httpx" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "distillery-core", editable = "packages/distillery-core" }]
+requires-dist = [
+    { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "httpx", specifier = ">=0.28" },
+]
 
 [[package]]
 name = "distillery-watcher"
