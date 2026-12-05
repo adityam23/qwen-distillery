@@ -64,9 +64,7 @@ class _SecretsConfig(BaseModel):
 
 
 def _fake_backend(config: _FakeConfig) -> FakeBackend:
-    capabilities = BackendCapabilities(
-        joins_mesh=config.joins_mesh, interruptible=False, privileged=False
-    )
+    capabilities = BackendCapabilities(joins_mesh=config.joins_mesh)
     return FakeBackend(name=config.name, capabilities=capabilities)
 
 

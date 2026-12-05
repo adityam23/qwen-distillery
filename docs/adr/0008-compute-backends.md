@@ -17,7 +17,7 @@ SkyPilot already handles provisioning, spot recovery and teardown for Runpod and
 - On Runpod, the planner uses **interruptible instances on Community Cloud by default** where stock exists, with on-demand as a flag. The plan shows both prices, and the calculator adds the expected restart overhead for interruptible instances.
 - **Free-tier notebook backends (Kaggle, Colab) are batch-only.** They pull their stage config, run, push metrics through the public Cloudflare endpoint and upload artifacts. They never join the tailnet. In v1 they would be used for eval, data generation and decontamination, not training.
 - The user's laptop is the control plane only; it is never a training node.
-- `BackendCapabilities` describes what each backend can do (joins mesh, interruptible, privileged containers, maximum session length, GPU catalogue). The planner only places a stage where the capabilities fit.
+- `BackendCapabilities` describes what each backend can do (joins mesh, interruptible, privileged containers, maximum session length, GPU catalogue). The planner only places a stage where the capabilities fit. M1 has `joins_mesh`, which the config checks against `node.mesh`, and `max_session`, which the planner checks against each stage's estimated duration; the others are added with the stages that need them.
 
 ## Consequences
 

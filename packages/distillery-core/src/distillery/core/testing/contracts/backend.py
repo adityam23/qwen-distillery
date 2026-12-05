@@ -78,12 +78,8 @@ class BackendContract:
         assert node.tags == launch.tags
         assert backend.status(node) in _LIVE
 
-    def test_nodes_lists_live_node_by_run(
-        self, backend: Backend, node: NodeHandle, launch: NodeLaunch
-    ) -> None:
+    def test_nodes_lists_the_live_node(self, backend: Backend, node: NodeHandle) -> None:
         assert node in backend.nodes()
-        assert node in backend.nodes(launch.tags.run_id)
-        assert node not in backend.nodes(RunId("some-other-run"))
 
     def test_terminate_is_final_and_idempotent(self, backend: Backend, node: NodeHandle) -> None:
         backend.terminate(node)

@@ -11,7 +11,7 @@ Runs need the OpenRouter, Runpod, Hugging Face, R2, Tailscale, MLflow and Cloudf
 
 - **Locally**, users keep secrets in a `.env` file and/or the **OS keyring** (via the Python `keyring` library; on Linux this uses the Secret Service API, e.g. oo7 or gnome-keyring).
 - **For runs**, secrets live in **Infisical, self-hosted** in Docker on the VPS, behind the `SecretProvider` interface.
-- `distillery init` reads local secrets and pushes them to Infisical under the user's project.
+- `distillery init` reads local secrets and pushes them to Infisical under the user's project. The write it needs is added to the Infisical provider with `init`; until then `SecretProvider` is read-only and users store local secrets with `keyring set` or a `.env` file.
 - Config files only contain references (`secret://NAME`, ADR-0006).
 
 ### Run identity flow

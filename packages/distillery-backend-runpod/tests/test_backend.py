@@ -21,7 +21,6 @@ from distillery.core.api import (
     Offer,
     PluginGroup,
     ResourceRequirement,
-    RunId,
     StageName,
 )
 from distillery.core.testing import ONE_GPU, check_entry_point, node_tags
@@ -185,7 +184,6 @@ def test_nodes_skip_foreign_and_terminated_pods_across_pages(
     runpod.pods["gone"] = {"id": "gone", "name": pod_name(TAGS), "status": "TERMINATED"}
     nodes = [fake_backend.provision(fake_backend.offers(ONE_GPU)[0], LAUNCH) for _ in range(3)]
     assert fake_backend.nodes() == nodes
-    assert fake_backend.nodes(RunId("r2")) == []
 
 
 def test_http_errors_raise_runpod_api_errors(

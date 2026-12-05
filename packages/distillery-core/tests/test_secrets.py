@@ -1,16 +1,16 @@
 import pytest
 from pydantic import BaseModel, JsonValue, SecretStr
 
-from distillery.core.api import SecretProvider, SecretRef
+from distillery.core.api import SecretRef
 from distillery.core.secrets import plaintext_secrets, resolve_secrets
 from distillery.core.testing import InMemorySecrets
-from distillery.core.testing.contracts import SecretProviderContract
+from distillery.core.testing.contracts import Holding, SecretProviderContract
 
 
 class TestInMemorySecrets(SecretProviderContract):
     @pytest.fixture
-    def secrets(self) -> SecretProvider:
-        return InMemorySecrets()
+    def holding(self) -> Holding:
+        return lambda values: InMemorySecrets({f"secret://{name}": v for name, v in values.items()})
 
 
 @pytest.mark.parametrize("name", ["RUNPOD_API_KEY", "hf-token", "r2.access_key", "9"])

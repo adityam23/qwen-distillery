@@ -42,6 +42,7 @@ def make_plan(
     clock: Clock = system_clock,
 ) -> Plan:
     settings = settings or PlannerSettings()
+    max_session = backend.capabilities.max_session
     placements: dict[StageName, StagePlacement] = {}
     for spec in graph.stages:
         program = programs.get(spec.kind)
@@ -51,11 +52,16 @@ def make_plan(
             params = program.params_model.model_validate(spec.params)
         except ValidationError as error:
             raise PlanningError(f"stage {spec.name!r} has invalid params:\n{error}") from None
+        duration = program.estimate_duration(params) + settings.boot_overhead
+        if max_session is not None and duration > max_session:
+            raise PlanningError(
+                f"stage {spec.name!r}: needs about {duration}, longer than a {backend.name} "
+                f"node may run ({max_session})"
+            )
         offers = backend.offers(spec.resources)
         if not offers:
             raise PlanningError(f"stage {spec.name!r}: no {backend.name} offer fits it now")
         offer = offers[0]
-        duration = program.estimate_duration(params) + settings.boot_overhead
         placements[spec.name] = StagePlacement(
             offer=offer,
             estimated_duration=duration,

@@ -29,11 +29,10 @@ from distillery.core.api import (
     NodeStatus,
     Offer,
     ResourceRequirement,
-    RunId,
 )
 
 NAME: Final = "runpod"
-_CAPABILITIES: Final = BackendCapabilities(joins_mesh=True, interruptible=False, privileged=False)
+_CAPABILITIES: Final = BackendCapabilities(joins_mesh=True)
 _CLOUDS: Final = (Cloud.COMMUNITY, Cloud.SECURE)
 """In order of preference at the same price."""
 _STATUS: Final = {
@@ -126,15 +125,13 @@ class RunpodBackend:
     def terminate(self, node: NodeHandle) -> None:
         self._rest.delete_pod(node.node_id)
 
-    def nodes(self, run_id: RunId | None = None) -> list[NodeHandle]:
-        handles: list[NodeHandle] = []
-        for pod in self._rest.pods():
-            tags = parse_pod_name(pod.name)
-            if tags is None or pod.status is PodStatus.TERMINATED:
-                continue
-            if run_id is None or tags.run_id == run_id:
-                handles.append(NodeHandle(backend=NAME, node_id=pod.id, tags=tags))
-        return handles
+    def nodes(self) -> list[NodeHandle]:
+        return [
+            NodeHandle(backend=NAME, node_id=pod.id, tags=tags)
+            for pod in self._rest.pods()
+            if pod.status is not PodStatus.TERMINATED
+            and (tags := parse_pod_name(pod.name)) is not None
+        ]
 
 
 def create(settings: RunpodSettings) -> RunpodBackend:

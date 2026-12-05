@@ -13,9 +13,6 @@ class InMemorySecrets:
     def __init__(self, values: Mapping[str, str] | None = None) -> None:
         self._values = {SecretRef.parse(k): SecretStr(v) for k, v in (values or {}).items()}
 
-    def put(self, ref: SecretRef, value: SecretStr) -> None:
-        self._values[ref] = value
-
     def get(self, ref: SecretRef) -> SecretStr:
         try:
             return self._values[ref]

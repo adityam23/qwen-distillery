@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from distillery.core.api import (
+    BackendCapabilities,
     EventType,
     ResourceRequirement,
     RunId,
@@ -84,6 +85,20 @@ def test_plan_errors_before_spending(backend: FakeBackend) -> None:
         make_plan(gpu, run_id=RunId("r1"), image="i", backend=backend, programs=builtin_programs())
     with pytest.raises(PlanningError, match="no program"):
         make_plan(_graph(), run_id=RunId("r1"), image="i", backend=backend, programs={})
+
+
+def test_plan_refuses_a_stage_longer_than_a_node_may_run() -> None:
+    capabilities = BackendCapabilities(joins_mesh=True, max_session=timedelta(minutes=30))
+    backend = FakeBackend(capabilities=capabilities)
+    backend.add_offer(gpu_offer("cheap", "0.20"))
+    with pytest.raises(PlanningError, match=r"needs about 1:05:00, longer than a fake node"):
+        make_plan(
+            _graph(step_seconds=10),
+            run_id=RunId("r1"),
+            image="i",
+            backend=backend,
+            programs=builtin_programs(),
+        )
 
 
 def test_plan_must_place_every_stage(plan: Plan) -> None:
