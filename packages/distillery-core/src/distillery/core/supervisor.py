@@ -24,13 +24,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Final
 
 from pydantic import ValidationError
 
 from distillery.core.api.backend import NodeTags
 from distillery.core.api.ids import AttemptId, RunId, StageName
-from distillery.core.api.stage import StageStatus
+from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import StageRunInfo, Tracker
 from distillery.core.clock import Clock, system_clock
@@ -51,8 +50,6 @@ from distillery.core.stages.protocol import (
 from distillery.core.tracking import StageTracking
 
 _log = logging.getLogger(__name__)
-
-_ACTIVE: Final = frozenset(s for s in StageStatus if s.is_active)
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,7 +362,7 @@ class Supervisor:
             await process.wait()
 
     async def _end(self, status: StageStatus) -> StageStatus:
-        await self._move(status, expected=_ACTIVE)
+        await self._move(status, expected=ACTIVE_STATUSES)
         await self._tracking.end(status)
         return status
 

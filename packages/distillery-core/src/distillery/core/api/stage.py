@@ -39,7 +39,7 @@ class StageStatus(StrEnum):
     @property
     def is_active(self) -> bool:
         """An attempt holds the stage: it is being provisioned, runs, or hands over."""
-        return self in _ACTIVE
+        return self in ACTIVE_STATUSES
 
     @property
     def is_resumable(self) -> bool:
@@ -47,7 +47,7 @@ class StageStatus(StrEnum):
         return self in _RESUMABLE
 
 
-_ACTIVE: Final = frozenset(
+ACTIVE_STATUSES: Final = frozenset(
     {
         StageStatus.PROVISIONING,
         StageStatus.BOOTSTRAPPING,
