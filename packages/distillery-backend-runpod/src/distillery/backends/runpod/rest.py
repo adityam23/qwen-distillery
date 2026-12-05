@@ -4,11 +4,12 @@ list and delete."""
 from collections.abc import Iterator, Mapping
 from decimal import Decimal
 from enum import StrEnum
-from typing import Final
+from typing import Final, Self
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
+from distillery.backends.runpod.settings import RunpodSettings
 from distillery.core.api import BackendError, NoCapacityError
 
 _MAX_PAGES: Final = 100
@@ -123,6 +124,17 @@ class PodSpec(BaseModel):
 class RestApi:
     def __init__(self, client: httpx.Client) -> None:
         self._client = client
+
+    @classmethod
+    def connect(cls, settings: RunpodSettings) -> Self:
+        """The API at ``settings.rest_url``, authenticated with ``settings.api_key``."""
+        return cls(
+            httpx.Client(
+                base_url=settings.rest_url,
+                headers={"Authorization": f"Bearer {settings.api_key.get_secret_value()}"},
+                timeout=httpx.Timeout(settings.timeout_seconds),
+            )
+        )
 
     def gpu_types(
         self, cloud: Cloud, count: int, min_vcpus_per_gpu: int, min_ram_gb_per_gpu: int

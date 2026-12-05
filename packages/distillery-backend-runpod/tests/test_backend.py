@@ -1,11 +1,14 @@
 """RunpodBackend against the in-process Runpod stand-in of ``runpod.testing``."""
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from pydantic import SecretStr
 
 from distillery.backends.runpod import PLUGIN, RunpodBackend, RunpodSettings
+from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
 from distillery.backends.runpod.rest import RunpodApiError
 from distillery.backends.runpod.testing import FakeRunpod
@@ -227,3 +230,18 @@ def test_pod_names_round_trip() -> None:
 def test_plugin_builds_the_backend_from_settings() -> None:
     assert isinstance(PLUGIN.build({"api_key": "k"}), RunpodBackend)
     assert PLUGIN.config_model is RunpodSettings
+
+
+def test_provision_passes_secrets_in_the_env_and_guards_the_lifetime(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    launch = LAUNCH.model_copy(
+        update={
+            "secret_env": {"AWS_SECRET_ACCESS_KEY": SecretStr("s3cret")},
+            "max_lifetime": timedelta(hours=1, seconds=0.5),
+        }
+    )
+    fake_backend.provision(fake_backend.offers(ONE_GPU)[0], launch)
+    (body,) = runpod.created
+    assert body["env"] == {"DISTILLERY_BOOTSTRAP": "x", "AWS_SECRET_ACCESS_KEY": "s3cret"}
+    assert body["cmd"] == [LIFETIME_COMMAND, "--seconds", "3601", "--", *LAUNCH.command]

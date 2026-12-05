@@ -1,6 +1,6 @@
 import asyncio
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -33,7 +33,7 @@ from distillery.core.run import (
     StaleAttemptError,
 )
 from distillery.core.stages import StageProgram
-from distillery.core.supervisor import Supervisor, SupervisorSettings
+from distillery.core.supervisor import Supervisor, SupervisorSettings, main
 from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock
 
 RUN, FIRST, SECOND = RunId("r1"), StageName("first"), StageName("second")
@@ -262,3 +262,37 @@ def test_cancelling_the_supervisor_kills_the_stage_like_a_preemption(
 
     asyncio.run(asyncio.wait_for(preempt_while_running(), timeout=10))
     assert repo.state().stage(FIRST).status is StageStatus.RUNNING
+
+
+def _main(store: InMemoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    def store_from_env(environ: Mapping[str, str]) -> InMemoryStore:  # noqa: ARG001
+        return store
+
+    monkeypatch.setattr("distillery.core.supervisor.store_from_env", store_from_env)
+    args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
+    return main(args)
+
+
+def test_the_node_command_supervises_its_attempt(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo.create(_plan(step_seconds=0))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    assert _main(store, tmp_path, monkeypatch) == 0
+    assert repo.state().stage(FIRST).status is StageStatus.SUCCEEDED
+
+
+def test_the_node_command_gives_up_an_attempt_that_is_not_current(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo.create(_plan())
+    assert _main(store, tmp_path, monkeypatch) == 1
+
+
+def test_the_node_command_needs_its_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("DISTILLERY_STORE", raising=False)
+    args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
+    assert main(args) == 1
+    assert "DISTILLERY_STORE is not set" in caplog.text

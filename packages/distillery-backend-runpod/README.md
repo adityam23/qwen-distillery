@@ -14,9 +14,13 @@ backend:
 
 ## Offers and pods
 
-Runpod has retired spot pods, so every offer is an on-demand pod at its list price and none is interruptible. For a stage with GPUs, the backend asks the GPU catalog of Community Cloud and Secure Cloud for types in stock that can hold the stage's GPU count and meet its per-GPU vCPU and RAM floors, then keeps the types with enough GPU memory that the stage allows. Offers are sorted cheapest first, with Community Cloud ahead of Secure Cloud at the same price. The plan's price cap is the only spend guard. Stages without GPUs get no offers.
+Runpod has retired spot pods, so every offer is an on-demand pod at its list price and none is interruptible. For a stage with GPUs, the backend asks the GPU catalog of Community Cloud and Secure Cloud for types in stock that can hold the stage's GPU count and meet its per-GPU vCPU and RAM floors, then keeps the types with enough GPU memory that the stage allows. Offers are sorted cheapest first, with Community Cloud ahead of Secure Cloud at the same price. The plan's price cap bounds what a run spends. Stages without GPUs get no offers.
 
 A pod is named `distillery.<run_id>.<stage>.<attempt_id>`, because the pod create API takes no tags. That name is how `nodes` and `distillery gc` find the pods a run owns; pods with any other name are never touched. Pods get no volume disk, since a stopped pod keeps billing for it; checkpoints live in the artifact store.
+
+A node launch with a maximum lifetime runs its command under `distillery-runpod-lifetime --seconds N -- <command>`. When the command outlives `N` seconds, the guard stops it and deletes its own pod with the pod-scoped `RUNPOD_API_KEY` that Runpod puts in every pod, retrying for about ten minutes. A pod whose watcher is gone therefore stops billing on its own; the watcher sets the lifetime to the stage's estimated duration plus a reserve.
+
+The launch's environment and its secret environment both become the pod's environment variables. Anyone who can read the pod's settings in the Runpod console can read them, so nodes get credentials of their own with the least access they need.
 
 When Runpod cannot place a pod (HTTP 400 or 403), `provision` raises `NoCapacityError` and the watcher tries the next offer. Other API errors raise `RunpodApiError`. A pod that no longer exists reports as terminated, so a pod deleted behind the watcher's back is recovered like any other lost node.
 

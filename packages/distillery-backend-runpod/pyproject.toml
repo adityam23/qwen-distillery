@@ -20,3 +20,6 @@ packages = ["src/distillery"]
 
 [project.entry-points."distillery.backends"]
 runpod = "distillery.backends.runpod:PLUGIN"
+
+[project.scripts]
+distillery-runpod-lifetime = "distillery.backends.runpod.lifetime:main"

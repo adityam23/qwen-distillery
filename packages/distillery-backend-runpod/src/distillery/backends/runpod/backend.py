@@ -8,9 +8,9 @@ stage and attempt (``naming``).
 import math
 from typing import Final
 
-import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
 from distillery.backends.runpod.rest import (
     Cloud,
@@ -104,8 +104,8 @@ class RunpodBackend:
             PodSpec(
                 name=pod_name(launch.tags),
                 image=launch.image,
-                command=launch.command,
-                env=launch.env,
+                command=_with_lifetime(launch),
+                env=launch.env | {k: v.get_secret_value() for k, v in launch.secret_env.items()},
                 cloud=spec.cloud,
                 gpu_type=spec.gpu_type,
                 gpu_count=spec.gpu_count,
@@ -136,12 +136,15 @@ class RunpodBackend:
 
 def create(settings: RunpodSettings) -> RunpodBackend:
     """The backend with its HTTP client, as built by the ``runpod`` entry point."""
-    client = httpx.Client(
-        base_url=settings.rest_url,
-        headers={"Authorization": f"Bearer {settings.api_key.get_secret_value()}"},
-        timeout=httpx.Timeout(settings.timeout_seconds),
-    )
-    return RunpodBackend(RestApi(client))
+    return RunpodBackend(RestApi.connect(settings))
+
+
+def _with_lifetime(launch: NodeLaunch) -> tuple[str, ...]:
+    """The launch command, under the guard that deletes the pod when its lifetime is up."""
+    if launch.max_lifetime is None:
+        return launch.command
+    seconds = math.ceil(launch.max_lifetime.total_seconds())
+    return (LIFETIME_COMMAND, "--seconds", str(seconds), "--", *launch.command)
 
 
 def _fits(gpu: GpuType, requirement: ResourceRequirement) -> bool:

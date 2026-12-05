@@ -31,10 +31,21 @@ store:
 backend:
   kind: runpod
   api_key: secret://RUNPOD_API_KEY
-node_image: ghcr.io/example/distillery-node@sha256:...
+node:
+  image: ghcr.io/example/distillery-node@sha256:...
+  store:            # optional; how nodes reach the store, if not as the store section says
+    kind: s3
+    bucket: distillery
+    endpoint_url: http://store.tailnet.example:9000
+  env:              # handed to every node; secret:// values are resolved by the watcher
+    AWS_ACCESS_KEY_ID: secret://NODE_STORE_KEY_ID
+    AWS_SECRET_ACCESS_KEY: secret://NODE_STORE_SECRET
+    TS_AUTHKEY: secret://NODE_TAILNET_KEY
 ```
 
 The file never holds secret values. A setting names a secret as `secret://NAME`, and the secret provider resolves it; values that look like credentials are refused. With the `keyring` provider, store a secret with `keyring set distillery NAME`.
+
+The `node` section is what the watcher (`distillery-watcher`) gives each node it starts: the image, the store section the node uses (the top-level `store` unless `node.store` is set), and extra environment variables. The watcher resolves their `secret://` references on its own machine and passes the values in the node's environment, so give nodes credentials of their own with the least access they need.
 
 A run file lists the stages of a run:
 

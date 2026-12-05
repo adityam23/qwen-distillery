@@ -9,7 +9,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 
 from distillery.core.api._model import ApiModel
 from distillery.core.api.ids import AttemptId, RunId, StageName
@@ -61,11 +61,18 @@ class NodeTags(ApiModel):
 
 
 class NodeLaunch(ApiModel):
-    """What to start on a new node. Carries no secret values (ADR-0019)."""
+    """What to start on a new node."""
 
     image: str
     command: tuple[str, ...]
     env: dict[str, str] = Field(default_factory=dict[str, str])
+    secret_env: dict[str, SecretStr] = Field(default_factory=dict[str, SecretStr])
+    """Environment variables that hold secrets. The node gets them like ``env``; they are
+    masked wherever the launch is printed or logged. In M1 the watcher hands nodes their
+    secrets this way; the run identity of ADR-0019 replaces it."""
+    max_lifetime: timedelta | None = None
+    """How long the node may live. The backend ends the node after this time even when no
+    watcher is left to terminate it, so a lost watcher cannot leave it billing."""
     tags: NodeTags
 
 
@@ -112,7 +119,8 @@ class Backend(Protocol):
         ...
 
     def provision(self, offer: Offer, launch: NodeLaunch) -> NodeHandle:
-        """Start a node for ``offer``. Raises ``NoCapacityError`` if it is out of stock."""
+        """Start a node for ``offer``, ended by the backend after ``launch.max_lifetime``.
+        Raises ``NoCapacityError`` if it is out of stock."""
         ...
 
     def status(self, node: NodeHandle) -> NodeStatus:
