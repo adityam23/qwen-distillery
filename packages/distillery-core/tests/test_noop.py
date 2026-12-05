@@ -14,6 +14,7 @@ from distillery.core.stages import (
     default_programs,
     parse_message,
 )
+from distillery.core.stages.__main__ import main as stage_main
 from distillery.core.stages.noop import main, run
 
 
@@ -72,6 +73,15 @@ def test_main_reads_context_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     context_file.write_text(_context(tmp_path, steps=1).model_dump_json())
     monkeypatch.setattr("sys.stdin", io.StringIO())
     assert main(["--context", str(context_file)]) == 0
+    assert stage_main(["noop", "--context", str(context_file)]) == 0
+
+
+@pytest.mark.parametrize("argv", [[], ["nope", "--context", "x"]])
+def test_stage_entry_point_rejects_unknown_kinds(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert stage_main(argv) == 2
+    assert "usage: python -m distillery.core.stages {noop}" in capsys.readouterr().err
 
 
 def test_program_registry() -> None:
@@ -80,4 +90,4 @@ def test_program_registry() -> None:
     assert program.kind is StageKind.NOOP
     assert program.implementation_version == "1"
     command = program.command(Path("/x/context.json"))
-    assert command[1:] == ["-m", "distillery.core.stages.noop", "--context", "/x/context.json"]
+    assert command[1:] == ["-m", "distillery.core.stages", "noop", "--context", "/x/context.json"]
