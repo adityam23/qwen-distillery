@@ -207,6 +207,21 @@ requires-dist = [
 name = "distillery-core"
 version = "0.0.0"
 source = { editable = "packages/distillery-core" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.optional-dependencies]
+testing = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.10" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.3" },
+]
+provides-extras = ["testing"]
 
 [[package]]
 name = "distillery-domain-coding"
