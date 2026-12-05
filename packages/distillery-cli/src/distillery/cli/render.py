@@ -32,7 +32,9 @@ def status_table(view: RunView) -> str:
     for spec in view.plan.graph.stages:
         stage = view.state.stage(spec.name)
         attempt = stage.current_attempt
-        node = attempt.node.node_id if attempt is not None and attempt.node is not None else ""
+        node = (
+            attempt.node.handle.node_id if attempt is not None and attempt.node is not None else ""
+        )
         rows.append((spec.name, stage.status.value, str(len(stage.attempts)), node))
     activity = "active" if view.active else "settled"
     stopping = ", stop requested" if view.state.stop_requested else ""

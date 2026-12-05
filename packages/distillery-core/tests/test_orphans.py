@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from distillery.core.api import (
     AttemptId,
     NodeHandle,
@@ -6,7 +8,7 @@ from distillery.core.api import (
     StageName,
     StageStatus,
 )
-from distillery.core.run import Plan, RunRepository, find_orphans, terminate_orphans
+from distillery.core.run import AttemptNode, Plan, RunRepository, find_orphans, terminate_orphans
 from distillery.core.testing import (
     FIRST,
     SECOND,
@@ -47,7 +49,8 @@ def test_only_nodes_of_live_attempts_are_kept(plan: Plan) -> None:
         [unknown_run, unknown_stage, old_attempt, never_started]
     )
 
-    repo.update(lambda s: s.with_node(FIRST, attempt_id=AttemptId("a1"), node=starting))
+    recorded = AttemptNode(handle=starting, price_per_hour=Decimal("0.10"))
+    repo.update(lambda s: s.with_node(FIRST, attempt_id=AttemptId("a1"), node=recorded))
     duplicate = _node(backend, "r1", FIRST, "a1")
     assert duplicate in find_orphans(store, backend)
     assert starting not in find_orphans(store, backend)

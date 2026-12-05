@@ -51,7 +51,9 @@ With only `--budget`, the calculator enumerates candidates, discards those whose
 
 ### Ledger
 
-`runs/<run_id>/ledger/` holds append-only entries `{time, stage, attempt, category, amount_usd, measured|estimated, source}`. The run total is the sum of entries plus the live, unflushed spend of running attempts.
+`runs/<run_id>/ledger/` holds entries `{time, stage, attempt, category, amount_usd, measured|estimated, source}`. Each entry is its own object, `<name>.json`, written once with if-none-match, so a writer that repeats itself after a crash books a cost once. The run total is the sum of entries plus the live, unflushed spend of running attempts.
+
+In M1 the watcher books one `compute` entry per attempt when it releases the attempt's node, named `<stage>.<attempt>.compute`: the offer's price per hour, recorded on the attempt when its node started, times the time from the attempt's start to the release, as an `estimated` figure from `price x uptime`. `distillery status` shows the total. The planner and the ledger compute costs with the same function, `cost_usd`. Budget enforcement, the allocations and the reserve above come later.
 
 ### Calibration store
 

@@ -109,6 +109,7 @@ def test_run_starts_after_confirmation_and_blocks_a_second_run(
     assert status.exit_code == 0
     assert status.output.splitlines()[0] == f"run {run_id} (active)"
     assert status.output.splitlines()[2].split() == ["first", "pending", "0"]
+    assert status.output.splitlines()[-1] == "spent $0 on ended attempts"
 
     second = invoke("run", "--yes", str(run_file))
     assert second.exit_code == 1
@@ -127,7 +128,7 @@ def test_stop_and_resume(invoke: Invoke, run_file: Path) -> None:
 def test_resume_without_an_active_run_needs_an_id(invoke: Invoke) -> None:
     result = invoke("resume")
     assert result.exit_code == 1
-    assert "no run is active; pass its id" in result.output
+    assert "no run is active; pass a run id" in result.output
 
 
 def test_unknown_run_is_reported(invoke: Invoke) -> None:

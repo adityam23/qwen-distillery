@@ -113,4 +113,4 @@ def _running_node(view: RunView, stage: StageName) -> NodeHandle | None:
     attempt = state.current_attempt
     if state.status is not StageStatus.RUNNING or attempt is None:
         return None
-    return attempt.node
+    return None if attempt.node is None else attempt.node.handle

@@ -47,6 +47,6 @@ def _is_owned(node: NodeHandle, state: RunState | None) -> bool:
     return (
         attempt is not None
         and attempt.attempt_id == node.tags.attempt_id
-        and attempt.ended_at is None
-        and (attempt.node is None or attempt.node.node_id == node.node_id)
+        and attempt.ended is None
+        and (attempt.node is None or attempt.node.handle.node_id == node.node_id)
     )

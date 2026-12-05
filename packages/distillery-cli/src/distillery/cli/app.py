@@ -94,7 +94,9 @@ def status(ctx: typer.Context, run_id: RunIdArg = None) -> None:
     """Show the stages of a run."""
     with _user_errors():
         services = _services(ctx)
-        typer.echo(status_table(services.runs.view(_run_id(services, run_id))))
+        target = _run_id(services, run_id)
+        typer.echo(status_table(services.runs.view(target)))
+        typer.echo(f"spent ${services.runs.spent(target)} on ended attempts")
 
 
 @app.command()
@@ -112,7 +114,7 @@ def resume(ctx: typer.Context, run_id: RunIdArg = None) -> None:
     """Continue a stopped, stalled or preempted run from its latest checkpoints."""
     with _user_errors():
         services = _services(ctx)
-        target = _run_id(services, run_id, include_settled=True)
+        target = _run_id(services, run_id)
         services.runs.resume(target)
         typer.echo(f"resumed run {target}")
 
@@ -194,13 +196,12 @@ def _start(services: Services, plan: Plan, *, yes: bool) -> Plan:
     return plan
 
 
-def _run_id(services: Services, given: str | None, *, include_settled: bool = False) -> RunId:
+def _run_id(services: Services, given: str | None) -> RunId:
     if given is not None:
         return RunId(given)
     active = services.runs.active_run()
     if active is None:
-        hint = "; pass its id" if include_settled else ""
-        raise RunNotFoundError(f"no run is active{hint}")
+        raise RunNotFoundError("no run is active; pass a run id")
     return active
 
 

@@ -1,5 +1,6 @@
 import time
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -73,7 +74,7 @@ class _Env:
         attempt = self.repo.state().stage(stage).current_attempt
         assert attempt is not None
         assert attempt.node is not None
-        return attempt.node
+        return attempt.node.handle
 
     def run_stage(self, stage: StageName) -> None:
         self.watcher.check_once()
@@ -92,14 +93,19 @@ def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
 
     env.run_stage(FIRST)
     assert env.repo.state().stage(SECOND).status is StageStatus.PENDING
+    env.clock.advance(timedelta(minutes=30))
     env.run_stage(SECOND)  # releases the first node, which frees the only offer
     first = env.repo.state().stage(FIRST).attempts[0]
     assert first.node_released
+    (booked,) = env.repo.ledger.read()
+    assert (booked.stage, booked.attempt_id) == (FIRST, first.attempt_id)
+    assert booked.amount_usd == Decimal("0.05")  # half an hour at 0.10/h
 
     env.watcher.check_once()
     state = env.repo.state()
     assert all(s.status is StageStatus.SUCCEEDED for s in state.stages.values())
     assert all(a.node_released for s in state.stages.values() for a in s.attempts)
+    assert [e.stage for e in env.repo.ledger.read()] == [FIRST, SECOND]
     assert env.backend.nodes() == []
     assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_SUCCEEDED]
     assert ActiveRuns(env.store).list() == []

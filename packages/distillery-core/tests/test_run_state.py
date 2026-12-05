@@ -19,6 +19,7 @@ from distillery.core.run import (
     ActiveRuns,
     AppendLog,
     Attempt,
+    AttemptNode,
     CostBasis,
     CostCategory,
     LedgerEntry,
@@ -32,6 +33,7 @@ from distillery.core.run import (
     StaleAttemptError,
     StateConflictError,
     UnknownStageError,
+    cost_usd,
     total_usd,
 )
 from distillery.core.run.layout import RunLayout
@@ -221,25 +223,36 @@ def test_an_event_its_writer_did_not_write_is_written_by_the_next_reader_or_writ
     layout = RunLayout(plan.run_id)
     repo.create(plan)
     store.delete(layout.event(0))  # as if the writer crashed after writing the state
-    repo.update(lambda s: s.stall(FIRST, reason="no offer"))
+    RunRepository(store, plan.run_id).update(lambda s: s.stall(FIRST, reason="no offer"))
     store.delete(layout.event(1))
-    assert [e.name for e in repo.events()] == ["run_started", "stage_stalled"]
+    reader = RunRepository(store, plan.run_id)
+    assert [e.name for e in reader.events()] == ["run_started", "stage_stalled"]
 
 
-def test_ledger_entries_add_up(repo: RunRepository, clock: ManualClock) -> None:
-    for amount in ("0.10", "0.25"):
-        repo.ledger.append(
-            LedgerEntry(
-                time=clock(),
-                stage=FIRST,
-                attempt_id=AttemptId("a1"),
-                category=CostCategory.COMPUTE,
-                amount_usd=Decimal(amount),
-                basis=CostBasis.ESTIMATED,
-                source="price x uptime",
-            )
-        )
+def _compute(clock: ManualClock, amount: str) -> LedgerEntry:
+    return LedgerEntry(
+        time=clock(),
+        stage=FIRST,
+        attempt_id=AttemptId("a1"),
+        category=CostCategory.COMPUTE,
+        amount_usd=Decimal(amount),
+        basis=CostBasis.ESTIMATED,
+        source="price x uptime",
+    )
+
+
+def test_ledger_entries_add_up_and_each_name_is_written_once(
+    repo: RunRepository, clock: ManualClock
+) -> None:
+    assert repo.ledger.append("b", _compute(clock, "0.25"))
+    assert repo.ledger.append("a", _compute(clock, "0.10"))
+    assert not repo.ledger.append("a", _compute(clock, "9"))
+    assert [e.amount_usd for e in repo.ledger.read()] == [Decimal("0.10"), Decimal("0.25")]
     assert total_usd(repo.ledger.read()) == Decimal("0.35")
+
+
+def test_cost_is_price_times_duration_to_a_hundredth_of_a_cent() -> None:
+    assert cost_usd(Decimal("0.34"), timedelta(minutes=10)) == Decimal("0.0567")
 
 
 @pytest.mark.parametrize(
@@ -261,7 +274,7 @@ def test_event_fields_must_match_type(kwargs: dict[str, object], message: str) -
 
 def test_append_log_needs_a_folder_prefix(store: InMemoryStore) -> None:
     with pytest.raises(ValueError, match="must end"):
-        AppendLog(store, "no-folder", RunEvent, ManualClock())
+        AppendLog(store, "no-folder", RunEvent)
 
 
 def test_stage_lifecycle_methods(plan: Plan) -> None:
@@ -288,7 +301,8 @@ def test_stage_lifecycle_methods(plan: Plan) -> None:
         retracted.stall(FIRST, reason="waited too long").stage(FIRST).status is StageStatus.STALLED
     )
 
-    node = NodeHandle(backend="fake", node_id="n1", tags=node_tags(plan.run_id, FIRST, a1))
+    handle = NodeHandle(backend="fake", node_id="n1", tags=node_tags(plan.run_id, FIRST, a1))
+    node = AttemptNode(handle=handle, price_per_hour=Decimal("0.10"))
     with_node = started.with_node(FIRST, attempt_id=a1, node=node)
     assert with_node.stage(FIRST).attempts[0].node == node
     with pytest.raises(StaleAttemptError):

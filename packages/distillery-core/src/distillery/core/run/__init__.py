@@ -4,7 +4,7 @@ from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.files import FileEntry
-from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, total_usd
+from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, cost_usd, total_usd
 from distillery.core.run.log import AppendLog
 from distillery.core.run.orphans import find_orphans, terminate_orphans
 from distillery.core.run.plan import Plan, StageGraph, StagePlacement, StageSpec
@@ -17,6 +17,7 @@ from distillery.core.run.repository import (
 from distillery.core.run.stage_key import semantic_params, stage_key
 from distillery.core.run.state import (
     Attempt,
+    AttemptNode,
     NothingToResumeError,
     RunState,
     StageState,
@@ -30,6 +31,7 @@ __all__ = [
     "ArtifactCache",
     "ArtifactManifest",
     "Attempt",
+    "AttemptNode",
     "Checkpoints",
     "CostBasis",
     "CostCategory",
@@ -48,6 +50,7 @@ __all__ = [
     "StaleAttemptError",
     "StateConflictError",
     "UnknownStageError",
+    "cost_usd",
     "find_orphans",
     "semantic_params",
     "stage_key",

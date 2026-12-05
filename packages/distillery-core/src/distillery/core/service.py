@@ -4,13 +4,15 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 
 from distillery.core.api.backend import Backend, NodeHandle
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import RunId
 from distillery.core.api.store import ArtifactStore
-from distillery.core.planner import PlannerSettings, make_plan
+from distillery.core.planner import make_plan
 from distillery.core.run.active import ActiveRuns
+from distillery.core.run.ledger import total_usd
 from distillery.core.run.orphans import terminate_orphans
 from distillery.core.run.plan import Plan, StageGraph
 from distillery.core.run.repository import RunRepository
@@ -36,13 +38,11 @@ class RunService:
         backend: Backend,
         *,
         programs: StagePrograms,
-        planner: PlannerSettings | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._store = store
         self._backend = backend
         self._programs = programs
-        self._planner = planner
         self._clock = clock
         self._active = ActiveRuns(store)
 
@@ -55,7 +55,6 @@ class RunService:
             image=image,
             backend=self._backend,
             programs=self._programs,
-            settings=self._planner,
             clock=self._clock,
         )
 
@@ -80,8 +79,11 @@ class RunService:
         return state
 
     def view(self, run_id: RunId) -> RunView:
-        repo = self._repo(run_id)
-        return RunView(plan=repo.plan(), state=repo.state(), active=run_id in self._active.list())
+        return self._view(self._repo(run_id))
+
+    def spent(self, run_id: RunId) -> Decimal:
+        """What the run's ended attempts cost, from its ledger. Running attempts are not in it."""
+        return total_usd(self._repo(run_id).ledger.read())
 
     def wait(
         self,
@@ -96,9 +98,10 @@ class RunService:
         ``on_poll`` sees the view of every poll that leaves the run going; ``selftest --local``
         drives its in-process watcher with it.
         """
+        repo = self._repo(run_id)
         last: RunState | None = None
         while True:
-            view = self.view(run_id)
+            view = self._view(repo)
             if view.state != last:
                 on_change(view)
                 last = view.state
@@ -119,6 +122,11 @@ class RunService:
         others = [r for r in self._active.list() if r != run_id]
         if others:
             raise AnotherRunActiveError(f"run {others[0]} is still active")
+
+    def _view(self, repo: RunRepository) -> RunView:
+        return RunView(
+            plan=repo.plan(), state=repo.state(), active=self._active.contains(repo.run_id)
+        )
 
     def _repo(self, run_id: RunId) -> RunRepository:
         return RunRepository(self._store, run_id, clock=self._clock)

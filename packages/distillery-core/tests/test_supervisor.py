@@ -133,7 +133,7 @@ def test_successful_attempt_commits_outputs_and_records_each_status(
     attempt = stage.current_attempt
     assert attempt is not None
     assert attempt.outcome is StageStatus.SUCCEEDED
-    assert attempt.ended_at is not None
+    assert attempt.ended is not None
     assert _statuses(repo, FIRST) == [
         StageStatus.PROVISIONING,
         StageStatus.BOOTSTRAPPING,
