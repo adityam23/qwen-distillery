@@ -67,7 +67,7 @@ def test_a_run_event_without_a_message_names_itself(ntfy: FakeNtfy) -> None:
 @pytest.mark.parametrize(
     ("status", "priority"),
     [
-        (StageStatus.STOPPED_BUDGET, 4),
+        (StageStatus.FAILED, 4),
         (StageStatus.STALLED, 4),
         (StageStatus.PREEMPTED, 3),
         (StageStatus.RUNNING, 2),

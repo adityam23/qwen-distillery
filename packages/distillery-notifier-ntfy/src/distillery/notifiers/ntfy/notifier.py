@@ -30,8 +30,6 @@ _URGENT: Final = frozenset(
         EventType.RUN_FAILED,
         StageStatus.FAILED,
         StageStatus.STALLED,
-        StageStatus.STOPPED_BUDGET,
-        StageStatus.STOPPED_DEGRADED,
     )
 )
 _NOTABLE: Final = frozenset(
@@ -39,7 +37,6 @@ _NOTABLE: Final = frozenset(
     for of in (
         EventType.RUN_SUCCEEDED,
         EventType.RUN_STOPPED,
-        EventType.STAGE_SHORTENED,
         StageStatus.PREEMPTED,
     )
 )

@@ -15,7 +15,7 @@ A run is made of steps with very different needs: teacher generation is API-boun
 - **`Plan`**: produced by the Planner from a `RunSpec`. Contains the `StageGraph`, a `Placement` per stage, a per-stage budget allocation and the cost estimate (ADR-0011). The user confirms a plan before anything is billed.
 - **`StageGraph`**: a directed acyclic graph of `Stage`s. v1 graphs are linear, but the model is a DAG so that later stages (e.g. parallel evals) need no redesign.
 - **`Stage`**: `kind`, `params`, input `ArtifactRef`s (by edge), declared output artifact types, and a `stage_key`.
-- **`StageKind`**: `generate`, `filter`, `train_sft`, `eval`, `export` in v1. Reserved for later: `train_rl`, `distill_onpolicy`, `transform`, `sweep`.
+- **`StageKind`**: `generate`, `filter`, `train_sft`, `eval`, `export` in v1. Reserved for later: `train_rl`, `distill_onpolicy`, `transform`, `sweep`. The code holds only the kinds that have a program: M1 has `noop`, and each v1 kind is added with the program that runs it.
 - **`Placement`**: backend, resource request (GPU type and count, CPU, memory, disk), interruptible or on-demand, a ranked list of fallback offers, and a placement group.
 - **`Artifact`**: an immutable, typed output with a content hash and a manifest. Types: `PromptSet`, `GenerationSet`, `DecontaminatedDataset`, `Checkpoint`, `Adapter`, `MergedModel`, `EvalReport`. Every manifest carries lineage (producing stage key, input artifact hashes) and the union of input licenses (ADR-0014).
 - **`StageAttempt`**: one execution of a stage on one node. A stage may have several attempts (preemption, failure, resume).
@@ -44,7 +44,7 @@ The **ArtifactStore is the authoritative store of run state**; MLflow mirrors it
 
 A marker `active/<run_id>` lists each run the watcher looks after. Every store key is built in one module, `distillery.core.run.layout`, so the layout changes only there.
 
-Stage statuses: `pending → provisioning → running → (checkpointing) → finalizing → succeeded`, with terminal alternatives `failed`, `stopped:budget`, `stopped:degraded`, `stopped:user`, and the non-terminal `preempted` and `stalled`, which are resumable.
+Stage statuses: `pending → provisioning → running → (checkpointing) → finalizing → succeeded`, with terminal alternatives `failed`, `stopped:budget`, `stopped:degraded`, `stopped:user`, and the non-terminal `preempted` and `stalled`, which are resumable. `stopped:budget` and `stopped:degraded` are added to the code with the budget enforcement and eval gates that set them.
 
 ### Placement groups
 

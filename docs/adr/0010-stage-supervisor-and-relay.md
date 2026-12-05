@@ -43,6 +43,8 @@ Responsibilities:
 
 ### Relay protocol
 
+M1 has no `relaying` status: the watcher starts successors (ADR-0028). The status is added with the node-side relay.
+
 When an attempt reaches `relaying`:
 
 1. Read `plan.json` and `state.json`. Find successor stages whose inputs are all `succeeded`.

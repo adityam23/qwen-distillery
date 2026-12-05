@@ -177,7 +177,7 @@ def test_unknown_stage(repo: RunRepository, plan: Plan) -> None:
 
 
 def test_status_groups() -> None:
-    assert StageStatus.RELAYING.is_active
+    assert StageStatus.FINALIZING.is_active
     assert not StageStatus.SUCCEEDED.is_active
     assert StageStatus.PREEMPTED.is_resumable
     assert not StageStatus.FAILED.is_resumable
@@ -258,13 +258,12 @@ def test_cost_is_price_times_duration_to_a_hundredth_of_a_cent() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"type": EventType.STAGE_SHORTENED}, "must name a stage"),
+        (
+            {"type": EventType.STAGE_STATUS_CHANGED, "status": StageStatus.RUNNING},
+            "must name a stage",
+        ),
         ({"type": EventType.RUN_STARTED, "stage": FIRST}, "must not name a stage"),
         ({"type": EventType.STAGE_STATUS_CHANGED, "stage": FIRST}, "carry a status"),
-        (
-            {"type": EventType.STAGE_SHORTENED, "stage": FIRST, "status": StageStatus.RUNNING},
-            "carry a status",
-        ),
     ],
 )
 def test_event_fields_must_match_type(kwargs: dict[str, object], message: str) -> None:

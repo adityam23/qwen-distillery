@@ -16,14 +16,14 @@ _PRECISION: Final = Decimal("0.0001")
 
 
 class CostCategory(StrEnum):
+    """What a cost paid for. Teacher API and storage costs come with the work that books them."""
+
     COMPUTE = "compute"
-    TEACHER_API = "teacher_api"
-    STORAGE = "storage"
-    OTHER = "other"
 
 
 class CostBasis(StrEnum):
-    MEASURED = "measured"
+    """How a figure was arrived at. ``measured`` comes with reading provider billing."""
+
     ESTIMATED = "estimated"
 
 
@@ -31,9 +31,8 @@ class LedgerEntry(ApiModel):
     """One cost entry in ``runs/<run_id>/ledger/``."""
 
     time: datetime
-    stage: StageName | None
-    """``None`` for costs of the run as a whole."""
-    attempt_id: AttemptId | None
+    stage: StageName
+    attempt_id: AttemptId
     category: CostCategory
     amount_usd: Decimal = Field(ge=0)
     basis: CostBasis

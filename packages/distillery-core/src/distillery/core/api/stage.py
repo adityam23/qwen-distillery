@@ -5,20 +5,18 @@ from typing import Final
 
 
 class StageKind(StrEnum):
-    """What a stage does. ``noop`` checks a setup end to end without doing real work."""
+    """What a stage does. ``noop`` checks a setup end to end without doing real work. The
+    kinds of ADR-0004 are added with the programs that run them."""
 
-    GENERATE = "generate"
-    FILTER = "filter"
-    TRAIN_SFT = "train_sft"
-    EVAL = "eval"
-    EXPORT = "export"
     NOOP = "noop"
 
 
 class StageStatus(StrEnum):
     """Status of a stage in ``state.json``.
 
-    ADR-0004's stage statuses plus ADR-0010's ``bootstrapping`` and ``relaying``.
+    ADR-0004's stage statuses plus ADR-0010's ``bootstrapping``. ``relaying``,
+    ``stopped:budget`` and ``stopped:degraded`` come with the relay, budget and eval work that
+    sets them.
     """
 
     PENDING = "pending"
@@ -27,11 +25,8 @@ class StageStatus(StrEnum):
     RUNNING = "running"
     CHECKPOINTING = "checkpointing"
     FINALIZING = "finalizing"
-    RELAYING = "relaying"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
-    STOPPED_BUDGET = "stopped:budget"
-    STOPPED_DEGRADED = "stopped:degraded"
     STOPPED_USER = "stopped:user"
     PREEMPTED = "preempted"
     STALLED = "stalled"
@@ -54,13 +49,10 @@ ACTIVE_STATUSES: Final = frozenset(
         StageStatus.RUNNING,
         StageStatus.CHECKPOINTING,
         StageStatus.FINALIZING,
-        StageStatus.RELAYING,
     }
 )
 _RESUMABLE: Final = frozenset(
     {
-        StageStatus.STOPPED_BUDGET,
-        StageStatus.STOPPED_DEGRADED,
         StageStatus.STOPPED_USER,
         StageStatus.PREEMPTED,
         StageStatus.STALLED,

@@ -12,14 +12,6 @@ def _spec(name: str, *needs: str) -> StageSpec:
     )
 
 
-def test_successors_follow_edges() -> None:
-    graph = StageGraph(stages=(_spec("a"), _spec("b", "a"), _spec("c", "a"), _spec("d", "b")))
-    assert [s.name for s in graph.successors(StageName("a"))] == ["b", "c"]
-    assert graph.successors(StageName("d")) == ()
-    with pytest.raises(KeyError):
-        graph.successors(StageName("zzz"))
-
-
 @pytest.mark.parametrize(
     ("stages", "message"),
     [

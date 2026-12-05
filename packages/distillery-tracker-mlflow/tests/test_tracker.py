@@ -95,7 +95,7 @@ def test_a_restarted_stage_continues_its_run(mlflow: FakeMlflow) -> None:
         (StageStatus.SUCCEEDED, "FINISHED"),
         (StageStatus.FAILED, "FAILED"),
         (StageStatus.STOPPED_USER, "KILLED"),
-        (StageStatus.STOPPED_BUDGET, "KILLED"),
+        (StageStatus.PREEMPTED, "KILLED"),
     ],
 )
 def test_a_stage_run_ends_as_its_attempt(

@@ -121,10 +121,5 @@ def stage_event(status: StageStatus, run_id: RunId = RUN_ID, message: str = "") 
 
 def every_event(run_id: RunId = RUN_ID) -> list[RunEvent]:
     """One event of each name a notifier can be sent."""
-    run_wide = [
-        run_event(t, run_id)
-        for t in EventType
-        if t not in {EventType.STAGE_STATUS_CHANGED, EventType.STAGE_SHORTENED}
-    ]
-    shortened = RunEvent(time=T0, type=EventType.STAGE_SHORTENED, run_id=run_id, stage=FIRST)
-    return [*run_wide, shortened, *(stage_event(s, run_id) for s in StageStatus)]
+    run_wide = [run_event(t, run_id) for t in EventType if t is not EventType.STAGE_STATUS_CHANGED]
+    return [*run_wide, *(stage_event(s, run_id) for s in StageStatus)]
