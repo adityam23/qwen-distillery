@@ -8,6 +8,7 @@ Runpod compute backend: on-demand GPU pods through Runpod's REST API v2 (ADR-002
 backend:
   kind: runpod
   api_key: secret://RUNPOD_API_KEY      # resolved by the secret provider, never written here
+  registry: cm1abc...                   # optional; the registry credential for a private image
   rest_url: https://api.runpod.io/v2    # optional
   timeout_seconds: 30                   # optional; per HTTP request
 ```
@@ -19,6 +20,8 @@ Runpod has retired spot pods, so every offer is an on-demand pod at its list pri
 A pod is named `distillery.<run_id>.<stage>.<attempt_id>`, because the pod create API takes no tags. That name is how `nodes` and `distillery gc` find the pods a run owns; pods with any other name are never touched. Pods get no volume disk, since a stopped pod keeps billing for it; checkpoints live in the artifact store.
 
 A node launch with a maximum lifetime runs its command under `distillery-runpod-lifetime --seconds N -- <command>`. When the command outlives `N` seconds, the guard stops it and deletes its own pod with the pod-scoped `RUNPOD_API_KEY` that Runpod puts in every pod, retrying for about ten minutes. A pod whose watcher is gone therefore stops billing on its own; the watcher sets the lifetime to the stage's estimated duration plus a reserve.
+
+Runpod pulls a public node image without credentials. For a private one, save a pull credential in Runpod once, in the console under Settings → Container Registry Auth or with `runpodctl registry create`. For GHCR, use a token that can only read packages. Then set `registry` to its id. distillery never sees the registry token.
 
 The launch's environment and its secret environment both become the pod's environment variables. Anyone who can read the pod's settings in the Runpod console can read them, so nodes get credentials of their own with the least access they need.
 

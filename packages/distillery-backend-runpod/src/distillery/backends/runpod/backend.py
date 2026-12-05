@@ -59,8 +59,11 @@ class _PodOffer(BaseModel):
 
 
 class RunpodBackend:
-    def __init__(self, rest: RestApi) -> None:
+    def __init__(self, rest: RestApi, *, registry: str | None = None) -> None:
+        """``registry`` is the id of the Runpod registry credential pods pull their image
+        with, if the image is private."""
         self._rest = rest
+        self._registry = registry
 
     @property
     def name(self) -> str:
@@ -112,6 +115,7 @@ class RunpodBackend:
                 min_vcpus_per_gpu=spec.min_vcpus_per_gpu,
                 min_ram_gb_per_gpu=spec.min_ram_gb_per_gpu,
                 disk_gb=spec.disk_gb,
+                registry=self._registry,
             )
         )
         return NodeHandle(backend=NAME, node_id=pod.id, tags=launch.tags)
@@ -136,7 +140,7 @@ class RunpodBackend:
 
 def create(settings: RunpodSettings) -> RunpodBackend:
     """The backend with its HTTP client, as built by the ``runpod`` entry point."""
-    return RunpodBackend(RestApi.connect(settings))
+    return RunpodBackend(RestApi.connect(settings), registry=settings.registry)
 
 
 def _with_lifetime(launch: NodeLaunch) -> tuple[str, ...]:

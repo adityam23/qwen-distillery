@@ -14,5 +14,8 @@ class RunpodSettings(BaseModel):
 
     api_key: SecretStr
     """A reference such as ``secret://RUNPOD_API_KEY``, resolved by the core (ADR-0006)."""
+    registry: str | None = None
+    """The id of the Runpod registry credential pods pull a private node image with. ``None``
+    means the image is public."""
     rest_url: str = "https://api.runpod.io/v2"
     timeout_seconds: float = Field(default=30, gt=0)

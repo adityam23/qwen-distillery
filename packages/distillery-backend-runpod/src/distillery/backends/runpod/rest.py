@@ -119,6 +119,8 @@ class PodSpec(BaseModel):
     min_vcpus_per_gpu: int
     min_ram_gb_per_gpu: int
     disk_gb: int
+    registry: str | None = None
+    """The id of the registry credential to pull ``image`` with, if it is private."""
 
 
 class RestApi:
@@ -169,6 +171,8 @@ class RestApi:
             "disk": spec.disk_gb,
             "startSsh": False,
         }
+        if spec.registry is not None:
+            body["registry"] = spec.registry
         response = self._client.post("/pods", json=body)
         if response.status_code in _UNPLACEABLE:
             raise NoCapacityError(f"{spec.gpu_type} in {spec.cloud.value}: {_detail(response)}")
