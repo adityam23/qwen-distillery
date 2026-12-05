@@ -7,12 +7,16 @@ from pydantic import ValidationError
 from distillery.core.api import (
     AttemptId,
     EventType,
+    NodeHandle,
+    NodeTags,
     RunEvent,
     RunId,
+    StageKey,
     StageName,
     StageStatus,
 )
 from distillery.core.run import (
+    ActiveRuns,
     AppendLog,
     Attempt,
     CostBasis,
@@ -24,6 +28,7 @@ from distillery.core.run import (
     RunRepository,
     RunState,
     StageState,
+    StaleAttemptError,
     StateConflictError,
     UnknownStageError,
     total_usd,
@@ -216,3 +221,52 @@ def test_event_fields_must_match_type(kwargs: dict[str, object], message: str) -
 def test_append_log_needs_a_folder_prefix(store: InMemoryStore) -> None:
     with pytest.raises(ValueError, match="must end"):
         AppendLog(store, "runs/r1/events", RunEvent, ManualClock())
+
+
+def test_stage_lifecycle_methods(plan: Plan) -> None:
+    key, a1 = StageKey("k"), AttemptId("a1")
+    state = RunState.for_plan(plan)
+    waiting = state.note_waiting(FIRST, now=T0)
+    assert waiting.stage(FIRST).waiting_since == T0
+    assert waiting.note_waiting(FIRST, now=T0 + timedelta(1)) is waiting
+
+    started = waiting.start_attempt(FIRST, attempt_id=a1, stage_key=key, now=T0)
+    first = started.stage(FIRST)
+    assert (first.status, first.stage_key, first.waiting_since) == (
+        StageStatus.PROVISIONING,
+        key,
+        None,
+    )
+    with pytest.raises(StaleAttemptError):
+        started.start_attempt(FIRST, attempt_id=AttemptId("a2"), stage_key=key, now=T0)
+
+    retracted = started.retract_attempt(FIRST, attempt_id=a1, now=T0)
+    assert retracted.stage(FIRST).status is StageStatus.PENDING
+    assert retracted.stage(FIRST).attempts[0].outcome is StageStatus.STALLED
+    assert retracted.stall(FIRST).stage(FIRST).status is StageStatus.STALLED
+
+    node = NodeHandle(
+        backend="fake", node_id="n1", tags=NodeTags(run_id=plan.run_id, stage=FIRST, attempt_id=a1)
+    )
+    with_node = started.with_node(FIRST, attempt_id=a1, node=node)
+    assert with_node.stage(FIRST).attempts[0].node == node
+    with pytest.raises(StaleAttemptError):
+        with_node.retract_attempt(FIRST, attempt_id=a1, now=T0)
+    with pytest.raises(StaleAttemptError):
+        with_node.with_node(FIRST, attempt_id=AttemptId("other"), node=node)
+    released = with_node.release_node(FIRST, attempt_id=a1)
+    assert released.stage(FIRST).attempts[0].node_released
+
+    cached = state.complete_from_cache(FIRST, stage_key=key)
+    assert (cached.stage(FIRST).status, cached.stage(FIRST).stage_key) == (
+        StageStatus.SUCCEEDED,
+        key,
+    )
+
+
+def test_create_marks_the_run_active(store: InMemoryStore, plan: Plan) -> None:
+    RunRepository(store, plan.run_id).create(plan)
+    active = ActiveRuns(store)
+    assert active.list() == [plan.run_id]
+    active.remove(plan.run_id)
+    assert active.list() == []

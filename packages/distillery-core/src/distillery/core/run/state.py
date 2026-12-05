@@ -30,6 +30,8 @@ class Attempt(ApiModel):
     ended_at: datetime | None = None
     outcome: StageStatus | None = None
     """How the attempt ended, set together with ``ended_at``."""
+    node_released: bool = False
+    """The node was terminated after the attempt ended."""
 
 
 class StageState(ApiModel):
@@ -37,6 +39,8 @@ class StageState(ApiModel):
     stage_key: StageKey | None = None
     """The stage's cache key, recorded once its inputs exist."""
     attempts: tuple[Attempt, ...] = ()
+    waiting_since: datetime | None = None
+    """When the stage first found no capacity while ``pending``; cleared once it starts."""
 
     @property
     def current_attempt(self) -> Attempt | None:
@@ -92,4 +96,104 @@ class RunState(ApiModel):
             current.model_copy(
                 update={"status": to, "attempts": (*current.attempts[:-1], attempt)}
             ),
+        )
+
+    def start_attempt(
+        self, stage: StageName, *, attempt_id: AttemptId, stage_key: StageKey, now: datetime
+    ) -> "RunState":
+        """Move a ``pending`` stage to ``provisioning`` with a new attempt.
+
+        This conditional write is what makes one actor, and only one, start the stage.
+        """
+        current = self._expect_pending(stage)
+        attempt = Attempt(attempt_id=attempt_id, started_at=now)
+        return self.with_stage(
+            stage,
+            current.model_copy(
+                update={
+                    "status": StageStatus.PROVISIONING,
+                    "stage_key": stage_key,
+                    "attempts": (*current.attempts, attempt),
+                    "waiting_since": None,
+                }
+            ),
+        )
+
+    def complete_from_cache(self, stage: StageName, *, stage_key: StageKey) -> "RunState":
+        """Mark a ``pending`` stage ``succeeded`` because its outputs are already cached."""
+        current = self._expect_pending(stage)
+        return self.with_stage(
+            stage,
+            current.model_copy(update={"status": StageStatus.SUCCEEDED, "stage_key": stage_key}),
+        )
+
+    def retract_attempt(
+        self, stage: StageName, *, attempt_id: AttemptId, now: datetime
+    ) -> "RunState":
+        """Put a ``provisioning`` stage back to ``pending`` because no node could be had.
+
+        The attempt ends as ``stalled``; the stage records since when it has been waiting.
+        """
+        current = self.stage(stage)
+        attempt = current.current_attempt
+        if (
+            attempt is None
+            or attempt.attempt_id != attempt_id
+            or current.status is not StageStatus.PROVISIONING
+            or attempt.node is not None
+        ):
+            raise StaleAttemptError(f"{stage}/{attempt_id} is not provisioning without a node")
+        ended = attempt.model_copy(update={"ended_at": now, "outcome": StageStatus.STALLED})
+        return self.with_stage(
+            stage,
+            current.model_copy(
+                update={
+                    "status": StageStatus.PENDING,
+                    "attempts": (*current.attempts[:-1], ended),
+                    "waiting_since": current.waiting_since or now,
+                }
+            ),
+        )
+
+    def note_waiting(self, stage: StageName, *, now: datetime) -> "RunState":
+        """Record that a ``pending`` stage found no capacity, if not recorded already."""
+        current = self._expect_pending(stage)
+        if current.waiting_since is not None:
+            return self
+        return self.with_stage(stage, current.model_copy(update={"waiting_since": now}))
+
+    def stall(self, stage: StageName) -> "RunState":
+        """Mark a ``pending`` stage ``stalled``: it waited too long for capacity."""
+        current = self._expect_pending(stage)
+        return self.with_stage(stage, current.model_copy(update={"status": StageStatus.STALLED}))
+
+    def with_node(self, stage: StageName, *, attempt_id: AttemptId, node: NodeHandle) -> "RunState":
+        """Record the node of the stage's current attempt."""
+        return self._replace_attempt(stage, attempt_id, current_only=True, node=node)
+
+    def release_node(self, stage: StageName, *, attempt_id: AttemptId) -> "RunState":
+        """Record that the node of an ended attempt was terminated."""
+        return self._replace_attempt(stage, attempt_id, current_only=False, node_released=True)
+
+    def _expect_pending(self, stage: StageName) -> StageState:
+        current = self.stage(stage)
+        if current.status is not StageStatus.PENDING:
+            raise StaleAttemptError(f"{stage} is {current.status}, not pending")
+        return current
+
+    def _replace_attempt(
+        self, stage: StageName, attempt_id: AttemptId, *, current_only: bool, **update: object
+    ) -> "RunState":
+        current = self.stage(stage)
+        attempts = list(current.attempts)
+        for index, attempt in enumerate(attempts):
+            if attempt.attempt_id == attempt_id and (
+                not current_only or index == len(attempts) - 1
+            ):
+                attempts[index] = attempt.model_copy(update=update)
+                return self.with_stage(
+                    stage, current.model_copy(update={"attempts": tuple(attempts)})
+                )
+        raise StaleAttemptError(
+            f"{stage}/{attempt_id} is not {'the current' if current_only else 'an'} attempt"
         )

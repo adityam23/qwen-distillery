@@ -1,5 +1,6 @@
 """Run state in the ArtifactStore: plan, state, events and cost ledger (ADR-0004)."""
 
+from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.files import FileEntry
@@ -23,6 +24,7 @@ from distillery.core.run.state import (
 )
 
 __all__ = [
+    "ActiveRuns",
     "AppendLog",
     "ArtifactCache",
     "ArtifactManifest",

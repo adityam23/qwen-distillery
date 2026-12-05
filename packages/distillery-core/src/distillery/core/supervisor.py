@@ -54,6 +54,19 @@ class SupervisorSettings:
     attempt fails."""
 
 
+def supervisor_command(tags: NodeTags) -> tuple[str, ...]:
+    """The command a node runs to supervise the attempt ``tags`` names."""
+    return (
+        "distillery-supervisor",
+        "--run",
+        tags.run_id,
+        "--stage",
+        tags.stage,
+        "--attempt",
+        tags.attempt_id,
+    )
+
+
 class _InputMissingError(Exception):
     pass
 
