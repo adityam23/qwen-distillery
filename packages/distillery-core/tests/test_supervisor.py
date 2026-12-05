@@ -1,0 +1,249 @@
+import asyncio
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel
+
+from distillery.core.api import (
+    AttemptId,
+    EventType,
+    NodeTags,
+    RunId,
+    StageKey,
+    StageKind,
+    StageName,
+    StageStatus,
+)
+from distillery.core.run import (
+    ArtifactCache,
+    Attempt,
+    Checkpoints,
+    Plan,
+    RunRepository,
+    RunState,
+    StageGraph,
+    StageSpec,
+    StageState,
+    StaleAttemptError,
+)
+from distillery.core.stages import StageProgram
+from distillery.core.supervisor import Supervisor, SupervisorSettings
+from distillery.core.testing import InMemoryStore
+
+RUN, FIRST, SECOND = RunId("r1"), StageName("first"), StageName("second")
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+FAST = SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20), max_crash_retries=1)
+
+
+def _plan(**first_params: float) -> Plan:
+    return Plan(
+        run_id=RUN,
+        created_at=T0,
+        graph=StageGraph(
+            stages=(
+                StageSpec(name=FIRST, kind=StageKind.NOOP, params={"steps": 3, **first_params}),
+                StageSpec(name=SECOND, kind=StageKind.NOOP, params={"steps": 2}, needs=(FIRST,)),
+            )
+        ),
+    )
+
+
+def _provisioning(
+    stage: StageName, attempt: str, key: str | None
+) -> Callable[[RunState], RunState]:
+    def change(state: RunState) -> RunState:
+        previous = state.stage(stage).attempts
+        return state.with_stage(
+            stage,
+            StageState(
+                status=StageStatus.PROVISIONING,
+                stage_key=StageKey(key) if key else None,
+                attempts=(*previous, Attempt(attempt_id=AttemptId(attempt), started_at=T0)),
+            ),
+        )
+
+    return change
+
+
+def _supervisor(
+    store: InMemoryStore,
+    tmp_path: Path,
+    stage: StageName = FIRST,
+    attempt: str = "a1",
+    programs: dict[StageKind, StageProgram] | None = None,
+) -> Supervisor:
+    tags = NodeTags(run_id=RUN, stage=stage, attempt_id=AttemptId(attempt))
+    return Supervisor(store, tags, tmp_path / attempt, programs=programs, settings=FAST)
+
+
+@pytest.fixture
+def store() -> InMemoryStore:
+    return InMemoryStore()
+
+
+@pytest.fixture
+def repo(store: InMemoryStore) -> RunRepository:
+    return RunRepository(store, RUN)
+
+
+async def _until_running(repo: RunRepository) -> None:
+    while repo.state().stage(FIRST).status is not StageStatus.RUNNING:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+
+
+def _statuses(repo: RunRepository, stage: StageName) -> list[StageStatus | None]:
+    return [e.status for e in repo.events.read() if e.stage == stage]
+
+
+def test_successful_attempt_commits_outputs_and_records_each_status(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    assert asyncio.run(_supervisor(store, tmp_path).run()) is StageStatus.SUCCEEDED
+
+    stage = repo.state().stage(FIRST)
+    assert stage.status is StageStatus.SUCCEEDED
+    attempt = stage.current_attempt
+    assert attempt is not None
+    assert attempt.outcome is StageStatus.SUCCEEDED
+    assert attempt.ended_at is not None
+    assert _statuses(repo, FIRST) == [
+        StageStatus.BOOTSTRAPPING,
+        StageStatus.RUNNING,
+        StageStatus.FINALIZING,
+        StageStatus.SUCCEEDED,
+    ]
+    assert all(e.type is EventType.STAGE_STATUS_CHANGED for e in repo.events.read())
+    lease = repo.read_lease(FIRST)
+    assert lease is not None
+    assert lease[0].attempt_id == "a1"
+    manifest = ArtifactCache(store).get(StageKey("k1"))
+    assert manifest is not None
+    assert [f.path for f in manifest.files] == ["output.json"]
+
+
+def test_next_stage_receives_its_inputs(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    asyncio.run(_supervisor(store, tmp_path).run())
+    repo.update(_provisioning(SECOND, "b1", "k2"))
+    assert asyncio.run(_supervisor(store, tmp_path, SECOND, "b1").run()) is StageStatus.SUCCEEDED
+
+    cache = ArtifactCache(store)
+    first, second = cache.get(StageKey("k1")), cache.get(StageKey("k2"))
+    assert first is not None
+    assert second is not None
+    assert second.input_hashes == (first.content_hash,)
+    cache.download(second, tmp_path / "got")
+    assert '"inputs": ["first"]' in (tmp_path / "got" / "output.json").read_text()
+
+
+def test_user_stop_checkpoints_and_a_new_attempt_resumes(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(steps=50, checkpoint_every=1000, step_seconds=0.02))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+
+    async def stop_while_running() -> StageStatus:
+        task = asyncio.create_task(_supervisor(store, tmp_path).run())
+        await _until_running(repo)
+        repo.update(lambda s: s.model_copy(update={"stop_requested": True}))
+        return await task
+
+    assert asyncio.run(stop_while_running()) is StageStatus.STOPPED_USER
+    assert StageStatus.CHECKPOINTING in _statuses(repo, FIRST)
+    step = Checkpoints(store, RUN, FIRST).latest()
+    assert step is not None
+    assert 0 < step < 50
+
+    repo.update(lambda s: s.model_copy(update={"stop_requested": False}))
+    repo.update(_provisioning(FIRST, "a2", "k1"))
+    supervisor = _supervisor(store, tmp_path, attempt="a2")
+    assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
+    assert supervisor.last_progress is not None
+    assert supervisor.last_progress.step == 50
+    assert [a.outcome for a in repo.state().stage(FIRST).attempts] == [
+        StageStatus.STOPPED_USER,
+        StageStatus.SUCCEEDED,
+    ]
+
+
+class _CrashingProgram:
+    kind = StageKind.NOOP
+    implementation_version = "1"
+    params_model: type[BaseModel] = BaseModel
+
+    def __init__(self) -> None:
+        self.starts = 0
+
+    def command(self, context_file: Path) -> list[str]:
+        self.starts += 1
+        script = "print('not json'); raise SystemExit(3)"
+        return [sys.executable, "-c", script, str(context_file)]
+
+
+def test_crashes_are_retried_then_fail(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram()
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+    assert asyncio.run(supervisor.run()) is StageStatus.FAILED
+    assert program.starts == 2
+    assert repo.state().stage(FIRST).status is StageStatus.FAILED
+
+
+def test_stop_before_the_stage_starts_ends_without_running_it(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    repo.update(lambda s: s.model_copy(update={"stop_requested": True}))
+    supervisor = _supervisor(store, tmp_path)
+    assert asyncio.run(supervisor.run()) is StageStatus.STOPPED_USER
+    assert supervisor.last_progress is None or supervisor.last_progress.step < 3
+
+
+@pytest.mark.parametrize(("stage", "key"), [(SECOND, "k2"), (FIRST, None)])
+def test_missing_input_or_key_fails_without_running(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path, stage: StageName, key: str | None
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(stage, "a1", key))
+    assert asyncio.run(_supervisor(store, tmp_path, stage).run()) is StageStatus.FAILED
+    assert _statuses(repo, stage) == [StageStatus.BOOTSTRAPPING, StageStatus.FAILED]
+
+
+def test_superseded_attempt_gives_up(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    repo.update(_provisioning(FIRST, "a2", "k1"))
+    with pytest.raises(StaleAttemptError):
+        asyncio.run(_supervisor(store, tmp_path, attempt="a1").run())
+
+
+def test_cancelling_the_supervisor_kills_the_stage_like_a_preemption(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(steps=1000, step_seconds=0.02))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+
+    async def preempt_while_running() -> None:
+        task = asyncio.create_task(_supervisor(store, tmp_path).run())
+        await _until_running(repo)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(asyncio.wait_for(preempt_while_running(), timeout=10))
+    assert repo.state().stage(FIRST).status is StageStatus.RUNNING
