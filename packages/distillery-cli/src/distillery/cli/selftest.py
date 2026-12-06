@@ -14,7 +14,6 @@ from pathlib import Path
 from distillery.core.api.backend import NodeHandle
 from distillery.core.api.ids import StageName
 from distillery.core.api.stage import StageStatus
-from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.plan import StageGraph
 from distillery.core.service import RunService, RunView
 from distillery.core.testing.samples import FIRST, gpu_offer, noop_graph
@@ -70,7 +69,6 @@ def _drive(
 ) -> RunView:
     plan = service.plan(selftest_graph(step_seconds=step_seconds), image=LOCAL_IMAGE)
     service.start(plan)
-    checkpoints = Checkpoints(site.store, plan.run_id, FIRST)
     deadline = time.monotonic() + timeout
     pending_loss = lose_node
 
@@ -79,7 +77,7 @@ def _drive(
         nonlocal pending_loss
         if time.monotonic() > deadline:
             raise TimeoutError(f"selftest run {plan.run_id} did not finish in {timeout}s")
-        if pending_loss and checkpoints.latest() is not None:
+        if pending_loss and view.state.stage(FIRST).checkpoint is not None:
             node = _running_node(view, FIRST)
             if node is not None:
                 site.backend.terminate(node)

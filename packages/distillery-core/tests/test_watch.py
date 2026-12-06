@@ -17,26 +17,25 @@ from distillery.core.api import (
     ObjectInfo,
     RunId,
     RunOutcome,
-    StageKey,
     StageName,
     StageStatus,
 )
 from distillery.core.node import NodeEnvironment
 from distillery.core.notify import FilteredNotifier
-from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
+from distillery.core.run import ActiveRuns, Plan, RunRepository
 from distillery.core.run.layout import RunLayout
 from distillery.core.testing import (
     FIRST,
     ONE_GPU,
     SECOND,
     T0,
-    InMemoryStore,
     InProcessSite,
     ManualClock,
     RecordingNotifier,
     RecordingTracker,
     gpu_offer,
     node_launch,
+    start_attempt,
 )
 from distillery.core.watch import WatcherSettings
 
@@ -315,13 +314,11 @@ def test_a_failed_orphan_sweep_is_logged_and_the_runs_go_on(
     assert env.repo.state().stage(FIRST).current_attempt is not None
 
 
-def _wait_for_checkpoint(store: InMemoryStore, run_id: RunId, stage: StageName) -> int:
-    checkpoints = Checkpoints(store, run_id, stage)
+def _wait_for_checkpoint(repo: RunRepository, stage: StageName) -> None:
     deadline = time.monotonic() + 30
-    while (latest := checkpoints.latest()) is None:
+    while repo.state().stage(stage).checkpoint is None:
         assert time.monotonic() < deadline, "no checkpoint was saved"
         time.sleep(0.01)
-    return latest
 
 
 def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
@@ -350,11 +347,11 @@ def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
     env = _Env(tmp_path, slow)
     env.watcher.check_once()
     lost = env.node(FIRST)
-    _wait_for_checkpoint(env.store, slow.run_id, FIRST)
+    _wait_for_checkpoint(env.repo, FIRST)
 
     env.backend.terminate(lost)
     assert isinstance(env.launcher.wait(lost), BaseException)
-    saved = Checkpoints(env.store, slow.run_id, FIRST).latest()
+    saved = env.repo.state().stage(FIRST).checkpoint
     assert saved is not None
     env.clock.advance(SETTINGS.lost_after + timedelta(seconds=1))
     env.watcher.check_once()
@@ -365,7 +362,9 @@ def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
     assert env.backend.status(lost) is NodeStatus.TERMINATED
     retry = env.node(FIRST)
     assert env.launcher.wait(retry) is StageStatus.SUCCEEDED
-    resumed_from = f"{RunLayout(slow.run_id).checkpoint(FIRST, saved)}state.json"
+    resumed_from = (
+        f"{RunLayout(slow.run_id).checkpoint(FIRST, saved.attempt_id, saved.step)}state.json"
+    )
     assert ("get", resumed_from) in env.store.requests
 
 
@@ -413,11 +412,7 @@ def test_an_old_attempt_lease_does_not_speak_for_the_current_one(
 
 def test_a_claim_without_a_node_is_requeued(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan, stock=0)
-    env.repo.update(
-        lambda s: s.start_attempt(
-            FIRST, attempt_id=AttemptId("a1"), stage_key=StageKey("k"), now=T0
-        )
-    )
+    start_attempt(env.repo, FIRST, "a1")
     env.clock.advance(SETTINGS.boot_timeout + timedelta(seconds=1))
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)

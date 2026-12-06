@@ -19,8 +19,7 @@ def test_every_key_of_the_layout() -> None:
         run.ledger,
         run.notified,
         run.lease(stage, AttemptId("a1")),
-        run.checkpoint(stage, 4),
-        run.latest_checkpoint(stage),
+        run.checkpoint(stage, AttemptId("a1"), 4),
     ] == [
         "active/r1",
         "cache/k.json",
@@ -31,8 +30,7 @@ def test_every_key_of_the_layout() -> None:
         "runs/r1/ledger/",
         "runs/r1/notified.json",
         "runs/r1/leases/first/a1",
-        "runs/r1/stages/first/checkpoints/000000000004/",
-        "runs/r1/stages/first/checkpoints/latest.json",
+        "runs/r1/stages/first/checkpoints/a1/000000000004/",
     ]
 
 

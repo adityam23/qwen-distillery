@@ -72,9 +72,6 @@ class RunLayout:
     def checkpoints(self, stage: StageName) -> str:
         return f"{self.root}stages/{stage}/checkpoints/"
 
-    def checkpoint(self, stage: StageName, step: int) -> str:
-        return f"{self.checkpoints(stage)}{step:012d}/"
-
-    def latest_checkpoint(self, stage: StageName) -> str:
-        """Points at the stage's latest checkpoint."""
-        return f"{self.checkpoints(stage)}latest.json"
+    def checkpoint(self, stage: StageName, attempt_id: AttemptId, step: int) -> str:
+        """One checkpoint, under the attempt that uploaded it, so attempts never share files."""
+        return f"{self.checkpoints(stage)}{attempt_id}/{step:012d}/"

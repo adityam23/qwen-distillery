@@ -1,60 +1,70 @@
 """A stage's checkpoints in the store (ADR-0012).
 
-Each checkpoint is uploaded to its own prefix (``RunLayout.checkpoint``), then the stage's
-latest-checkpoint pointer is moved to it, then the previous checkpoint is deleted. A new attempt
-of the stage continues from the pointer. Keeping the best checkpoint by eval score comes with
-eval.
+Each checkpoint is uploaded under the attempt that made it (``RunLayout.checkpoint``), then
+recorded as the stage's latest in ``state.json`` by conditional write, then the checkpoint it
+replaced is deleted. A new attempt of the stage continues from the recorded one.
 
-Only the stage's live attempt saves checkpoints, so after its first save a ``Checkpoints`` knows
-the previous checkpoint without reading the pointer.
+Only the stage's live attempt can record a checkpoint, so a node that outlived its attempt
+cannot move the stage back to an older checkpoint, and it never deletes one: it deletes only
+its own upload, which nothing refers to. Keeping the best checkpoint by eval score comes with
+eval.
 """
 
 from pathlib import Path
 
-from pydantic import Field
-
-from distillery.core.api._model import ApiModel
-from distillery.core.api.ids import RunId, StageName
-from distillery.core.api.store import ArtifactStore
-from distillery.core.run.documents import find_document, put_document
+from distillery.core.api.ids import AttemptId, StageName
 from distillery.core.run.files import delete_tree, download_tree, upload_tree
 from distillery.core.run.layout import RunLayout
-
-
-class CheckpointPointer(ApiModel):
-    step: int = Field(ge=0)
+from distillery.core.run.repository import RunRepository
+from distillery.core.run.state import StageCheckpoint, StaleAttemptError
 
 
 class Checkpoints:
-    def __init__(self, store: ArtifactStore, run_id: RunId, stage: StageName) -> None:
-        self._store = store
-        self._layout = RunLayout(run_id)
+    def __init__(self, repo: RunRepository, stage: StageName) -> None:
+        self._store = repo.store
+        self._repo = repo
+        self._layout = RunLayout(repo.run_id)
         self._stage = stage
-        self._saved: int | None = None
 
-    def latest(self) -> int | None:
-        """The step of the latest checkpoint, or ``None`` if there is none."""
-        pointer = find_document(
-            self._store, self._layout.latest_checkpoint(self._stage), CheckpointPointer
-        )
-        return None if pointer is None else pointer.step
+    def latest(self) -> StageCheckpoint | None:
+        """The stage's latest checkpoint, or ``None`` if it has none."""
+        return self._repo.state().stage(self._stage).checkpoint
 
-    def save(self, step: int, local: Path) -> None:
-        """Upload the checkpoint in ``local`` and make it the latest."""
-        previous = self.latest() if self._saved is None else self._saved
-        upload_tree(self._store, local, self._prefix(step))
-        pointer = CheckpointPointer(step=step)
-        put_document(self._store, self._layout.latest_checkpoint(self._stage), pointer)
-        self._saved = step
-        if previous is not None and previous != step:
+    def save(self, attempt_id: AttemptId, step: int, local: Path) -> None:
+        """Upload the checkpoint in ``local`` and make it the stage's latest.
+
+        A checkpoint no newer than the latest is not uploaded, so an attempt never writes over
+        the files of the checkpoint a new attempt may be restoring. Raises
+        ``StaleAttemptError`` if ``attempt_id`` is not the stage's live attempt, before the
+        upload, or after it, once the upload is deleted, if it stopped being live meanwhile.
+        """
+        state = self._repo.state()
+        if not state.is_live_attempt(self._stage, attempt_id):
+            raise StaleAttemptError(f"{self._stage}/{attempt_id} is not an active attempt")
+        # Only the live attempt records checkpoints, so if this one records its own, the latest
+        # read here is still the one it replaces.
+        previous = state.stage(self._stage).checkpoint
+        if previous is not None and previous.attempt_id == attempt_id and step <= previous.step:
+            return
+        prefix = self._layout.checkpoint(self._stage, attempt_id, step)
+        upload_tree(self._store, local, prefix)
+        try:
+            self._repo.update(
+                lambda s: s.record_checkpoint(self._stage, attempt_id=attempt_id, step=step)
+            )
+        except StaleAttemptError:
+            delete_tree(self._store, prefix)
+            raise
+        if previous is not None:
             delete_tree(self._store, self._prefix(previous))
 
     def download_latest(self, local: Path) -> int | None:
         """Download the latest checkpoint into ``local`` and return its step."""
-        step = self.latest()
-        if step is not None:
-            download_tree(self._store, self._prefix(step), local)
-        return step
+        latest = self.latest()
+        if latest is None:
+            return None
+        download_tree(self._store, self._prefix(latest), local)
+        return latest.step
 
-    def _prefix(self, step: int) -> str:
-        return self._layout.checkpoint(self._stage, step)
+    def _prefix(self, checkpoint: StageCheckpoint) -> str:
+        return self._layout.checkpoint(self._stage, checkpoint.attempt_id, checkpoint.step)

@@ -25,11 +25,9 @@ from distillery.core.planner import make_plan
 from distillery.core.run import (
     ArtifactCache,
     Attempt,
-    Checkpoints,
     Plan,
     RunRepository,
     RunState,
-    StageState,
     StaleAttemptError,
 )
 from distillery.core.stages import StagePrograms, builtin_programs
@@ -43,6 +41,7 @@ from distillery.core.testing import (
     ManualClock,
     RecordingTracker,
     gpu_offer,
+    lose_attempt,
     node_environment,
     node_tags,
     noop_graph,
@@ -70,13 +69,17 @@ def _provisioning(
     stage: StageName, attempt: str, key: str | None
 ) -> Callable[[RunState], RunState]:
     def change(state: RunState) -> RunState:
-        previous = state.stage(stage).attempts
+        current = state.stage(stage)
+        started = Attempt(attempt_id=AttemptId(attempt), started_at=T0)
         return state.with_stage(
             stage,
-            StageState(
-                status=StageStatus.PROVISIONING,
-                stage_key=StageKey(key) if key else None,
-                attempts=(*previous, Attempt(attempt_id=AttemptId(attempt), started_at=T0)),
+            current.model_copy(
+                update={
+                    "status": StageStatus.PROVISIONING,
+                    "reason": "",
+                    "stage_key": StageKey(key) if key else None,
+                    "attempts": (*current.attempts, started),
+                }
             ),
         )
 
@@ -211,8 +214,9 @@ def test_user_stop_checkpoints_and_a_new_attempt_resumes(
 
     assert asyncio.run(stop_while_running()) is StageStatus.STOPPED_USER
     assert StageStatus.CHECKPOINTING in _statuses(repo, FIRST)
-    step = Checkpoints(store, RUN, FIRST).latest()
-    assert step is not None
+    checkpoint = repo.state().stage(FIRST).checkpoint
+    assert checkpoint is not None
+    step = checkpoint.step
     assert 0 < step < 50
 
     repo.update(lambda s: s.model_copy(update={"stop_requested": False}))
@@ -321,24 +325,19 @@ def test_an_attempt_superseded_while_running_stops_writing_to_the_stage(
 ) -> None:
     repo.create(_plan(steps=1000, step_seconds=0.02))
     repo.update(_provisioning(FIRST, "a1", "k1"))
-    checkpoints = Checkpoints(store, RUN, FIRST)
 
     async def supersede_while_running() -> None:
         task = asyncio.create_task(_supervisor(store, tmp_path).run())
         await _until_running(repo)
-        repo.update(
-            lambda s: s.requeue_lost(
-                FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=T0, reason="lost"
-            )
-        )
+        lose_attempt(repo, FIRST, "a1")
         repo.update(_provisioning(FIRST, "a2", "k1"))
         with pytest.raises(StaleAttemptError):
             await task
 
     asyncio.run(asyncio.wait_for(supersede_while_running(), timeout=10))
-    step = checkpoints.latest()
+    checkpoint = repo.state().stage(FIRST).checkpoint
     time.sleep(0.2)
-    assert checkpoints.latest() == step
+    assert repo.state().stage(FIRST).checkpoint == checkpoint
     assert repo.state().stage(FIRST).status is StageStatus.PROVISIONING
 
 
@@ -415,7 +414,7 @@ def test_only_the_latest_uploaded_checkpoint_stays_on_disk(
     repo.create(_plan(steps=12, checkpoint_every=1))
     repo.update(_provisioning(FIRST, "a1", "k1"))
     assert asyncio.run(_supervisor(store, tmp_path).run()) is StageStatus.SUCCEEDED
-    latest = Checkpoints(store, RUN, FIRST).latest()
+    latest = repo.state().stage(FIRST).checkpoint
     assert latest is not None
     on_disk = sorted(p.name for p in (tmp_path / "a1" / "checkpoints").iterdir())
-    assert on_disk == [f"{latest:012d}"]
+    assert on_disk == [f"{latest.step:012d}"]

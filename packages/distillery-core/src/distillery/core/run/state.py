@@ -68,6 +68,13 @@ class Attempt(ApiModel):
         return self.model_copy(update={"ended": AttemptEnd(at=now, outcome=outcome, reason=reason)})
 
 
+class StageCheckpoint(ApiModel):
+    """A checkpoint of a stage, uploaded by one of its attempts (ADR-0012)."""
+
+    attempt_id: AttemptId
+    step: int = Field(ge=0)
+
+
 class StageState(ApiModel):
     status: StageStatus = StageStatus.PENDING
     reason: str = ""
@@ -77,6 +84,8 @@ class StageState(ApiModel):
     attempts: tuple[Attempt, ...] = ()
     waiting_since: datetime | None = None
     """When the stage first found no capacity while ``pending``; cleared once it starts."""
+    checkpoint: StageCheckpoint | None = None
+    """The latest checkpoint, which a new attempt continues from."""
 
     @property
     def current_attempt(self) -> Attempt | None:
@@ -240,6 +249,18 @@ class RunState(ApiModel):
         """Mark a ``pending`` stage ``stalled``: no node could be had, for ``reason``."""
         self._expect_pending(stage)
         return self._with_status(stage, StageStatus.STALLED, reason=reason)
+
+    def record_checkpoint(
+        self, stage: StageName, *, attempt_id: AttemptId, step: int
+    ) -> "RunState":
+        """Make the checkpoint that ``attempt_id`` uploaded for ``step`` the stage's latest.
+
+        Only the stage's live attempt may, so a node that outlived its attempt can never move
+        the stage back to an older checkpoint.
+        """
+        current = self._current_attempt(stage, attempt_id, ACTIVE_STATUSES, "an active attempt")
+        checkpoint = StageCheckpoint(attempt_id=attempt_id, step=step)
+        return self.with_stage(stage, current.model_copy(update={"checkpoint": checkpoint}))
 
     def with_node(
         self, stage: StageName, *, attempt_id: AttemptId, node: AttemptNode

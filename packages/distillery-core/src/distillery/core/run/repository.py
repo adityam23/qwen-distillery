@@ -84,6 +84,11 @@ class RunRepository:
         """Events ``0`` to ``_events_written - 1`` are known to be in the event log."""
         self._notified: int | None = None
 
+    @property
+    def store(self) -> ArtifactStore:
+        """The store the run is kept in."""
+        return self._store
+
     def create(self, plan: Plan) -> RunState:
         """Write ``plan`` and its initial state, and mark the run active.
 

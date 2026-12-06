@@ -141,7 +141,7 @@ class Supervisor:
         self._tracking = StageTracking()
         self._repo = RunRepository(store, tags.run_id, clock=clock)
         self._cache = ArtifactCache(store, clock)
-        self._checkpoints = Checkpoints(store, tags.run_id, tags.stage)
+        self._checkpoints = Checkpoints(self._repo, tags.stage)
         self._clock = clock
         self._exit_reason: StageStatus | None = None
         self._exit_sent = False
@@ -303,9 +303,12 @@ class Supervisor:
         while (saved := self._pending) is not None:
             self._pending = None
             try:
-                if not await self._still_live(await asyncio.to_thread(self._repo.state)):
-                    return
-                await asyncio.to_thread(self._checkpoints.save, saved.step, saved.path)
+                await asyncio.to_thread(
+                    self._checkpoints.save, self._tags.attempt_id, saved.step, saved.path
+                )
+            except StaleAttemptError:
+                await self._give_up()
+                return
             except Exception:
                 # The stage runs on; its next checkpoint, or a new attempt, makes up for it.
                 _log.exception("uploading the checkpoint of step %s failed", saved.step)
@@ -360,11 +363,15 @@ class Supervisor:
         at once, without a checkpoint, and the supervisor gives up."""
         if state.is_live_attempt(self._tags.stage, self._tags.attempt_id):
             return True
+        await self._give_up()
+        return False
+
+    async def _give_up(self) -> None:
+        """Stop for good: this attempt was superseded. The stage process is killed at once."""
         if not self._superseded:
             _log.warning("attempt %s was superseded; stopping", self._tags.attempt_id)
             self._superseded = True
         await self._kill_child()
-        return False
 
     async def _kill_child(self) -> None:
         process = self._process
