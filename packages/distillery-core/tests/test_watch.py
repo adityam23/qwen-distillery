@@ -99,12 +99,12 @@ def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
     env.run_stage(FIRST)
     assert env.repo.state().stage(SECOND).status is StageStatus.PENDING
     env.clock.advance(timedelta(minutes=30))
-    env.run_stage(SECOND)  # releases the first node, which frees the only offer
+    env.run_stage(SECOND)
     first = env.repo.state().stage(FIRST).attempts[0]
     assert first.node_released
     (booked,) = env.repo.ledger.read()
     assert (booked.stage, booked.attempt_id) == (FIRST, first.attempt_id)
-    assert booked.amount_usd == Decimal("0.05")  # half an hour at 0.10/h
+    assert booked.amount_usd == Decimal("0.05")
 
     env.watcher.check_once()
     state = env.repo.state()
@@ -124,7 +124,7 @@ def test_a_run_is_announced_ended_once_when_settling_is_repeated(
     env.run_stage(FIRST)
     env.run_stage(SECOND)
     env.watcher.check_once()
-    ActiveRuns(env.store).add(plan.run_id)  # as if removing the marker had failed
+    ActiveRuns(env.store).add(plan.run_id)
 
     env.watcher.check_once()
     assert env.repo.state().outcome is RunOutcome.SUCCEEDED
@@ -447,7 +447,7 @@ def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
 
 def test_a_quiet_pass_reads_each_run_once_and_sends_nothing(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan, stock=0)
-    env.watcher.check_once()  # the first stage starts waiting for capacity
+    env.watcher.check_once()
     env.store.requests.clear()
     env.watcher.check_once()
     layout = RunLayout(plan.run_id)

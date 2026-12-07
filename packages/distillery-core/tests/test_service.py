@@ -111,7 +111,7 @@ def test_watcher_never_provisions_above_the_cap(backend: FakeBackend) -> None:
     service = RunService(store, backend, programs=builtin_programs(), clock=ManualClock(T0))
     plan = service.plan(_graph(), image="img")
     service.start(plan)
-    backend.add_offer(gpu_offer("cheap", "0.30"))  # the price rose above the cap
+    backend.add_offer(gpu_offer("cheap", "0.30"))
     RunWatcher(store, backend, programs=builtin_programs()).check_once()
     first = RunRepository(store, plan.run_id).state().stage(FIRST)
     assert first.status is StageStatus.PENDING
@@ -131,9 +131,7 @@ def test_start_stop_resume(backend: FakeBackend) -> None:
         service.start(service.plan(_graph(), image="img"))
 
     service.stop(plan.run_id)
-    RunWatcher(
-        store, backend, programs=builtin_programs()
-    ).check_once()  # nothing starts; the run ends stopped
+    RunWatcher(store, backend, programs=builtin_programs()).check_once()
     view = service.view(plan.run_id)
     assert view.state.stop_requested
     assert not view.active
@@ -150,7 +148,7 @@ def test_start_stop_resume(backend: FakeBackend) -> None:
     assert state.stage(FIRST).status is StageStatus.PENDING
     assert service.active_run() == plan.run_id
     service.stop(plan.run_id)
-    service.resume(plan.run_id)  # a bare stop request is enough to resume
+    service.resume(plan.run_id)
     with pytest.raises(NothingToResumeError):
         service.resume(plan.run_id)
 
@@ -175,7 +173,7 @@ def test_wait_reports_each_change_and_polls_until_the_run_settles(backend: FakeB
 
     def on_poll(view: RunView) -> None:
         polls.append(view)
-        watcher.check_once()  # settles the stopped run
+        watcher.check_once()
 
     view = service.wait(plan.run_id, poll=0, on_change=changes.append, on_poll=on_poll)
     assert not view.active

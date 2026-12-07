@@ -163,7 +163,8 @@ class RestApi:
         return self._runpod.parse(response, _Catalog).gpus
 
     def create_pod(self, spec: PodSpec) -> Pod:
-        """Create the pod. Raises ``NoCapacityError`` when Runpod cannot place it and
+        """Create the pod, without a volume disk, since a stopped pod would keep billing for it
+        (ADR-0031). Raises ``NoCapacityError`` when Runpod cannot place it and
         ``LaunchRejectedError`` when no pod can be created until the user acts."""
         shape = spec.shape
         body: dict[str, JsonValue] = {
@@ -178,7 +179,6 @@ class RestApi:
                 "minVcpuCountPerGpu": shape.min_vcpus_per_gpu,
                 "minRamPerGpu": shape.min_ram_gb_per_gpu,
             },
-            # No volume disk: a stopped pod would keep billing for it (ADR-0031).
             "disk": shape.disk_gb,
             "startSsh": False,
         }

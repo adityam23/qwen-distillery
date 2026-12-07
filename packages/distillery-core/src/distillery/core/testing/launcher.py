@@ -65,10 +65,11 @@ class InProcessLauncher:
         state.thread.start()
 
     def stop(self, node: NodeHandle) -> None:
+        """Cancel the node's supervisor, unless it already ended and closed its loop, and wait
+        for its thread."""
         state = self._node(node)
         state.started.wait()
         if state.loop is not None and state.task is not None:
-            # The supervisor may already have ended and closed its loop.
             with contextlib.suppress(RuntimeError):
                 state.loop.call_soon_threadsafe(state.task.cancel)
         assert state.thread is not None
@@ -100,7 +101,7 @@ class InProcessLauncher:
 
         try:
             state.result = asyncio.run(main())
-        except BaseException as error:  # reported to the test through wait()
+        except BaseException as error:
             state.result = error
         finally:
             state.started.set()

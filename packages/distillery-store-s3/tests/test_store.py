@@ -120,7 +120,7 @@ def test_the_client_goes_through_the_mesh_proxy_on_mesh_nodes(
     if proxy is not None:
         monkeypatch.setenv(MESH_PROXY_ENV, proxy)
     client = make_client(S3Settings(bucket="bucket"))
-    assert vars(client.meta.config)["proxies"] == proxies  # not in the botocore stubs
+    assert vars(client.meta.config)["proxies"] == proxies
 
 
 def test_the_s3_entry_point_builds_a_store() -> None:

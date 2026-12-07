@@ -43,6 +43,8 @@ def _started_run(invoke: Invoke, run_file: Path) -> str:
 
 
 def test_plan_prints_prices_and_total(invoke: Invoke, run_file: Path) -> None:
+    """The first stage's 600 steps of 6 s plus 5 min boot is 1h05m at $0.20 an hour, capped
+    10% higher; the second costs only its 5 min boot."""
     result = invoke("plan", str(run_file))
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
@@ -59,7 +61,6 @@ def test_plan_prints_prices_and_total(invoke: Invoke, run_file: Path) -> None:
         "est.",
         "cost",
     ]
-    # 600 steps of 6 s plus 5 min boot is 1h05m at $0.20 an hour, capped 10% higher.
     assert lines[2].split() == [
         "first",
         "1x",
@@ -71,7 +72,7 @@ def test_plan_prints_prices_and_total(invoke: Invoke, run_file: Path) -> None:
         "$0.22",
     ]
     assert lines[3].split()[0] == "second"
-    assert lines[4].split() == ["total", "$0.23"]  # second costs only its 5 min boot
+    assert lines[4].split() == ["total", "$0.23"]
 
 
 def test_plan_needs_a_node_image(services: Services, run_file: Path) -> None:
@@ -112,7 +113,7 @@ def test_run_starts_after_confirmation_and_blocks_a_second_run(
 
 def test_stop_and_resume(invoke: Invoke, run_file: Path) -> None:
     run_id = _started_run(invoke, run_file)
-    assert invoke("resume").exit_code == 1  # nothing to resume yet
+    assert invoke("resume").exit_code == 1
     assert f"asked run {run_id} to stop" in invoke("stop").output
     assert "stop requested" in invoke("status", run_id).output
     assert invoke("resume").output.strip() == f"resumed run {run_id}"

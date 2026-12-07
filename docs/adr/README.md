@@ -26,7 +26,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0020](0020-storage-infrastructure-and-model-weights.md) | Storage, infrastructure hosting and model weights | Accepted (MinIO choice superseded by [0026](0026-self-hosted-s3-store-rustfs.md); amended by [0030](0030-m1-spike-results.md)) |
 | [0021](0021-notifications.md) | Notifications | Accepted (amended by [0034](0034-tracking-and-notifications-in-m1.md)) |
 | [0022](0022-cli.md) | Command-line interface | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md)) |
-| [0023](0023-engineering-standards.md) | Engineering standards | Accepted |
+| [0023](0023-engineering-standards.md) | Engineering standards | Accepted (amended by [0036](0036-no-code-comments.md)) |
 | [0024](0024-roadmap-and-deferred-work.md) | Roadmap and deferred work | Accepted (amended by [0028](0028-run-watcher.md), [0030](0030-m1-spike-results.md) and [0035](0035-m1-as-delivered-and-roadmap.md)) |
 | [0025](0025-python-version.md) | Python version | Accepted |
 | [0026](0026-self-hosted-s3-store-rustfs.md) | Self-hosted S3 store: RustFS replaces MinIO | Accepted |
@@ -39,3 +39,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0033](0033-user-config-and-node-secrets-in-m1.md) | User config and node secrets in M1 | Accepted |
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
 | [0035](0035-m1-as-delivered-and-roadmap.md) | M1 as delivered, and what moves to M2 | Accepted |
+| [0036](0036-no-code-comments.md) | No code comments | Accepted |

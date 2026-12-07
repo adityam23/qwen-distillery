@@ -37,7 +37,7 @@ def test_package_metadata(package_dir: Path) -> None:
 
 @pytest.mark.parametrize("package_dir", PACKAGES, ids=lambda p: p.name)
 def test_distillery_is_a_namespace_package(package_dir: Path) -> None:
-    # An __init__.py in a shared namespace level would shadow every other package.
+    """An ``__init__.py`` in a shared namespace level would shadow every other package."""
     namespace = package_dir / "src" / "distillery"
     assert namespace.is_dir()
     assert not (namespace / "__init__.py").exists()

@@ -1,5 +1,5 @@
 # Local CI (ADR-0023). `make check` must pass before every commit.
-.PHONY: sync fmt lint typecheck imports duplicates test test-integration check
+.PHONY: sync fmt lint typecheck imports duplicates comments test test-integration check
 
 sync:
 	uv sync --all-packages
@@ -22,6 +22,9 @@ imports:
 duplicates:
 	uv run pylint packages/*/src packages/*/tests
 
+comments:
+	uv run python tools/check_comments.py
+
 test:
 	uv run pytest --cov --cov-report=term-missing
 
@@ -32,4 +35,4 @@ test:
 test-integration:
 	uv run pytest -m integration
 
-check: lint typecheck imports duplicates test
+check: lint typecheck imports duplicates comments test

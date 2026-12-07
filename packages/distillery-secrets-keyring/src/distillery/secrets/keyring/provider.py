@@ -39,10 +39,11 @@ class KeyringSecrets:
         self._backend = backend or keyring.get_keyring()
 
     def get(self, ref: SecretRef) -> SecretStr:
+        """The keyring's value, or the ``env_file``'s when the keyring has none or none is
+        usable (a container, a locked session)."""
         try:
             value = self._backend.get_password(self._settings.service, ref.name)
         except KeyringError as error:
-            # No usable keyring (a container, a locked session): the .env file may still have it.
             unavailable: KeyringError | None = error
             value = None
         else:

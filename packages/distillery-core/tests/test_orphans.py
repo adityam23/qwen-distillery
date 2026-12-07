@@ -35,7 +35,7 @@ def test_only_nodes_of_live_attempts_are_kept(plan: Plan) -> None:
     repo = RunRepository(store, plan.run_id)
     repo.create(plan)
     start_attempt(repo, FIRST, "a1")
-    starting = _node(backend, "r1", FIRST, "a1")  # provisioned, not yet recorded
+    starting = _node(backend, "r1", FIRST, "a1")
 
     unknown_run = _node(backend, "gone", FIRST, "a1")
     unknown_stage = _node(backend, "r1", StageName("other"), "a1")
@@ -52,7 +52,7 @@ def test_only_nodes_of_live_attempts_are_kept(plan: Plan) -> None:
     assert starting not in find_orphans(store, backend)
 
     lose_attempt(repo, FIRST, "a1")
-    assert starting not in find_orphans(store, backend)  # the watcher releases it
+    assert starting not in find_orphans(store, backend)
 
     repo.update(lambda s: s.release_node(FIRST, attempt_id=AttemptId("a1")))
     orphans = terminate_orphans(store, backend)
@@ -69,7 +69,7 @@ def test_the_node_of_an_attempt_that_ended_before_it_was_recorded_is_an_orphan(
     repo = RunRepository(store, plan.run_id)
     repo.create(plan)
     start_attempt(repo, FIRST, "a1")
-    late = _node(backend, "r1", FIRST, "a1")  # created although provisioning reported failure
+    late = _node(backend, "r1", FIRST, "a1")
     repo.update(
         lambda s: s.retract_attempt(FIRST, attempt_id=AttemptId("a1"), now=T0, reason="timed out")
     )

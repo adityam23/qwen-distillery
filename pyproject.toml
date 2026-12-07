@@ -66,7 +66,7 @@ distillery-domain-coding = { workspace = true }
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["packages/*/src", "packages/*/tests", "tests"]
+src = ["packages/*/src", "packages/*/tests", "tests", "tools"]
 # Accepted ADRs are immutable (ADR-0001); their code sketches are not linted.
 extend-exclude = ["docs"]
 
@@ -101,7 +101,7 @@ typeCheckingMode = "strict"
 pythonVersion = "3.12"
 venvPath = "."
 venv = ".venv"
-include = ["packages", "tests"]
+include = ["packages", "tests", "tools"]
 
 # --- pytest / coverage ------------------------------------------------------
 

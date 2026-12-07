@@ -402,7 +402,7 @@ def test_the_node_command_needs_its_store(
 
 def test_a_node_cannot_reach_a_store_that_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
     section = node_environment(InMemoryStore()).secret_env[STORE_ENV].get_secret_value()
-    gc.collect()  # the store above is no longer referenced
+    gc.collect()
     monkeypatch.setenv(STORE_ENV, section)
     with pytest.raises(LookupError, match="no InMemoryStore"):
         store_from_env(os.environ)

@@ -88,7 +88,6 @@ class S3Store:
             response = self._client.get_object(
                 Bucket=self._settings.bucket, Key=self._key(key), **condition
             )
-        # StreamingBody is a readable binary stream; it streams large objects without buffering.
         return cast(BinaryIO, response["Body"]), ETag(response["ETag"])
 
     def head(self, key: str) -> ObjectInfo:
@@ -160,7 +159,8 @@ class S3Store:
 
 
 def make_client(settings: S3Settings) -> "S3Client":
-    """A client for the server and credentials ``settings`` name."""
+    """A client for the server and credentials ``settings`` name. Every put and get is
+    single-object, so checksums the server may not support are off."""
     session = boto3.session.Session(profile_name=settings.profile)
     client: S3Client = session.client(
         "s3",
@@ -170,7 +170,6 @@ def make_client(settings: S3Settings) -> "S3Client":
             s3={"addressing_style": "path"},
             proxies=_proxies(mesh_proxy()),
             retries={"mode": "standard"},
-            # Every put and get is single-object; checksums the server may not support are off.
             request_checksum_calculation="when_required",
             response_checksum_validation="when_required",
         ),

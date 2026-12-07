@@ -126,7 +126,7 @@ def test_checkpoints_keep_only_the_latest(repo: RunRepository, tmp_path: Path) -
     assert checkpoints.latest() is None
     assert checkpoints.download_latest(tmp_path / "none") is None
     checkpoints.save(a1, 2, _tree(tmp_path / "c2", {"state.json": "2"}))
-    checkpoints.save(a1, 2, _tree(tmp_path / "c2b", {"state.json": "2b"}))  # no newer: skipped
+    checkpoints.save(a1, 2, _tree(tmp_path / "c2b", {"state.json": "2b"}))
     assert (repo.store.get(_key(repo, "a1", 2))[0].read()) == b"2"
     checkpoints.save(a1, 4, _tree(tmp_path / "c4", {"state.json": "4"}))
     assert checkpoints.latest() == StageCheckpoint(attempt_id=a1, step=4)
@@ -186,7 +186,7 @@ def test_an_attempt_superseded_during_its_upload_never_replaces_the_latest(
 
 def test_uploaded_files_are_hashed_and_sized_from_what_the_store_read(tmp_path: Path) -> None:
     store = InMemoryStore()
-    body = bytes(range(256)) * 40_000  # larger than the reader's buffer
+    body = bytes(range(256)) * 40_000
     (tmp_path / "big.bin").write_bytes(body)
     (entry,) = upload_tree(store, tmp_path, "p/")
     assert (entry.size, entry.sha256) == (len(body), hashlib.sha256(body).hexdigest())
