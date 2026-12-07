@@ -13,13 +13,13 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0007](0007-training-engines.md) | Training engines | Accepted (amended by [0030](0030-m1-spike-results.md) and [0038](0038-axolotl-train-sft-stage.md)) |
 | [0008](0008-compute-backends.md) | Compute backends | Accepted (SkyPilot-for-Runpod superseded by [0027](0027-runpod-backend.md); amended by [0031](0031-runpod-on-demand-pods.md)) |
 | [0009](0009-networking.md) | Networking | Accepted (amended by [0030](0030-m1-spike-results.md)) |
-| [0010](0010-stage-supervisor-and-relay.md) | Stage supervisor and relay protocol | Accepted (amended by [0028](0028-run-watcher.md), [0032](0032-watcher-protocol-as-built.md) and [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
+| [0010](0010-stage-supervisor-and-relay.md) | Stage supervisor and relay protocol | Accepted (amended by [0028](0028-run-watcher.md), [0032](0032-watcher-protocol-as-built.md), [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0039](0039-a-failed-stage-says-why.md)) |
 | [0011](0011-budget-calculator-and-cost-control.md) | Budget calculator and cost control | Accepted |
 | [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted |
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted |
 | [0014](0014-data-pipeline-decontamination-and-licensing.md) | Data pipeline, decontamination and licensing | Accepted |
 | [0015](0015-sandbox.md) | Sandbox | Accepted (amended by [0029](0029-local-sandbox-isolation-on-runpod.md)) |
-| [0016](0016-coding-domain-pack.md) | Coding domain pack | Accepted |
+| [0016](0016-coding-domain-pack.md) | Coding domain pack | Accepted (amended by [0040](0040-slice-1-student-and-data.md)) |
 | [0017](0017-evaluation.md) | Evaluation | Accepted |
 | [0018](0018-observability.md) | Observability | Accepted (amended by [0034](0034-tracking-and-notifications-in-m1.md)) |
 | [0019](0019-secrets.md) | Secrets | Accepted (amended by [0033](0033-user-config-and-node-secrets-in-m1.md)) |
@@ -35,10 +35,12 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0029](0029-local-sandbox-isolation-on-runpod.md) | Local sandbox isolation on Runpod | Accepted |
 | [0030](0030-m1-spike-results.md) | M1 spike results | Accepted |
 | [0031](0031-runpod-on-demand-pods.md) | Runpod on-demand pods | Accepted |
-| [0032](0032-watcher-protocol-as-built.md) | The watcher protocol as built in M1 | Accepted |
+| [0032](0032-watcher-protocol-as-built.md) | The watcher protocol as built in M1 | Accepted (amended by [0039](0039-a-failed-stage-says-why.md)) |
 | [0033](0033-user-config-and-node-secrets-in-m1.md) | User config and node secrets in M1 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
 | [0035](0035-m1-as-delivered-and-roadmap.md) | M1 as delivered, and what moves to M2 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0036](0036-no-code-comments.md) | No code comments | Accepted |
 | [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted |
 | [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted |
+| [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
+| [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |

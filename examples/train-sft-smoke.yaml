@@ -1,0 +1,18 @@
+stages:
+  - name: sft
+    kind: train_sft
+    params:
+      base_model: Qwen/Qwen3.5-9B
+      base_model_revision: c202236235762e1c871ad0ccb60c8ee5ba337b9a
+      chat_template: qwen3_5
+      dataset: nvidia/Nemotron-SFT-Competitive-Programming-v2
+      dataset_revision: 778afc98a9e027e10b3cd78020c120e93e142ef2
+      dataset_file: data/exercism.jsonl
+      max_examples: 64
+      save_steps: 4
+    resources:
+      gpu_count: 1
+      min_gpu_memory_gb: 48
+      min_vcpus: 4
+      min_memory_gb: 32
+      disk_gb: 80

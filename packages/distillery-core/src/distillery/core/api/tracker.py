@@ -45,7 +45,10 @@ class StageRunInfo:
 class TrackedStage(Protocol):
     """One stage's tracked run, open on the node that runs the stage."""
 
-    def log_metrics(self, metrics: Mapping[str, float], *, step: int, time: datetime) -> None: ...
+    def log_metrics(self, metrics: Mapping[str, float], *, step: int, time: datetime) -> None:
+        """Record ``metrics`` at ``step``. A name may hold any characters; a tracker that
+        restricts them records the name in a form it accepts."""
+        ...
 
     def end(self, status: StageStatus) -> None:
         """Close the run with the status the attempt ended in."""

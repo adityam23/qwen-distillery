@@ -11,7 +11,7 @@ from distillery.core.api import RunId, StageName
 from distillery.http.testing import FakeService, json_body
 from distillery.trackers.mlflow.rest import MlflowApi, Run, RunStatus
 from distillery.trackers.mlflow.settings import MlflowSettings
-from distillery.trackers.mlflow.tracker import RUN_ID_TAG, STAGE_TAG, MlflowTracker
+from distillery.trackers.mlflow.tracker import RUN_ID_TAG, STAGE_TAG, MlflowTracker, metric_key
 
 _URL: Final = "https://mlflow.test"
 _PREFIX: Final = "/api/2.0/mlflow"
@@ -26,8 +26,9 @@ class MlflowView:
         self._experiment = experiment
 
     def metrics(self, run_id: RunId, stage: StageName, key: str) -> list[tuple[int, float]]:
+        """The series of the metric the tracker logged as ``key``."""
         run = self._stage_run(run_id, stage)
-        history = () if run is None else self._api.metric_history(run.info.run_id, key)
+        history = () if run is None else self._api.metric_history(run.info.run_id, metric_key(key))
         return sorted((m.step, m.value) for m in history)
 
     def is_open(self, run_id: RunId, stage: StageName) -> bool:
@@ -43,6 +44,7 @@ class MlflowView:
 class FakeMlflow(FakeService):
     """Experiments by name, and runs by id with their status, tags, params and metrics.
 
+    Like MLflow, it refuses a whole batch that holds a metric name MLflow does not accept.
     Runs are dicts shaped like MLflow's ``Run``, except that ``data.tags`` and ``data.params``
     are plain dicts and ``data.metrics`` lists every logged entry.
     """
@@ -136,6 +138,8 @@ class FakeMlflow(FakeService):
             if data["params"].get(param["key"], param["value"]) != param["value"]:
                 return _error(400, "INVALID_PARAMETER_VALUE")
             data["params"][param["key"]] = param["value"]
+        if any(metric_key(m["key"]) != m["key"] for m in body["metrics"]):
+            return _error(400, "INVALID_PARAMETER_VALUE")
         data["tags"].update({t["key"]: t["value"] for t in body["tags"]})
         data["metrics"].extend(body["metrics"])
         return httpx.Response(200, json={})

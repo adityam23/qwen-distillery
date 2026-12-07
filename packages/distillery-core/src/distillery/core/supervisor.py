@@ -18,8 +18,11 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import shutil
+import signal
 import tempfile
+from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -52,6 +55,12 @@ from distillery.core.tracking import StageTracking
 
 _log = logging.getLogger(__name__)
 
+STDERR_TAIL_LINES = 20
+"""How many of the last lines a failed stage process wrote to stderr its attempt records."""
+STDERR_TAIL_WIDTH = 300
+"""How many characters of each of those lines are kept."""
+_EXIT_POLL_SECONDS = 0.05
+
 
 @dataclass(frozen=True, slots=True)
 class SupervisorSettings:
@@ -60,6 +69,9 @@ class SupervisorSettings:
     max_crash_retries: int = 2
     """How often a crashed stage process is restarted from its last checkpoint before the
     attempt fails."""
+    exit_grace: timedelta = timedelta(minutes=10)
+    """How long a stage process asked to checkpoint and exit has to do so before it is
+    killed."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -150,6 +162,9 @@ class Supervisor:
         self._superseded = False
         self._process: asyncio.subprocess.Process | None = None
         self._exit_task: asyncio.Task[None] | None = None
+        self._overdue_kill: asyncio.Task[None] | None = None
+        self._exit_overdue = False
+        """The stage process did not exit within ``exit_grace`` of the exit request."""
         self._resume_from: Path | None = None
         """The latest uploaded checkpoint, kept on disk for a crashed child to continue from."""
         self._pending: CheckpointSaved | None = None
@@ -169,7 +184,7 @@ class Supervisor:
         try:
             return await self._supervise()
         finally:
-            for task in (heartbeat, self._uploader, self._exit_task):
+            for task in (heartbeat, self._uploader, self._exit_task, self._overdue_kill):
                 if task is not None:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
@@ -178,7 +193,8 @@ class Supervisor:
             await self._tracking.close()
 
     def request_exit(self, reason: StageStatus) -> None:
-        """Ask the stage to checkpoint and exit, ending the attempt as ``reason``.
+        """Ask the stage to checkpoint and exit, ending the attempt as ``reason``. A stage
+        process that has not exited ``exit_grace`` after the request is killed.
 
         Used for a user stop, and later for budget and degradation exits and SIGTERM. Must be
         called from the supervisor's event loop. Only the first request counts.
@@ -194,8 +210,7 @@ class Supervisor:
         spec = plan.graph.stage(self._tags.stage)
         stage_key = state.stage(spec.name).stage_key
         if stage_key is None:
-            _log.error("cannot start %s: it has no stage key", spec.name)
-            return await self._end(StageStatus.FAILED)
+            return await self._fail(f"cannot start {spec.name}: it has no stage key")
         self._tracking = await StageTracking.open(
             self._tracker,
             StageRunInfo(
@@ -211,8 +226,7 @@ class Supervisor:
         try:
             manifests = await asyncio.to_thread(self._cache.inputs, spec, state)
         except InputMissingError as error:
-            _log.error("cannot start %s: %s", spec.name, error)
-            return await self._end(StageStatus.FAILED)
+            return await self._fail(f"cannot start {spec.name}: {error}")
         inputs = await asyncio.to_thread(self._download_inputs, manifests)
         resume_dir = self._workdir / "resume"
         if await asyncio.to_thread(self._checkpoints.download_latest, resume_dir) is not None:
@@ -222,6 +236,7 @@ class Supervisor:
 
         program = self._programs[spec.kind]
         crashes = 0
+        stderr_tail = ""
         while self._exit_reason is None and not self._superseded:
             context = StageContext(
                 params=spec.params,
@@ -231,7 +246,7 @@ class Supervisor:
                 resume_from=self._resume_from,
             )
             await asyncio.to_thread(_empty_dir, context.output_dir)
-            code = await self._run_child(program, context)
+            code, stderr_tail = await self._run_child(program, context)
             if self._exit_reason is not None or self._superseded:
                 break
             if code == 0:
@@ -249,10 +264,19 @@ class Supervisor:
             crashes += 1
             _log.warning("stage process exited with %s (crash %s)", code, crashes)
             if crashes > self._settings.max_crash_retries:
-                return await self._end(StageStatus.FAILED)
+                return await self._fail(
+                    _with_output(f"stage process exited with {code}", stderr_tail)
+                )
         if self._exit_reason is None:
             raise StaleAttemptError(f"{spec.name}/{self._tags.attempt_id} was superseded")
-        return await self._end(self._exit_reason)
+        reason = ""
+        if self._exit_overdue:
+            reason = _with_output(
+                "stage process did not checkpoint and exit within "
+                f"{self._settings.exit_grace} of the request and was killed",
+                stderr_tail,
+            )
+        return await self._end(self._exit_reason, reason=reason)
 
     def _download_inputs(self, manifests: Mapping[StageName, ArtifactManifest]) -> dict[str, Path]:
         inputs: dict[str, Path] = {}
@@ -261,7 +285,11 @@ class Supervisor:
             self._cache.download(manifest, inputs[need])
         return inputs
 
-    async def _run_child(self, program: StageProgram, context: StageContext) -> int:
+    async def _run_child(self, program: StageProgram, context: StageContext) -> tuple[int, str]:
+        """Runs the stage process to its end, handling its reports as they come, then kills what
+        is left of its session. Returns its exit code and the tail of what it wrote to stderr,
+        which is relayed to this process's stderr as it comes. A process it started that left
+        its session and keeps its output open holds this up."""
         context_file = self._workdir / "context.json"
         context_file.parent.mkdir(parents=True, exist_ok=True)
         context_file.write_text(context.model_dump_json())
@@ -269,19 +297,31 @@ class Supervisor:
             *program.command(context_file),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
+        assert process.stdout is not None
+        assert process.stderr is not None
+        stderr = _StderrTail()
+        readers = [
+            asyncio.create_task(self._read_reports(process.stdout)),
+            asyncio.create_task(stderr.relay(process.stderr)),
+        ]
         self._process = process
         self._exit_sent = False
         if self._exit_reason is not None:
             await self._begin_exit()
-        assert process.stdout is not None
-        async for line in process.stdout:
-            self._handle(line)
-        code = await process.wait()
+        code = await _exited(process)
+        _kill_session(process)
+        await asyncio.gather(*readers)
         self._process = None
         if self._uploader is not None:
             await self._uploader
-        return code
+        return code, stderr.text()
+
+    async def _read_reports(self, stdout: asyncio.StreamReader) -> None:
+        async for line in stdout:
+            self._handle(line)
 
     def _handle(self, line: bytes) -> None:
         try:
@@ -320,18 +360,29 @@ class Supervisor:
             await asyncio.to_thread(_remove, older)
 
     async def _begin_exit(self) -> None:
-        """Pass the exit request to the running stage process, once per process. Without a
-        process, the supervise loop sees the request before it starts one. A stage that already
-        left ``running`` is not marked ``checkpointing``; its final transition records the
-        outcome."""
-        if self._process is None or self._exit_sent:
+        """Pass the exit request to the running stage process, once per process, and kill the
+        process if it has not exited ``exit_grace`` later. Without a process, the supervise
+        loop sees the request before it starts one. A stage that already left ``running`` is
+        not marked ``checkpointing``; its final transition records the outcome."""
+        process = self._process
+        if process is None or self._exit_sent:
             return
         self._exit_sent = True
+        self._overdue_kill = asyncio.create_task(self._kill_when_overdue(process))
         await self._send(CommandName.CHECKPOINT_AND_EXIT)
         try:
             await self._move(StageStatus.CHECKPOINTING, expected={StageStatus.RUNNING})
         except StaleAttemptError:
             _log.debug("not marking checkpointing", exc_info=True)
+
+    async def _kill_when_overdue(self, process: asyncio.subprocess.Process) -> None:
+        await asyncio.sleep(self._settings.exit_grace.total_seconds())
+        if process.returncode is None:
+            _log.warning(
+                "stage process did not exit within %s; killing it", self._settings.exit_grace
+            )
+            self._exit_overdue = True
+            _kill_session(process)
 
     async def _send(self, command: CommandName) -> None:
         process = self._process
@@ -379,22 +430,82 @@ class Supervisor:
     async def _kill_child(self) -> None:
         process = self._process
         if process is not None and process.returncode is None:
-            process.kill()
-            await process.wait()
+            _kill_session(process)
+            await _exited(process)
 
-    async def _end(self, status: StageStatus) -> StageStatus:
-        await self._move(status, expected=ACTIVE_STATUSES)
+    async def _fail(self, reason: str) -> StageStatus:
+        _log.error("%s", reason)
+        return await self._end(StageStatus.FAILED, reason=reason)
+
+    async def _end(self, status: StageStatus, *, reason: str = "") -> StageStatus:
+        await self._move(status, expected=ACTIVE_STATUSES, reason=reason)
         await self._tracking.end(status)
         return status
 
-    async def _move(self, to: StageStatus, *, expected: Collection[StageStatus]) -> None:
+    async def _move(
+        self, to: StageStatus, *, expected: Collection[StageStatus], reason: str = ""
+    ) -> None:
         tags, now = self._tags, self._clock()
         await asyncio.to_thread(
             self._repo.update,
             lambda state: state.transition(
-                tags.stage, attempt_id=tags.attempt_id, expected=expected, to=to, now=now
+                tags.stage,
+                attempt_id=tags.attempt_id,
+                expected=expected,
+                to=to,
+                now=now,
+                reason=reason,
             ),
         )
+
+
+class _StderrTail:
+    """The last lines a stage process wrote to stderr, each cut to ``STDERR_TAIL_WIDTH``
+    characters. A carriage return ends a line too, so a progress bar leaves only its last
+    frame."""
+
+    def __init__(self) -> None:
+        self._lines: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
+        self._partial = b""
+
+    async def relay(self, stream: asyncio.StreamReader) -> None:
+        """Copies ``stream`` to this process's stderr until it ends, keeping its tail."""
+        while chunk := await stream.read(65536):
+            await asyncio.to_thread(os.write, 2, chunk)
+            self._feed(chunk)
+
+    def _feed(self, chunk: bytes) -> None:
+        *complete, partial = re.split(rb"[\r\n]", self._partial + chunk)
+        self._partial = partial[: STDERR_TAIL_WIDTH * 4]
+        self._lines.extend(line for line in map(_tail_line, complete) if line)
+
+    def text(self) -> str:
+        last = _tail_line(self._partial)
+        return "\n".join([*self._lines, last] if last else self._lines)
+
+
+async def _exited(process: asyncio.subprocess.Process) -> int:
+    """Waits for ``process`` to exit and returns its exit code. ``Process.wait`` also waits for
+    the process's pipes to close, which processes it started can hold open long after."""
+    while (code := process.returncode) is None:
+        await asyncio.sleep(_EXIT_POLL_SECONDS)
+    return code
+
+
+def _kill_session(process: asyncio.subprocess.Process) -> None:
+    """Kills the stage process and every process it started that is still in its session, so
+    none outlives it holding the GPU or its output."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+def _with_output(message: str, stderr_tail: str) -> str:
+    """``message``, followed by the stage process's last output if it wrote any."""
+    return f"{message}; its last output:\n{stderr_tail}" if stderr_tail else message
+
+
+def _tail_line(line: bytes) -> str:
+    return line.decode(errors="replace").rstrip()[:STDERR_TAIL_WIDTH]
 
 
 def _remove(paths: Sequence[Path]) -> None:

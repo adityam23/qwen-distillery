@@ -25,7 +25,8 @@ class TrackerView(Protocol):
     """What a tracker recorded, read back from where it records it."""
 
     def metrics(self, run_id: RunId, stage: StageName, key: str) -> list[tuple[int, float]]:
-        """The ``(step, value)`` series of ``key`` in the stage's run, by step."""
+        """The ``(step, value)`` series of the metric logged as ``key`` in the stage's run, by
+        step."""
         ...
 
     def is_open(self, run_id: RunId, stage: StageName) -> bool:
@@ -48,6 +49,14 @@ class TrackerContract:
         stage.log_metrics({"loss": 1.5}, step=2, time=T0)
         assert view.metrics(run_id, FIRST, "loss") == [(1, 2.0), (2, 1.5)]
         assert view.metrics(run_id, FIRST, "lr") == [(1, 0.1)]
+
+    def test_a_metric_name_may_hold_any_characters(
+        self, tracker: Tracker, view: TrackerView, run_id: RunId
+    ) -> None:
+        stage = tracker.start_stage(stage_run_info(run_id))
+        stage.log_metrics({"memory/max_active (GiB)": 3.5, "loss": 2.0}, step=1, time=T0)
+        assert view.metrics(run_id, FIRST, "memory/max_active (GiB)") == [(1, 3.5)]
+        assert view.metrics(run_id, FIRST, "loss") == [(1, 2.0)]
 
     def test_a_restarted_stage_continues_one_series(
         self, tracker: Tracker, view: TrackerView, run_id: RunId
