@@ -3,13 +3,15 @@
 A pipeline run is an MLflow run named after its run id, and each stage a nested run named after
 the stage. Both are found again by their ``distillery.*`` tags, so a stage that restarts on a
 new node reopens its run and continues its metric series. The stage's params are logged once,
-flattened to dotted keys.
+flattened to dotted keys. MLflow refuses a whole batch for one metric name it does not
+accept, so each name is first made one it accepts (``metric_key``).
 
 Two stages that start at once may both create the pipeline's run. Each then keeps the oldest
 and deletes its own, so they converge on one.
 """
 
 import json
+import re
 from collections.abc import Iterator, Mapping
 from datetime import datetime
 from itertools import batched
@@ -33,6 +35,7 @@ _STAGE: Final = "stage"
 _MAX_PARAM_LENGTH: Final = 6000
 _MAX_PARAMS_PER_BATCH: Final = 100
 _MAX_METRICS_PER_BATCH: Final = 1000
+_NOT_IN_METRIC_KEY: Final = re.compile(r"[^\w./\- :]")
 
 _RUN_STATUS: Final = {
     RunOutcome.SUCCEEDED: RunStatus.FINISHED,
@@ -103,13 +106,20 @@ class MlflowStageRun:
     def log_metrics(self, metrics: Mapping[str, float], *, step: int, time: datetime) -> None:
         timestamp = _ms(time)
         entries = (
-            {"key": k, "value": v, "timestamp": timestamp, "step": step} for k, v in metrics.items()
+            {"key": metric_key(k), "value": v, "timestamp": timestamp, "step": step}
+            for k, v in metrics.items()
         )
         for batch in batched(entries, _MAX_METRICS_PER_BATCH):
             self._api.log_batch(self.run_id, metrics=list(batch))
 
     def end(self, status: StageStatus) -> None:
         self._api.update_run(self.run_id, _stage_run_status(status), _now_ms())
+
+
+def metric_key(name: str) -> str:
+    """``name`` as MLflow accepts a metric name: each character other than a letter, a digit,
+    ``_``, ``-``, ``.``, a space, ``:`` or ``/`` becomes ``_``."""
+    return _NOT_IN_METRIC_KEY.sub("_", name)
 
 
 def flatten(params: Mapping[str, JsonValue], prefix: str = "") -> Iterator[tuple[str, str]]:
