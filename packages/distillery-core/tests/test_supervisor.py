@@ -57,7 +57,11 @@ from distillery.core.testing import (
 )
 
 RUN = RunId("r1")
-FAST = SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20), max_crash_retries=1)
+FAST = SupervisorSettings(
+    heartbeat_interval=timedelta(milliseconds=20),
+    max_crash_retries=1,
+    exit_grace=timedelta(seconds=2),
+)
 
 
 def _plan(**first_params: float) -> Plan:
@@ -249,14 +253,18 @@ class _CrashingProgram:
     """Writes a file named after the try into ``output_dir`` and ``_LOG_LINES`` and the
     ``_PROGRESS`` bar to stderr, then crashes, ``crashes`` times (always, if ``None``), then
     succeeds. With ``orphan_seconds``, it first starts a process that keeps its stdout and
-    stderr open that long after it ends."""
+    stderr open that long after it ends. With ``hang_seconds``, it ignores every command for
+    that long before it exits."""
 
     implementation_version = "1"
     params_model: type[BaseModel] = BaseModel
 
-    def __init__(self, crashes: int | None = None, orphan_seconds: float = 0) -> None:
+    def __init__(
+        self, crashes: int | None = None, orphan_seconds: float = 0, hang_seconds: float = 0
+    ) -> None:
         self.crashes = crashes
         self.orphan_seconds = orphan_seconds
+        self.hang_seconds = hang_seconds
         self.starts = 0
 
     def estimate_duration(self, params: BaseModel) -> timedelta:
@@ -266,13 +274,14 @@ class _CrashingProgram:
         self.starts += 1
         code = 3 if self.crashes is None or self.starts <= self.crashes else 0
         script = (
-            "import json, pathlib, subprocess, sys\n"
+            "import json, pathlib, subprocess, sys, time\n"
             "subprocess.Popen([sys.executable, '-c', "
             f"'import time; time.sleep({self.orphan_seconds})'])\n"
             "context = json.loads(pathlib.Path(sys.argv[1]).read_text())\n"
             f"(pathlib.Path(context['output_dir']) / 'try-{self.starts}').write_text('x')\n"
             "print('not json')\n"
             f"sys.stderr.write({chr(10).join(_LOG_LINES) + chr(10) + chr(13).join(_PROGRESS)!r})\n"
+            f"time.sleep({self.hang_seconds})\n"
             f"raise SystemExit({code})\n"
         )
         return [sys.executable, "-c", script, str(context_file)]
@@ -308,6 +317,31 @@ def test_processes_the_stage_started_end_with_it(
     started = time.monotonic()
     assert asyncio.run(supervisor.run()) is StageStatus.FAILED
     assert time.monotonic() - started < 10
+
+
+def test_a_stage_that_ignores_a_stop_is_killed_after_the_grace_period(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram(hang_seconds=30)
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+
+    async def stop_while_running() -> StageStatus:
+        task = asyncio.create_task(supervisor.run())
+        await _until_running(repo)
+        repo.update(lambda s: s.model_copy(update={"stop_requested": True}))
+        return await task
+
+    started = time.monotonic()
+    assert asyncio.run(stop_while_running()) is StageStatus.STOPPED_USER
+    assert time.monotonic() - started < 10
+    reason = repo.state().stage(FIRST).reason
+    assert reason.startswith(
+        "stage process did not checkpoint and exit within 0:00:02 of the request and was "
+        "killed; its last output:\n"
+    )
+    assert reason.endswith(_PROGRESS[-1][:STDERR_TAIL_WIDTH])
 
 
 def test_a_retried_stage_commits_only_its_last_try_outputs(

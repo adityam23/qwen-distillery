@@ -69,6 +69,9 @@ class SupervisorSettings:
     max_crash_retries: int = 2
     """How often a crashed stage process is restarted from its last checkpoint before the
     attempt fails."""
+    exit_grace: timedelta = timedelta(minutes=10)
+    """How long a stage process asked to checkpoint and exit has to do so before it is
+    killed."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -159,6 +162,9 @@ class Supervisor:
         self._superseded = False
         self._process: asyncio.subprocess.Process | None = None
         self._exit_task: asyncio.Task[None] | None = None
+        self._overdue_kill: asyncio.Task[None] | None = None
+        self._exit_overdue = False
+        """The stage process did not exit within ``exit_grace`` of the exit request."""
         self._resume_from: Path | None = None
         """The latest uploaded checkpoint, kept on disk for a crashed child to continue from."""
         self._pending: CheckpointSaved | None = None
@@ -178,7 +184,7 @@ class Supervisor:
         try:
             return await self._supervise()
         finally:
-            for task in (heartbeat, self._uploader, self._exit_task):
+            for task in (heartbeat, self._uploader, self._exit_task, self._overdue_kill):
                 if task is not None:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
@@ -187,7 +193,8 @@ class Supervisor:
             await self._tracking.close()
 
     def request_exit(self, reason: StageStatus) -> None:
-        """Ask the stage to checkpoint and exit, ending the attempt as ``reason``.
+        """Ask the stage to checkpoint and exit, ending the attempt as ``reason``. A stage
+        process that has not exited ``exit_grace`` after the request is killed.
 
         Used for a user stop, and later for budget and degradation exits and SIGTERM. Must be
         called from the supervisor's event loop. Only the first request counts.
@@ -229,6 +236,7 @@ class Supervisor:
 
         program = self._programs[spec.kind]
         crashes = 0
+        stderr_tail = ""
         while self._exit_reason is None and not self._superseded:
             context = StageContext(
                 params=spec.params,
@@ -256,13 +264,19 @@ class Supervisor:
             crashes += 1
             _log.warning("stage process exited with %s (crash %s)", code, crashes)
             if crashes > self._settings.max_crash_retries:
-                ended = f"stage process exited with {code}"
                 return await self._fail(
-                    f"{ended}; its last output:\n{stderr_tail}" if stderr_tail else ended
+                    _with_output(f"stage process exited with {code}", stderr_tail)
                 )
         if self._exit_reason is None:
             raise StaleAttemptError(f"{spec.name}/{self._tags.attempt_id} was superseded")
-        return await self._end(self._exit_reason)
+        reason = ""
+        if self._exit_overdue:
+            reason = _with_output(
+                "stage process did not checkpoint and exit within "
+                f"{self._settings.exit_grace} of the request and was killed",
+                stderr_tail,
+            )
+        return await self._end(self._exit_reason, reason=reason)
 
     def _download_inputs(self, manifests: Mapping[StageName, ArtifactManifest]) -> dict[str, Path]:
         inputs: dict[str, Path] = {}
@@ -346,18 +360,29 @@ class Supervisor:
             await asyncio.to_thread(_remove, older)
 
     async def _begin_exit(self) -> None:
-        """Pass the exit request to the running stage process, once per process. Without a
-        process, the supervise loop sees the request before it starts one. A stage that already
-        left ``running`` is not marked ``checkpointing``; its final transition records the
-        outcome."""
-        if self._process is None or self._exit_sent:
+        """Pass the exit request to the running stage process, once per process, and kill the
+        process if it has not exited ``exit_grace`` later. Without a process, the supervise
+        loop sees the request before it starts one. A stage that already left ``running`` is
+        not marked ``checkpointing``; its final transition records the outcome."""
+        process = self._process
+        if process is None or self._exit_sent:
             return
         self._exit_sent = True
+        self._overdue_kill = asyncio.create_task(self._kill_when_overdue(process))
         await self._send(CommandName.CHECKPOINT_AND_EXIT)
         try:
             await self._move(StageStatus.CHECKPOINTING, expected={StageStatus.RUNNING})
         except StaleAttemptError:
             _log.debug("not marking checkpointing", exc_info=True)
+
+    async def _kill_when_overdue(self, process: asyncio.subprocess.Process) -> None:
+        await asyncio.sleep(self._settings.exit_grace.total_seconds())
+        if process.returncode is None:
+            _log.warning(
+                "stage process did not exit within %s; killing it", self._settings.exit_grace
+            )
+            self._exit_overdue = True
+            _kill_session(process)
 
     async def _send(self, command: CommandName) -> None:
         process = self._process
@@ -472,6 +497,11 @@ def _kill_session(process: asyncio.subprocess.Process) -> None:
     none outlives it holding the GPU or its output."""
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
+
+
+def _with_output(message: str, stderr_tail: str) -> str:
+    """``message``, followed by the stage process's last output if it wrote any."""
+    return f"{message}; its last output:\n{stderr_tail}" if stderr_tail else message
 
 
 def _tail_line(line: bytes) -> str:

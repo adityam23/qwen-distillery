@@ -13,7 +13,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0007](0007-training-engines.md) | Training engines | Accepted (amended by [0030](0030-m1-spike-results.md) and [0038](0038-axolotl-train-sft-stage.md)) |
 | [0008](0008-compute-backends.md) | Compute backends | Accepted (SkyPilot-for-Runpod superseded by [0027](0027-runpod-backend.md); amended by [0031](0031-runpod-on-demand-pods.md)) |
 | [0009](0009-networking.md) | Networking | Accepted (amended by [0030](0030-m1-spike-results.md)) |
-| [0010](0010-stage-supervisor-and-relay.md) | Stage supervisor and relay protocol | Accepted (amended by [0028](0028-run-watcher.md), [0032](0032-watcher-protocol-as-built.md) and [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
+| [0010](0010-stage-supervisor-and-relay.md) | Stage supervisor and relay protocol | Accepted (amended by [0028](0028-run-watcher.md), [0032](0032-watcher-protocol-as-built.md), [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0039](0039-a-failed-stage-says-why.md)) |
 | [0011](0011-budget-calculator-and-cost-control.md) | Budget calculator and cost control | Accepted |
 | [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted |
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted |
