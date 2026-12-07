@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from distillery.core.api import FrozenModel
 from distillery.core.api.backend import Backend
 from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventName
 from distillery.core.api.mesh import MESH_PROXY_ENV
@@ -40,7 +41,7 @@ from distillery.core.node import (
     NodeEnvironment,
 )
 from distillery.core.notify import FilteredNotifier
-from distillery.core.plugins import load_plugin
+from distillery.core.plugins import UnknownPluginError, load_plugin
 from distillery.core.run.plan import StageGraph
 from distillery.core.secrets import plaintext_secrets, resolve_secrets
 
@@ -61,10 +62,8 @@ class PluginSection(BaseModel):
         return dict(self.model_extra or {})
 
 
-class MeshSection(BaseModel):
+class MeshSection(FrozenModel):
     """How nodes join the tailnet (ADR-0030)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     auth_key: str
     """A ``secret://`` reference to the key nodes join with."""
@@ -80,10 +79,8 @@ type Overlay = dict[str, JsonValue]
 """Settings laid over a plugin section: a key set to ``null`` removes it, ``kind`` stays."""
 
 
-class NodeSection(BaseModel):
+class NodeSection(FrozenModel):
     """What stage nodes run and are given."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     image: str | None = None
     """The image stage nodes run, pinned by digest."""
@@ -132,9 +129,7 @@ class NotifierSection(PluginSection):
         return events
 
 
-class UserConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class UserConfig(FrozenModel):
     secrets: PluginSection = PluginSection(kind="keyring")
     """Where ``secret://`` references are resolved; the OS keyring unless set (ADR-0019)."""
     store: PluginSection
@@ -243,7 +238,7 @@ def _overlaid(section: PluginSection, overlay: Overlay | None) -> PluginSection:
 
 def _node_section(group: PluginGroup, section: PluginSection, secrets: SecretProvider) -> SecretStr:
     """``section`` as a node gets it in its environment: JSON with its references resolved."""
-    settings = _resolved(load_plugin(group, section.kind), section, secrets)
+    settings = _resolved(_plugin(group, section.kind), section, secrets)
     return SecretStr(json.dumps({"kind": section.kind, **settings}))
 
 
@@ -258,7 +253,7 @@ def _plugin_from_env(
         section = PluginSection.model_validate_json(raw)
     except ValidationError as error:
         raise ConfigError(f"{variable} is invalid:\n{error}") from None
-    return _construct(load_plugin(group, section.kind), section.kind, section.settings)
+    return _construct(_plugin(group, section.kind), section.kind, section.settings)
 
 
 def default_config_path() -> Path:
@@ -288,7 +283,7 @@ def _load[M: BaseModel](model: type[M], path: Path) -> M:
 def _build(group: PluginGroup, section: PluginSection, secrets: SecretProvider) -> object:
     """Build the plugin of ``section`` once its ``secret://`` references are resolved through
     ``secrets``."""
-    plugin = load_plugin(group, section.kind)
+    plugin = _plugin(group, section.kind)
     return _construct(plugin, section.kind, _resolved(plugin, section, secrets))
 
 
@@ -339,3 +334,10 @@ class _NoSecrets:
 
     def get(self, ref: SecretRef) -> SecretStr:
         raise SecretError(f"{ref} cannot be used in the secrets section")
+
+
+def _plugin(group: PluginGroup, kind: str) -> Plugin[BaseModel, object]:
+    try:
+        return load_plugin(group, kind)
+    except UnknownPluginError as error:
+        raise ConfigError(str(error)) from None

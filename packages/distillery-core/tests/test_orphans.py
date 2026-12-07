@@ -1,8 +1,6 @@
 from distillery.core.api import (
     AttemptId,
     NodeHandle,
-    NodeLaunch,
-    NodeTags,
     RunId,
     StageKey,
     StageName,
@@ -16,14 +14,14 @@ from distillery.core.testing import (
     InMemoryStore,
     ManualClock,
     gpu_offer,
+    node_launch,
 )
 
 OFFER = gpu_offer()
 
 
 def _node(backend: FakeBackend, run: str, stage: StageName, attempt: str) -> NodeHandle:
-    tags = NodeTags(run_id=RunId(run), stage=stage, attempt_id=AttemptId(attempt))
-    return backend.provision(OFFER, NodeLaunch(image="i", command=("x",), tags=tags))
+    return backend.provision(OFFER, node_launch(RunId(run), stage, attempt))
 
 
 def test_only_nodes_of_live_attempts_are_kept(plan: Plan) -> None:

@@ -5,9 +5,16 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from distillery.core.api import SecretError, SecretNotFoundError, SecretProvider, SecretRef
+from distillery.core.api import (
+    PluginGroup,
+    SecretError,
+    SecretNotFoundError,
+    SecretProvider,
+    SecretRef,
+)
+from distillery.core.testing import check_entry_point
 from distillery.core.testing.contracts import SecretProviderContract
-from distillery.secrets.keyring import KeyringSecrets, KeyringSettings
+from distillery.secrets.keyring import PLUGIN, KeyringSecrets, KeyringSettings
 from distillery.secrets.keyring.testing import BrokenKeyring, MemoryKeyring
 
 REF = SecretRef(name="RUNPOD_API_KEY")
@@ -79,3 +86,7 @@ def test_env_file_path_expands_home(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     monkeypatch.setenv("HOME", str(tmp_path))
     settings = KeyringSettings.model_validate({"env_file": "~/.env"})
     assert settings.env_file == tmp_path / ".env"
+
+
+def test_the_keyring_entry_point_builds_a_provider() -> None:
+    check_entry_point(PluginGroup.SECRETS, "keyring", PLUGIN, {})

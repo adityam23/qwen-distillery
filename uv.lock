@@ -15,6 +15,7 @@ members = [
     "distillery-domain-coding",
     "distillery-engine-axolotl",
     "distillery-engine-verl",
+    "distillery-http",
     "distillery-models-qwen",
     "distillery-notifier-ntfy",
     "distillery-sandbox",
@@ -380,6 +381,7 @@ version = "0.0.0"
 source = { editable = "packages/distillery-backend-runpod" }
 dependencies = [
     { name = "distillery-core" },
+    { name = "distillery-http" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
@@ -387,6 +389,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "distillery-http", editable = "packages/distillery-http" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "pydantic", specifier = ">=2.10" },
 ]
@@ -462,6 +465,21 @@ dependencies = [
 requires-dist = [{ name = "distillery-core", editable = "packages/distillery-core" }]
 
 [[package]]
+name = "distillery-http"
+version = "0.0.0"
+source = { editable = "packages/distillery-http" }
+dependencies = [
+    { name = "distillery-core" },
+    { name = "httpx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "httpx", specifier = ">=0.28" },
+]
+
+[[package]]
 name = "distillery-models-qwen"
 version = "0.0.0"
 source = { editable = "packages/distillery-models-qwen" }
@@ -478,12 +496,14 @@ version = "0.0.0"
 source = { editable = "packages/distillery-notifier-ntfy" }
 dependencies = [
     { name = "distillery-core" },
+    { name = "distillery-http" },
     { name = "httpx" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "distillery-http", editable = "packages/distillery-http" },
     { name = "httpx", specifier = ">=0.28" },
 ]
 
@@ -558,12 +578,14 @@ version = "0.0.0"
 source = { editable = "packages/distillery-tracker-mlflow" }
 dependencies = [
     { name = "distillery-core" },
+    { name = "distillery-http" },
     { name = "httpx" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "distillery-http", editable = "packages/distillery-http" },
     { name = "httpx", specifier = ">=0.28" },
 ]
 
@@ -1219,6 +1241,7 @@ dependencies = [
     { name = "distillery-domain-coding" },
     { name = "distillery-engine-axolotl" },
     { name = "distillery-engine-verl" },
+    { name = "distillery-http" },
     { name = "distillery-models-qwen" },
     { name = "distillery-notifier-ntfy" },
     { name = "distillery-sandbox" },
@@ -1250,6 +1273,7 @@ requires-dist = [
     { name = "distillery-domain-coding", editable = "packages/distillery-domain-coding" },
     { name = "distillery-engine-axolotl", editable = "packages/distillery-engine-axolotl" },
     { name = "distillery-engine-verl", editable = "packages/distillery-engine-verl" },
+    { name = "distillery-http", editable = "packages/distillery-http" },
     { name = "distillery-models-qwen", editable = "packages/distillery-models-qwen" },
     { name = "distillery-notifier-ntfy", editable = "packages/distillery-notifier-ntfy" },
     { name = "distillery-sandbox", editable = "packages/distillery-sandbox" },

@@ -12,12 +12,13 @@ and deletes its own, so they converge on one.
 import json
 from collections.abc import Iterator, Mapping
 from datetime import datetime
-from time import time_ns
+from itertools import batched
 from typing import Any, Final
 
 from pydantic import JsonValue
 
 from distillery.core.api import RunId, RunOutcome, StageRunInfo, StageStatus
+from distillery.core.api.clock import system_clock
 from distillery.trackers.mlflow.rest import MlflowApi, RunStatus
 from distillery.trackers.mlflow.settings import MlflowSettings
 
@@ -68,11 +69,8 @@ class MlflowTracker:
             self._api.log_batch(run_id, tags={ATTEMPT_TAG: info.attempt_id})
             return MlflowStageRun(self._api, run_id)
         run_id = self._api.create_run(experiment_id, info.stage, _now_ms(), tags)
-        params = dict(flatten(info.params))
-        keys = list(params)
-        for start in range(0, len(keys), _MAX_PARAMS_PER_BATCH):
-            batch = {k: params[k] for k in keys[start : start + _MAX_PARAMS_PER_BATCH]}
-            self._api.log_batch(run_id, params=batch)
+        for batch in batched(flatten(info.params), _MAX_PARAMS_PER_BATCH):
+            self._api.log_batch(run_id, params=dict(batch))
         return MlflowStageRun(self._api, run_id)
 
     def end_run(self, run_id: RunId, outcome: RunOutcome) -> None:
@@ -104,14 +102,12 @@ class MlflowStageRun:
         self.run_id = run_id
 
     def log_metrics(self, metrics: Mapping[str, float], *, step: int, time: datetime) -> None:
-        timestamp = int(time.timestamp() * 1000)
-        entries = [
+        timestamp = _ms(time)
+        entries = (
             {"key": k, "value": v, "timestamp": timestamp, "step": step} for k, v in metrics.items()
-        ]
-        for start in range(0, len(entries), _MAX_METRICS_PER_BATCH):
-            self._api.log_batch(
-                self.run_id, metrics=entries[start : start + _MAX_METRICS_PER_BATCH]
-            )
+        )
+        for batch in batched(entries, _MAX_METRICS_PER_BATCH):
+            self._api.log_batch(self.run_id, metrics=list(batch))
 
     def end(self, status: StageStatus) -> None:
         self._api.update_run(self.run_id, _stage_run_status(status), _now_ms())
@@ -144,4 +140,9 @@ def _level(run: Mapping[str, Any]) -> str | None:
 
 
 def _now_ms() -> int:
-    return time_ns() // 1_000_000
+    return _ms(system_clock())
+
+
+def _ms(time: datetime) -> int:
+    """``time`` as MLflow timestamps it: milliseconds since the epoch."""
+    return int(time.timestamp() * 1000)

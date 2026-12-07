@@ -47,6 +47,7 @@ qwen-distillery/
 │   ├── distillery-core/            # domain model, interfaces, config, planner, calculator,
 │   │                               # runner, supervisor, ledger, data pipeline, decontamination
 │   ├── distillery-cli/             # `distillery` command (Typer)
+│   ├── distillery-http/            # HTTP client and service stand-ins shared by plugins
 │   ├── distillery-engine-axolotl/
 │   ├── distillery-engine-verl/
 │   ├── distillery-backend-skypilot/
@@ -70,6 +71,7 @@ The Python import namespace is `distillery` (implicit namespace packages: `disti
 
 1. `distillery.core` depends on no plugin package and on no heavy runtime library (no torch, mlflow, skypilot, boto3, ray). It defines interfaces and pure logic.
 2. Plugins depend only on `distillery.core.api`, the public interface module. Importing anything else from core is a lint error.
+   Plugin libraries such as `distillery.http` hold code that several plugins share. They follow the same rule, import no plugin, and only plugins import them, so the core, the CLI and the watcher never do.
 3. Plugins never import other plugins. Cross-plugin composition happens in core through interfaces.
 4. The CLI depends on core and discovers plugins at runtime through Python entry points (ADR-0005).
 5. These rules are enforced by import-linter contracts in CI (ADR-0023).

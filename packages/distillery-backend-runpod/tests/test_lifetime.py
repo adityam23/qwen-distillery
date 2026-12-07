@@ -4,7 +4,6 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import httpx
 import pytest
 
 from distillery.backends.runpod import lifetime
@@ -90,18 +89,6 @@ def test_the_pod_deletes_itself_with_its_own_key() -> None:
     delete()
     assert runpod.pods == {}
     assert keys == ["pod-key"]
-
-
-def test_transport_errors_are_retried_too() -> None:
-    calls: list[int] = []
-
-    def delete() -> None:
-        calls.append(1)
-        if len(calls) == 1:
-            raise httpx.ConnectError("no route")
-
-    guard(_python("pass"), _in(30), delete, sleep=lambda _: None)
-    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("missing", ["RUNPOD_POD_ID", "RUNPOD_API_KEY"])

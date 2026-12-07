@@ -12,10 +12,9 @@ from distillery.core.api import (
     StageStatus,
     Tracker,
 )
-from distillery.core.plugins import load_plugin
-from distillery.core.testing import FIRST, RUN_ID, SECOND, T0, stage_run_info
+from distillery.core.testing import FIRST, RUN_ID, SECOND, T0, check_entry_point, stage_run_info
 from distillery.core.testing.contracts import TrackerContract, TrackerView
-from distillery.trackers.mlflow import PLUGIN, MlflowError, MlflowTracker
+from distillery.trackers.mlflow import PLUGIN, MlflowError
 from distillery.trackers.mlflow.testing import FakeMlflow, MlflowView
 from distillery.trackers.mlflow.tracker import flatten
 
@@ -173,7 +172,4 @@ def test_params_are_flattened_and_truncated() -> None:
 
 
 def test_the_mlflow_entry_point_builds_a_tracker() -> None:
-    plugin = load_plugin(PluginGroup.TRACKERS, "mlflow")
-    assert plugin is PLUGIN
-    tracker = plugin.build({"url": "http://mlflow.test:5000"})
-    assert isinstance(tracker, MlflowTracker)
+    check_entry_point(PluginGroup.TRACKERS, "mlflow", PLUGIN, {"url": "http://mlflow.test:5000"})

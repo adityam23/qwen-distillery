@@ -8,13 +8,13 @@ from datetime import datetime
 from io import BytesIO
 from typing import BinaryIO
 
+from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.store import (
     ETag,
     ObjectInfo,
     ObjectNotFoundError,
     PreconditionFailedError,
 )
-from distillery.core.clock import Clock, system_clock
 
 
 @dataclass(frozen=True, slots=True)

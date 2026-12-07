@@ -15,9 +15,10 @@ from contextlib import suppress
 from datetime import datetime
 from io import BytesIO
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.events import RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.store import (
@@ -26,9 +27,9 @@ from distillery.core.api.store import (
     ObjectNotFoundError,
     PreconditionFailedError,
 )
-from distillery.core.clock import Clock, system_clock
 from distillery.core.run import events
 from distillery.core.run.active import ActiveRuns
+from distillery.core.run.documents import find_document, get_document, put_document
 from distillery.core.run.layout import RunLayout
 from distillery.core.run.ledger import LedgerEntry
 from distillery.core.run.log import AppendLog
@@ -81,14 +82,14 @@ class RunRepository:
         if plan.run_id != self.run_id:
             raise ValueError(f"plan is for run {plan.run_id!r}, not {self.run_id!r}")
         try:
-            self._store.put(self._layout.plan, _dump(plan), if_none_match=True)
+            put_document(self._store, self._layout.plan, plan, if_none_match=True)
         except PreconditionFailedError:
             if self.plan() != plan:
                 raise RunExistsError(self.run_id) from None
         initial = RunState.for_plan(plan)
         state = _with_events(initial, events.run_started(initial, now=plan.created_at))
         try:
-            self._store.put(self._layout.state, _dump(state), if_none_match=True)
+            put_document(self._store, self._layout.state, state, if_none_match=True)
         except PreconditionFailedError:
             # An untouched initial state is this same create, repeated after a crash before the
             # run was marked active. Finishing it is safe.
@@ -99,10 +100,10 @@ class RunRepository:
         return state
 
     def plan(self) -> Plan:
-        return Plan.model_validate_json(self._read(self._layout.plan)[0])
+        return self._read(self._layout.plan, Plan)[0]
 
     def state(self) -> RunState:
-        return RunState.model_validate_json(self._read(self._layout.state)[0])
+        return self._read(self._layout.state, RunState)[0]
 
     def update(self, change: Callable[[RunState], RunState]) -> RunState:
         """Apply ``change`` to the current state and write the result by conditional write.
@@ -115,15 +116,14 @@ class RunRepository:
         The events of the change are derived from it and written after the state.
         """
         for _ in range(self._max_update_tries):
-            raw, etag = self._read(self._layout.state)
-            current = RunState.model_validate_json(raw)
+            current, etag = self._read(self._layout.state, RunState)
             new = change(current)
             if new == current:
                 return current
             self._write_events(current)
             new = _with_events(new, events.changes(current, new, now=self._clock()), current)
             try:
-                self._store.put(self._layout.state, _dump(new), if_match=etag)
+                put_document(self._store, self._layout.state, new, if_match=etag)
             except PreconditionFailedError:
                 continue
             self._write_events(new)
@@ -160,22 +160,16 @@ class RunRepository:
 
     def notified(self) -> int:
         """How many of the run's events were sent to the notifiers."""
-        try:
-            body, _ = self._store.get(self._layout.notified)
-        except ObjectNotFoundError:
-            return 0
-        return Notified.model_validate_json(body.read()).sent
+        notified = find_document(self._store, self._layout.notified, Notified)
+        return 0 if notified is None else notified.sent
 
     def mark_notified(self, sent: int) -> None:
         """Record that the first ``sent`` events were sent. Only the watcher writes it, so no
         conditional write."""
-        self._store.put(
-            self._layout.notified, BytesIO(Notified(sent=sent).model_dump_json().encode())
-        )
+        put_document(self._store, self._layout.notified, Notified(sent=sent))
 
     def _event(self, number: int) -> RunEvent:
-        body, _ = self._store.get(self._layout.event(number))
-        return RunEvent.model_validate_json(body.read())
+        return get_document(self._store, self._layout.event(number), RunEvent)[0]
 
     def _write_events(self, state: RunState) -> None:
         """Write the events of the change that produced ``state``, unless already written."""
@@ -183,18 +177,13 @@ class RunRepository:
         for number, event in enumerate(state.latest_events, start=first):
             # Written already, if this change's writer or the one after it got there first.
             with suppress(PreconditionFailedError):
-                self._store.put(
-                    self._layout.event(number),
-                    BytesIO(event.model_dump_json().encode()),
-                    if_none_match=True,
-                )
+                put_document(self._store, self._layout.event(number), event, if_none_match=True)
 
-    def _read(self, key: str) -> tuple[bytes, ETag]:
+    def _read[M: BaseModel](self, key: str, model: type[M]) -> tuple[M, ETag]:
         try:
-            body, etag = self._store.get(key)
+            return get_document(self._store, key, model)
         except ObjectNotFoundError:
             raise RunNotFoundError(self.run_id) from None
-        return body.read(), etag
 
 
 def _with_events(
@@ -205,7 +194,3 @@ def _with_events(
     return state.model_copy(
         update={"event_count": count + len(new_events), "latest_events": new_events}
     )
-
-
-def _dump(model: Plan | RunState) -> BytesIO:
-    return BytesIO(model.model_dump_json(indent=2).encode())

@@ -9,18 +9,17 @@ Service (GNOME Keyring, KWallet, oo7). A value the keyring does not have is look
 from pathlib import Path
 
 from dotenv import dotenv_values
-from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+from pydantic import SecretStr, field_validator
 
 import keyring
+from distillery.core.api import FrozenModel
 from distillery.core.api.secrets import SecretError, SecretNotFoundError, SecretRef
 from keyring.backend import KeyringBackend
 from keyring.errors import KeyringError
 
 
-class KeyringSettings(BaseModel):
+class KeyringSettings(FrozenModel):
     """The ``secrets:`` section of the user config for ``kind: keyring``."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     service: str = "distillery"
     """The keyring service all of distillery's secrets are stored under."""

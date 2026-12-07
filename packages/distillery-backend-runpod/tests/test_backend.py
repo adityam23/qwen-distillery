@@ -7,34 +7,33 @@ from decimal import Decimal
 import pytest
 from pydantic import SecretStr
 
-from distillery.backends.runpod import PLUGIN, RunpodBackend, RunpodSettings
+from distillery.backends.runpod import PLUGIN, RunpodBackend
 from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
 from distillery.backends.runpod.rest import RunpodApiError
 from distillery.backends.runpod.testing import FakeRunpod
 from distillery.core.api import (
-    AttemptId,
     Backend,
     LaunchRejectedError,
     NoCapacityError,
     NodeLaunch,
     NodeStatus,
-    NodeTags,
     Offer,
+    PluginGroup,
     ResourceRequirement,
     RunId,
     StageName,
 )
+from distillery.core.testing import ONE_GPU, check_entry_point, node_tags
 from distillery.core.testing.contracts import BackendContract
 
-TAGS = NodeTags(run_id=RunId("r1"), stage=StageName("train"), attempt_id=AttemptId("a1b2"))
+TAGS = node_tags(stage=StageName("train"), attempt="a1b2")
 LAUNCH = NodeLaunch(
     image="ghcr.io/x/node@sha256:1",
     command=("distillery-supervisor", "--run", "r1", "--stage", "two words"),
     env={"DISTILLERY_BOOTSTRAP": "x"},
     tags=TAGS,
 )
-ONE_GPU = ResourceRequirement(gpu_count=1)
 DEADLINE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
 
@@ -207,6 +206,14 @@ def test_http_errors_raise_runpod_api_errors(
         fake_backend.nodes()
 
 
+def test_requests_without_a_reply_raise_runpod_api_errors(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    runpod.unreachable = True
+    with pytest.raises(RunpodApiError, match="GET /catalog/gpus: unreachable"):
+        fake_backend.offers(ONE_GPU)
+
+
 @pytest.mark.parametrize("status", [401, 402, 409, 413, 422])
 def test_account_and_request_errors_reject_the_launch(
     fake_backend: RunpodBackend, runpod: FakeRunpod, status: int
@@ -247,9 +254,8 @@ def test_pod_names_round_trip() -> None:
     assert parse_pod_name(pod_name(TAGS)) == TAGS
 
 
-def test_plugin_builds_the_backend_from_settings() -> None:
-    assert isinstance(PLUGIN.build({"api_key": "k"}), RunpodBackend)
-    assert PLUGIN.config_model is RunpodSettings
+def test_the_runpod_entry_point_builds_a_backend() -> None:
+    check_entry_point(PluginGroup.BACKENDS, "runpod", PLUGIN, {"api_key": "k"})
 
 
 def test_provision_passes_secrets_in_the_env_and_guards_the_lifetime(

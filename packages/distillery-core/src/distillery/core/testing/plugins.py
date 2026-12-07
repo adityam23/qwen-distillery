@@ -9,12 +9,15 @@ and tracker. The registry holds them weakly: an object lives only as long as its
 import json
 import uuid
 import weakref
+from collections.abc import Mapping
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import BaseModel, SecretStr
 
-from distillery.core.api.plugin import Plugin
+from distillery.core.api import FrozenModel
+from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.node import STORE_ENV, TRACKER_ENV, NodeEnvironment
+from distillery.core.plugins import load_plugin
 from distillery.core.testing.store import InMemoryStore
 from distillery.core.testing.tracker import RecordingTracker
 
@@ -24,10 +27,8 @@ RECORDING: Final = "recording"
 _instances: weakref.WeakValueDictionary[str, object] = weakref.WeakValueDictionary()
 
 
-class SharedInstance(BaseModel):
+class SharedInstance(FrozenModel):
     """The section of a ``memory`` store or ``recording`` tracker: which object it names."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     instance: str
 
@@ -60,3 +61,12 @@ def _section(kind: str, instance: InMemoryStore | RecordingTracker) -> SecretStr
     name = uuid.uuid4().hex
     _instances[name] = instance
     return SecretStr(json.dumps({"kind": kind, "instance": name}))
+
+
+def check_entry_point[C: BaseModel, T](
+    group: PluginGroup, kind: str, plugin: Plugin[C, T], settings: Mapping[str, object]
+) -> None:
+    """Check that the entry point ``kind`` of ``group`` is ``plugin`` and that it builds from
+    ``settings``, as the core loads it from a user config."""
+    assert load_plugin(group, kind) is plugin
+    plugin.build(settings)

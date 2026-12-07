@@ -10,7 +10,7 @@ from distillery.core.api._model import ApiModel
 from distillery.core.api.backend import NodeHandle
 from distillery.core.api.events import RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
-from distillery.core.api.stage import StageStatus
+from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.tracker import RunOutcome
 from distillery.core.run.plan import Plan
 
@@ -110,21 +110,18 @@ class RunState(ApiModel):
         the stage is in one of the ``expected`` statuses. Moving to a status that is not active
         ends the attempt, with ``to`` as its outcome and ``reason`` as why.
         """
-        current = self.stage(stage)
-        attempt = current.current_attempt
-        if attempt is None or attempt.attempt_id != attempt_id or current.status not in expected:
-            raise StaleAttemptError(f"{stage}/{attempt_id} is not in {sorted(expected)}")
-        if not to.is_active:
-            attempt = attempt.end(to, now=now, reason=reason)
-        return self._with_status(
-            stage, to, reason=reason, attempts=(*current.attempts[:-1], attempt)
-        )
+        self._current_attempt(stage, attempt_id, expected, f"in {sorted(expected)}")
+        if to.is_active:
+            return self._with_status(stage, to, reason=reason)
+        return self._end_attempt(stage, to, now=now, reason=reason, status=to, status_reason=reason)
 
     def is_live_attempt(self, stage: StageName, attempt_id: AttemptId) -> bool:
         """Whether ``attempt_id`` is the stage's current attempt and the stage is active."""
-        current = self.stage(stage)
-        attempt = current.current_attempt
-        return attempt is not None and attempt.attempt_id == attempt_id and current.status.is_active
+        try:
+            self._current_attempt(stage, attempt_id, ACTIVE_STATUSES, "an active attempt")
+        except StaleAttemptError:
+            return False
+        return True
 
     def start_attempt(
         self, stage: StageName, *, attempt_id: AttemptId, stage_key: StageKey, now: datetime
@@ -156,20 +153,15 @@ class RunState(ApiModel):
         The attempt ends as ``stalled`` for ``reason``; the stage records since when it has
         been waiting.
         """
-        current = self.stage(stage)
-        attempt = current.current_attempt
-        if (
-            attempt is None
-            or attempt.attempt_id != attempt_id
-            or current.status is not StageStatus.PROVISIONING
-            or attempt.node is not None
-        ):
-            raise StaleAttemptError(f"{stage}/{attempt_id} is not provisioning without a node")
-        ended = attempt.end(StageStatus.STALLED, now=now, reason=reason)
-        return self._with_status(
+        current = self._current_attempt(
+            stage, attempt_id, {StageStatus.PROVISIONING}, "provisioning", without_node=True
+        )
+        return self._end_attempt(
             stage,
-            StageStatus.PENDING,
-            attempts=(*current.attempts[:-1], ended),
+            StageStatus.STALLED,
+            now=now,
+            reason=reason,
+            status=StageStatus.PENDING,
             waiting_since=current.waiting_since or now,
         )
 
@@ -184,15 +176,14 @@ class RunState(ApiModel):
     ) -> "RunState":
         """End the current attempt, whose node was lost, as ``outcome`` for ``reason`` and put
         the stage back to ``pending``, so it starts again from its last checkpoint."""
-        if not self.is_live_attempt(stage, attempt_id):
-            raise StaleAttemptError(f"{stage}/{attempt_id} is not an active attempt")
-        current = self.stage(stage)
-        ended = current.attempts[-1].end(outcome, now=now, reason=reason)
-        return self._with_status(
+        self._current_attempt(stage, attempt_id, ACTIVE_STATUSES, "an active attempt")
+        return self._end_attempt(
             stage,
-            StageStatus.PENDING,
-            reason="restarting from the last checkpoint",
-            attempts=(*current.attempts[:-1], ended),
+            outcome,
+            now=now,
+            reason=reason,
+            status=StageStatus.PENDING,
+            status_reason="restarting from the last checkpoint",
         )
 
     def resume(self) -> "RunState":
@@ -245,6 +236,52 @@ class RunState(ApiModel):
         current = self.stage(stage)
         return self.with_stage(
             stage, current.model_copy(update={"status": status, "reason": reason, **update})
+        )
+
+    def _current_attempt(
+        self,
+        stage: StageName,
+        attempt_id: AttemptId,
+        expected: Collection[StageStatus],
+        what: str,
+        *,
+        without_node: bool = False,
+    ) -> StageState:
+        """The stage, if ``attempt_id`` is its current attempt and its status is ``expected``;
+        else ``StaleAttemptError`` saying the attempt is not ``what``."""
+        current = self.stage(stage)
+        attempt = current.current_attempt
+        if (
+            attempt is None
+            or attempt.attempt_id != attempt_id
+            or current.status not in expected
+            or (without_node and attempt.node is not None)
+        ):
+            node = " without a node" if without_node else ""
+            raise StaleAttemptError(f"{stage}/{attempt_id} is not {what}{node}")
+        return current
+
+    def _end_attempt(
+        self,
+        stage: StageName,
+        outcome: StageStatus,
+        *,
+        now: datetime,
+        reason: str,
+        status: StageStatus,
+        status_reason: str = "",
+        **update: object,
+    ) -> "RunState":
+        """End the stage's current attempt as ``outcome`` for ``reason`` and move the stage to
+        ``status``."""
+        current = self.stage(stage)
+        ended = current.attempts[-1].end(outcome, now=now, reason=reason)
+        return self._with_status(
+            stage,
+            status,
+            reason=status_reason,
+            attempts=(*current.attempts[:-1], ended),
+            **update,
         )
 
     def _expect_pending(self, stage: StageName) -> StageState:

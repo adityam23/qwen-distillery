@@ -11,7 +11,7 @@ from typing import Final
 
 from pydantic import JsonValue
 
-from distillery.core.api.backend import Offer, ResourceRequirement
+from distillery.core.api.backend import NodeLaunch, NodeTags, Offer, ResourceRequirement
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind, StageStatus
@@ -79,6 +79,23 @@ def stage_run_info(
         image="img@sha256:abc",
         params=params or {},
     )
+
+
+def node_tags(run_id: RunId = RUN_ID, stage: StageName = FIRST, attempt: str = "a1") -> NodeTags:
+    """The tags of the node that runs ``attempt`` of ``stage``."""
+    return NodeTags(run_id=run_id, stage=stage, attempt_id=AttemptId(attempt))
+
+
+def node_launch(
+    run_id: RunId = RUN_ID,
+    stage: StageName = FIRST,
+    attempt: str = "a1",
+    *,
+    image: str = "img",
+    command: tuple[str, ...] = ("true",),
+) -> NodeLaunch:
+    """What a backend starts on the node that runs ``attempt`` of ``stage``."""
+    return NodeLaunch(image=image, command=command, tags=node_tags(run_id, stage, attempt))
 
 
 T0: Final = datetime(2026, 1, 1, tzinfo=UTC)

@@ -8,7 +8,6 @@ from distillery.core.api import (
     AttemptId,
     EventType,
     NodeHandle,
-    NodeTags,
     RunEvent,
     RunId,
     RunOutcome,
@@ -36,7 +35,7 @@ from distillery.core.run import (
     total_usd,
 )
 from distillery.core.run.layout import RunLayout
-from distillery.core.testing import FIRST, SECOND, T0, InMemoryStore, ManualClock
+from distillery.core.testing import FIRST, SECOND, T0, InMemoryStore, ManualClock, node_tags
 
 
 @pytest.fixture
@@ -289,9 +288,7 @@ def test_stage_lifecycle_methods(plan: Plan) -> None:
         retracted.stall(FIRST, reason="waited too long").stage(FIRST).status is StageStatus.STALLED
     )
 
-    node = NodeHandle(
-        backend="fake", node_id="n1", tags=NodeTags(run_id=plan.run_id, stage=FIRST, attempt_id=a1)
-    )
+    node = NodeHandle(backend="fake", node_id="n1", tags=node_tags(plan.run_id, FIRST, a1))
     with_node = started.with_node(FIRST, attempt_id=a1, node=node)
     assert with_node.stage(FIRST).attempts[0].node == node
     with pytest.raises(StaleAttemptError):

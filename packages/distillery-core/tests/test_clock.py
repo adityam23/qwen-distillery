@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from distillery.core.clock import system_clock
+from distillery.core.api.clock import system_clock
 from distillery.core.testing import ManualClock
 
 

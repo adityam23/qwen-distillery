@@ -8,7 +8,7 @@ stage and attempt (``naming``).
 import math
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
@@ -23,6 +23,7 @@ from distillery.backends.runpod.rest import (
 from distillery.backends.runpod.settings import RunpodSettings
 from distillery.core.api import (
     BackendCapabilities,
+    FrozenModel,
     NodeHandle,
     NodeLaunch,
     NodeStatus,
@@ -45,10 +46,8 @@ _STATUS: Final = {
 }
 
 
-class _PodOffer(BaseModel):
+class _PodOffer(FrozenModel):
     """What ``provision`` needs to create the pod of an offer, kept in ``Offer.offer_id``."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     cloud: Cloud
     gpu_type: str

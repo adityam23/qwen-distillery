@@ -153,3 +153,10 @@ class ArtifactStoreContract:
         store.delete(f"{prefix}a", if_match=current)
         with pytest.raises(ObjectNotFoundError):
             store.head(f"{prefix}a")
+
+    def test_if_match_and_if_none_match_are_exclusive(
+        self, store: ArtifactStore, prefix: str
+    ) -> None:
+        etag = store.put(f"{prefix}a", BytesIO(b"x"))
+        with pytest.raises(ValueError, match="mutually exclusive"):
+            store.put(f"{prefix}a", BytesIO(b"y"), if_match=etag, if_none_match=True)

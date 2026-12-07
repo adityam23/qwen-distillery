@@ -30,7 +30,7 @@ from distillery.core.node import (
     TRACKER_ENV,
     NodeEnvironment,
 )
-from distillery.core.plugins import UnknownPluginError, load_plugin
+from distillery.core.plugins import load_plugin
 from distillery.core.testing import (
     FIRST,
     FakeBackend,
@@ -183,9 +183,10 @@ def test_plaintext_secrets_are_refused(tmp_path: Path, backend: str, where: str)
         config.make_backend(config.make_secrets())
 
 
-def test_unknown_plugin_names_the_installed_ones() -> None:
-    with pytest.raises(UnknownPluginError, match=r"'nope' \(available: broken, fake\)"):
-        load_plugin(PluginGroup.BACKENDS, "nope")
+def test_unknown_plugin_is_a_config_error_naming_the_installed_ones(tmp_path: Path) -> None:
+    config = UserConfig.load(_write(tmp_path, "store: {kind: memory}\nbackend: {kind: nope}\n"))
+    with pytest.raises(ConfigError, match=r"'nope' \(available: broken, fake\)"):
+        config.make_backend(config.make_secrets())
 
 
 def test_entry_point_must_name_a_plugin() -> None:

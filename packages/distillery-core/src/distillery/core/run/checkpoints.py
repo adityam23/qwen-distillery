@@ -6,14 +6,14 @@ of the stage continues from the pointer. Keeping the best checkpoint by eval sco
 eval.
 """
 
-from io import BytesIO
 from pathlib import Path
 
 from pydantic import Field
 
 from distillery.core.api._model import ApiModel
 from distillery.core.api.ids import RunId, StageName
-from distillery.core.api.store import ArtifactStore, ObjectNotFoundError
+from distillery.core.api.store import ArtifactStore
+from distillery.core.run.documents import find_document, put_document
 from distillery.core.run.files import delete_tree, download_tree, upload_tree
 from distillery.core.run.layout import RunLayout
 
@@ -30,21 +30,17 @@ class Checkpoints:
 
     def latest(self) -> int | None:
         """The step of the latest checkpoint, or ``None`` if there is none."""
-        try:
-            body, _ = self._store.get(self._layout.latest_checkpoint(self._stage))
-        except ObjectNotFoundError:
-            return None
-        return CheckpointPointer.model_validate_json(body.read()).step
+        pointer = find_document(
+            self._store, self._layout.latest_checkpoint(self._stage), CheckpointPointer
+        )
+        return None if pointer is None else pointer.step
 
     def save(self, step: int, local: Path) -> None:
         """Upload the checkpoint in ``local`` and make it the latest."""
         previous = self.latest()
         upload_tree(self._store, local, self._prefix(step))
         pointer = CheckpointPointer(step=step)
-        self._store.put(
-            self._layout.latest_checkpoint(self._stage),
-            BytesIO(pointer.model_dump_json().encode()),
-        )
+        put_document(self._store, self._layout.latest_checkpoint(self._stage), pointer)
         if previous is not None and previous != step:
             delete_tree(self._store, self._prefix(previous))
 

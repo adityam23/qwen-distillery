@@ -24,7 +24,6 @@ import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Final
 
 from distillery.core.api.backend import (
     Backend,
@@ -35,11 +34,11 @@ from distillery.core.api.backend import (
     NodeTags,
     Offer,
 )
+from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
-from distillery.core.api.stage import StageStatus
+from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import RunOutcome, Tracker
-from distillery.core.clock import Clock, system_clock
 from distillery.core.node import NodeEnvironment
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run.active import ActiveRuns
@@ -54,8 +53,6 @@ from distillery.core.supervisor import supervisor_command
 from distillery.core.tracking import end_run
 
 _log = logging.getLogger(__name__)
-
-_ACTIVE: Final = frozenset(s for s in StageStatus if s.is_active)
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +157,7 @@ class RunWatcher:
                 lambda s: s.transition(
                     name,
                     attempt_id=attempt_id,
-                    expected=_ACTIVE,
+                    expected=ACTIVE_STATUSES,
                     to=StageStatus.FAILED,
                     now=now,
                     reason=f"{lost}; too many losses",

@@ -1,0 +1,18 @@
+[project]
+name = "distillery-http"
+version = "0.0.0"
+description = "HTTP clients for the plugins whose services speak HTTP."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "distillery-core",
+    "httpx>=0.28",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/distillery"]

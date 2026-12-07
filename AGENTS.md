@@ -29,10 +29,11 @@ The repository is a uv workspace. Every package in `packages/` is published sepa
 
 - `distillery-core` (`distillery.core`) holds the domain and the orchestration logic. `distillery.core.api` is the only surface plugins may import: the plugin protocols (`Backend`, `ArtifactStore`, `SecretProvider`, `Notifier`, `Tracker`), the ids, events and stage models.
 - Plugins (`distillery-backend-*`, `distillery-store-*`, `distillery-secrets-*`, `distillery-notifier-*`, `distillery-tracker-*`) each export a `PLUGIN = Plugin(config_model, factory)` and register it under an entry-point group from `PluginGroup` in `distillery.core.api.plugin`. The core finds them through `distillery.core.plugins`; it never imports them by name.
+- `distillery-http` (`distillery.http`) is a library for plugins, not a plugin: `connect` builds the client of a plugin's HTTP service (through the mesh proxy on mesh nodes), and `Service` turns error replies and requests without a reply into the plugin's own error. The Runpod, MLflow and ntfy plugins use it.
 - `distillery-cli` and `distillery-watcher` sit on top of the core and wire plugins together only through entry points.
 - Packages without code yet (engines, models, teacher, domain, sandbox, Infisical secrets) are placeholders for later milestones.
 
-import-linter enforces these layers in `make check`: the core imports no plugin, CLI or watcher, and no heavy library (torch, mlflow, sky, boto3, ray, transformers, vllm); plugins import only `distillery.core.api`; plugins never import each other; the CLI and watcher never import plugins. Fix a violation by moving the code to the right layer, never by loosening a contract.
+import-linter enforces these layers in `make check`: the core imports no plugin, CLI or watcher, and no heavy library (torch, mlflow, sky, boto3, ray, transformers, vllm); plugins and `distillery.http` import only `distillery.core.api`; plugins never import each other; only plugins import `distillery.http`; the CLI and watcher never import plugins. Fix a violation by moving the code to the right layer, never by loosening a contract.
 
 ### Run lifecycle
 
@@ -43,11 +44,11 @@ The artifact store is the single source of truth. Each run has a plan, a `state.
 - On each node, `distillery-supervisor` (`supervisor.py`) restores the latest checkpoint, runs the stage program, writes the heartbeat lease, uploads checkpoints and outputs, and records the attempt's outcome in the state. The node image is built from `images/node/`.
 - Stage kinds are programs resolved in `distillery.core.stages`. The `noop` kind, driven by `distillery selftest`, exercises the whole flow without training.
 
-Plugin interfaces are synchronous. The supervisor and watcher are asyncio and call plugins through `asyncio.to_thread`. Time goes through `distillery.core.clock.Clock` so tests can drive it with `ManualClock`.
+Plugin interfaces are synchronous. The supervisor and watcher are asyncio and call plugins through `asyncio.to_thread`. Time goes through `distillery.core.api.clock.Clock` so tests can drive it with `ManualClock`.
 
 ### Testing
 
-- Fakes, fixtures and harnesses live in `distillery.core.testing` (in-memory store, fake backend shaped like Runpod with an in-process launcher, recording notifier and tracker, in-memory secrets, manual clock, sample offers and graphs). In-process nodes start through `run_node` like real ones and find the test's store and tracker through the `memory` and `recording` plugins (`testing.node_environment`). Plugin-specific stand-ins live in that plugin's own `testing.py` (for example `FakeRunpod`). Import them; never re-declare a fake in a test file.
+- Fakes, fixtures and harnesses live in `distillery.core.testing` (in-memory store, fake backend shaped like Runpod with an in-process launcher, recording notifier and tracker, in-memory secrets, manual clock, sample offers and graphs). In-process nodes start through `run_node` like real ones and find the test's store and tracker through the `memory` and `recording` plugins (`testing.node_environment`). Plugin-specific stand-ins live in that plugin's own `testing.py` (for example `FakeRunpod`); stand-ins for HTTP services subclass `distillery.http.testing.FakeService`. Each plugin's entry point is tested with `testing.check_entry_point`. Import them; never re-declare a fake in a test file.
 - Every implementation of a plugin protocol must pass its shared contract suite in `distillery.core.testing.contracts` (`ArtifactStoreContract`, `BackendContract`, `SecretProviderContract`, `NotifierContract`, `TrackerContract`), by subclassing it and providing its fixtures. Write-only protocols take a read-back fixture (`delivered`, a `TrackerView`). The fakes, the plugins' stand-ins and the live services all run the same suite. Add a protocol, add its contract suite.
 - Sample offers, graphs, events and tracking labels come from `distillery.core.testing` (`gpu_offer`, `noop_graph`, `stage_event`, `stage_run_info`, ...).
 - Live-service tests are marked `integration`. They get their server from `distillery.core.testing.services` (`live_service`, `throwaway_container`), which starts a container and removes it afterwards.
@@ -65,7 +66,7 @@ These rules exist because duplication crept in one PR at a time, each copying th
 
 ## Conventions
 
-- Python 3.12 (ADR-0025). Ruff with line length 100, absolute imports only, pyright strict. Pydantic models for config and API types are frozen with `extra="forbid"`.
+- Python 3.12 (ADR-0025). Ruff with line length 100, absolute imports only, pyright strict. Pydantic models for config, settings and params subclass `FrozenModel` (frozen, `extra="forbid"`); API types subclass the strict `ApiModel`.
 - Secrets in config are references such as `secret://NAME`, resolved by the core (ADR-0019). Never log or print a resolved secret.
 - `docs/DECISIONS.md` is a local, gitignored scratch file for decisions not yet recorded in an ADR. Never commit it.
 - Write Markdown prose in full sentences without hard-wrapping paragraphs.

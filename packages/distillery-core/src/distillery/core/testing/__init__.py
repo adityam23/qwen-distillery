@@ -8,7 +8,7 @@ from distillery.core.testing.backend import FakeBackend, NodeLauncher, NullLaunc
 from distillery.core.testing.clock import ManualClock
 from distillery.core.testing.launcher import InProcessLauncher
 from distillery.core.testing.notify import RecordingNotifier
-from distillery.core.testing.plugins import node_environment
+from distillery.core.testing.plugins import check_entry_point, node_environment
 from distillery.core.testing.samples import (
     FIRST,
     ONE_GPU,
@@ -17,6 +17,8 @@ from distillery.core.testing.samples import (
     T0,
     every_event,
     gpu_offer,
+    node_launch,
+    node_tags,
     noop_graph,
     run_event,
     stage_event,
@@ -42,9 +44,12 @@ __all__ = [
     "RecordedStage",
     "RecordingNotifier",
     "RecordingTracker",
+    "check_entry_point",
     "every_event",
     "gpu_offer",
     "node_environment",
+    "node_launch",
+    "node_tags",
     "noop_graph",
     "run_event",
     "stage_event",

@@ -5,7 +5,6 @@ import pytest
 
 from distillery.core.api import ArtifactStore
 from distillery.core.api.store import ETag, PreconditionFailedError
-from distillery.core.config import UserConfig
 from distillery.core.testing.contracts import ArtifactStoreContract
 from distillery.stores.s3 import S3Settings, S3Store, make_client
 
@@ -63,13 +62,3 @@ def test_failed_multipart_leaves_no_upload_behind(
         Bucket=s3_settings.bucket, Prefix=s3_settings.prefix + key
     )
     assert uploads.get("Uploads", []) == []
-
-
-def test_config_builds_the_store_through_its_entry_point(s3_settings: S3Settings) -> None:
-    config = UserConfig.model_validate(
-        {
-            "store": {"kind": "s3", **s3_settings.model_dump(exclude_none=True)},
-            "backend": {"kind": "unused"},
-        }
-    )
-    assert isinstance(config.make_store(config.make_secrets()), S3Store)

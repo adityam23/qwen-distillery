@@ -1,12 +1,12 @@
 """Append-only logs of small JSON entries in the store, such as the ledger."""
 
 import secrets
-from io import BytesIO
 
 from pydantic import BaseModel
 
+from distillery.core.api.clock import Clock
 from distillery.core.api.store import ArtifactStore
-from distillery.core.clock import Clock
+from distillery.core.run.documents import get_document, put_document
 
 
 class AppendLog[T: BaseModel]:
@@ -25,13 +25,12 @@ class AppendLog[T: BaseModel]:
     def append(self, entry: T) -> str:
         """Write ``entry`` and return its key."""
         key = f"{self._prefix}{self._clock():%Y%m%dT%H%M%S%fZ}-{secrets.token_hex(8)}.json"
-        self._store.put(key, BytesIO(entry.model_dump_json().encode()), if_none_match=True)
+        put_document(self._store, key, entry, if_none_match=True)
         return key
 
     def read(self) -> list[T]:
         """Every entry, in key order."""
-        return [self._get(info.key) for info in self._store.list(self._prefix)]
-
-    def _get(self, key: str) -> T:
-        body, _ = self._store.get(key)
-        return self._model.model_validate_json(body.read())
+        return [
+            get_document(self._store, info.key, self._model)[0]
+            for info in self._store.list(self._prefix)
+        ]

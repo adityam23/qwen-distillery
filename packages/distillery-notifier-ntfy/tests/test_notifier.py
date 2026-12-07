@@ -3,10 +3,9 @@ from collections.abc import Callable
 import pytest
 
 from distillery.core.api import EventType, Notifier, PluginGroup, StageStatus
-from distillery.core.plugins import load_plugin
-from distillery.core.testing import run_event, stage_event
+from distillery.core.testing import check_entry_point, run_event, stage_event
 from distillery.core.testing.contracts import NotifierContract
-from distillery.notifiers.ntfy import PLUGIN, NtfyNotifier
+from distillery.notifiers.ntfy import PLUGIN, NtfyError
 from distillery.notifiers.ntfy.testing import FakeNtfy, published
 
 
@@ -26,8 +25,20 @@ class TestNtfyContract(NotifierContract):
 
     @pytest.fixture
     def unreachable(self, ntfy: FakeNtfy) -> Notifier:
-        ntfy.failure = 503
+        ntfy.unreachable = True
         return ntfy.notifier()
+
+
+@pytest.mark.parametrize(
+    ("failure", "unreachable", "reason"),
+    [(503, False, "POST /: 503 busy"), (None, True, "POST /: unreachable")],
+)
+def test_undelivered_events_raise_ntfy_errors(
+    ntfy: FakeNtfy, failure: int | None, unreachable: bool, reason: str
+) -> None:
+    ntfy.failure, ntfy.unreachable = failure, unreachable
+    with pytest.raises(NtfyError, match=reason):
+        ntfy.notifier().notify(stage_event(StageStatus.FAILED))
 
 
 def test_a_stage_event_is_titled_with_its_run_and_stage(ntfy: FakeNtfy) -> None:
@@ -70,6 +81,6 @@ def test_priority_follows_how_urgent_the_event_is(
 
 
 def test_the_ntfy_entry_point_builds_a_notifier() -> None:
-    plugin = load_plugin(PluginGroup.NOTIFIERS, "ntfy")
-    assert plugin is PLUGIN
-    assert isinstance(plugin.build({"url": "https://ntfy.test", "topic": "runs"}), NtfyNotifier)
+    check_entry_point(
+        PluginGroup.NOTIFIERS, "ntfy", PLUGIN, {"url": "https://ntfy.test", "topic": "runs"}
+    )

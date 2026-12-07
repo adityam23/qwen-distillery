@@ -11,21 +11,18 @@ from typer.testing import CliRunner, Result
 from distillery.cli.app import app
 from distillery.cli.wiring import Services
 from distillery.core.api import (
-    AttemptId,
-    NodeLaunch,
-    NodeTags,
     RunId,
 )
 from distillery.core.service import RunService
 from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
-    FIRST,
     ONE_GPU,
     FakeBackend,
     InMemoryStore,
     InProcessLauncher,
     node_environment,
+    node_launch,
 )
 from distillery.core.watch import RunWatcher
 
@@ -140,9 +137,7 @@ def test_unknown_run_is_reported(invoke: Invoke) -> None:
 
 
 def test_gc_terminates_orphans(invoke: Invoke, backend: FakeBackend) -> None:
-    tags = NodeTags(run_id=RunId("gone"), stage=FIRST, attempt_id=AttemptId("a1"))
-    launch = NodeLaunch(image="img", command=("true",), tags=tags)
-    node = backend.provision(backend.offers(ONE_GPU)[0], launch)
+    node = backend.provision(backend.offers(ONE_GPU)[0], node_launch(RunId("gone")))
     result = invoke("gc")
     assert result.exit_code == 0
     assert result.output.splitlines() == [
