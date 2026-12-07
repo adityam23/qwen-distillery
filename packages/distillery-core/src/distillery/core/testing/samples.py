@@ -1,12 +1,14 @@
-"""Sample offers, stage graphs, events and tracked stages shaped like what the platform sees.
+"""Sample offers, stage graphs, events, tracked stages and stage process contexts shaped like
+what the platform sees.
 
-Every test that needs an offer, a pipeline, an event or a stage's tracking labels builds it
-here, so a change to what a real backend offers is made once.
+Every test that needs an offer, a pipeline, an event, a stage's tracking labels or a stage
+process's context builds it here, so a change to what a real backend offers is made once.
 """
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Final
 
 from pydantic import JsonValue
@@ -14,6 +16,7 @@ from pydantic import JsonValue
 from distillery.core.api.backend import NodeLaunch, NodeTags, Offer, ResourceRequirement
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
+from distillery.core.api.program import CheckpointSaved, Progress, StageContext, parse_message
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.tracker import StageRunInfo
 from distillery.core.run.plan import NodeImage, NodeImageOf, StageGraph, StageSpec
@@ -76,6 +79,29 @@ def node_images(image: str = IMAGE, min_cuda_version: str | None = None) -> Node
 def no_node_images(_kind: StageKind) -> NodeImage | None:
     """A config that sets no node image for any stage kind."""
     return None
+
+
+def stage_context(
+    directory: Path,
+    params: Mapping[str, JsonValue] | None = None,
+    *,
+    inputs: Mapping[str, Path] | None = None,
+    resume_from: Path | None = None,
+) -> StageContext:
+    """The context a supervisor gives a stage process whose node work directory is
+    ``directory``."""
+    return StageContext(
+        params=dict(params or {}),
+        inputs=dict(inputs or {}),
+        output_dir=directory / "out",
+        checkpoint_dir=directory / "ckpt",
+        resume_from=resume_from,
+    )
+
+
+def stage_messages(stdout: str) -> list[Progress | CheckpointSaved]:
+    """The reports a stage process wrote to ``stdout``, one per line."""
+    return [parse_message(line) for line in stdout.splitlines()]
 
 
 def stage_run_info(

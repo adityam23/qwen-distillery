@@ -466,10 +466,16 @@ version = "0.0.0"
 source = { editable = "packages/distillery-engine-axolotl" }
 dependencies = [
     { name = "distillery-core" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "distillery-core", editable = "packages/distillery-core" }]
+requires-dist = [
+    { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "pydantic", specifier = ">=2.10" },
+    { name = "pyyaml", specifier = ">=6.0" },
+]
 
 [[package]]
 name = "distillery-engine-verl"
