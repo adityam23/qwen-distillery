@@ -1,7 +1,7 @@
 [project]
 name = "distillery-backend-runpod"
 version = "0.0.0"
-description = "Runpod compute backend: on-demand GPU pods (ADR-0027)."
+description = "Runpod compute backend: on-demand GPU pods (ADR-0031)."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"

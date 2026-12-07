@@ -1,6 +1,6 @@
 # distillery-backend-runpod
 
-Runpod compute backend: on-demand GPU pods through Runpod's REST API v2 (ADR-0027). Part of [qwen-distillery](../../README.md).
+Runpod compute backend: on-demand GPU pods through Runpod's REST API v2 (ADR-0031). Part of [qwen-distillery](../../README.md).
 
 ## Config
 

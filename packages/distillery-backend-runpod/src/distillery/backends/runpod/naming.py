@@ -1,4 +1,4 @@
-"""Pod names: how a pod carries the run, stage and attempt it belongs to (ADR-0027).
+"""Pod names: how a pod carries the run, stage and attempt it belongs to (ADR-0031).
 
 Runpod's pod create takes no tags, so the name is the only place ours live:
 ``distillery.<run_id>.<stage>.<attempt_id>``. Run ids, stage names and attempt ids never contain

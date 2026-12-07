@@ -1,8 +1,8 @@
 """``secret://`` references in plugin settings: resolving them and refusing plaintext secrets.
 
-ADR-0006: no config layer may hold a secret value. A setting is refused when it looks like a
-credential (a known key prefix), and so is any value other than a reference in a field the
-plugin types as ``SecretStr``.
+ADR-0006, ADR-0033: no config layer may hold a secret value. A setting is refused when it looks
+like a credential (a known key prefix), and so is any value other than a reference in a field
+the plugin types as ``SecretStr``.
 """
 
 import re

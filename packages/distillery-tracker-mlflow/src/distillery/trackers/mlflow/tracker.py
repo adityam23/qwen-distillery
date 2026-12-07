@@ -1,4 +1,4 @@
-"""Tracks pipeline runs in MLflow (ADR-0018).
+"""Tracks pipeline runs in MLflow (ADR-0018, ADR-0034).
 
 A pipeline run is an MLflow run named after its run id, and each stage a nested run named after
 the stage. Both are found again by their ``distillery.*`` tags, so a stage that restarts on a

@@ -1,4 +1,4 @@
-"""Best-effort tracking for the supervisor and the watcher (ADR-0018).
+"""Best-effort tracking for the supervisor and the watcher (ADR-0018, ADR-0034).
 
 A tracker that fails or is slow never holds up a stage or a watcher pass. A failed write is
 logged and dropped: nothing is buffered, and the store stays the record. A stage's metrics

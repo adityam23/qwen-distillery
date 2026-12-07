@@ -1,4 +1,4 @@
-"""Runpod compute backend: on-demand GPU pods through Runpod's REST API v2 (ADR-0027)."""
+"""Runpod compute backend: on-demand GPU pods through Runpod's REST API v2 (ADR-0031)."""
 
 from distillery.backends.runpod.backend import NAME, RunpodBackend, create
 from distillery.backends.runpod.settings import RunpodSettings

@@ -1,4 +1,4 @@
-"""Sends run events to the notifiers (ADR-0021).
+"""Sends run events to the notifiers (ADR-0021, ADR-0034).
 
 The watcher relays: after each pass over a run, every event of the run that was not yet sent
 goes to each notifier whose filter wants it, in the order they happened. A count of the events

@@ -1,4 +1,4 @@
-"""The ``runpod`` Backend (ADR-0027).
+"""The ``runpod`` Backend (ADR-0031).
 
 Runpod has retired spot pods, so every offer is an on-demand GPU pod on Community or Secure
 Cloud at its list price; the plan's price cap bounds what a run spends. An offer's id is the

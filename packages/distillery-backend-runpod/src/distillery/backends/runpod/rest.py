@@ -178,7 +178,7 @@ class RestApi:
                 "minVcpuCountPerGpu": shape.min_vcpus_per_gpu,
                 "minRamPerGpu": shape.min_ram_gb_per_gpu,
             },
-            # No volume disk: a stopped pod would keep billing for it (ADR-0027).
+            # No volume disk: a stopped pod would keep billing for it (ADR-0031).
             "disk": shape.disk_gb,
             "startSsh": False,
         }

@@ -1,6 +1,6 @@
 # ADR-0024: Roadmap and deferred work
 
-- **Status:** Accepted; milestones, spikes and deferred work amended by [ADR-0028](0028-run-watcher.md) and [ADR-0030](0030-m1-spike-results.md)
+- **Status:** Accepted; milestones, spikes and deferred work amended by [ADR-0028](0028-run-watcher.md), [ADR-0030](0030-m1-spike-results.md) and [ADR-0035](0035-m1-as-delivered-and-roadmap.md)
 - **Date:** 2026-12-02
 
 ## Context

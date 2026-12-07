@@ -1,6 +1,6 @@
 # ADR-0003: System architecture and package layout
 
-- **Status:** Accepted
+- **Status:** Accepted; components and package list amended by [ADR-0035](0035-m1-as-delivered-and-roadmap.md)
 - **Date:** 2026-12-02
 
 ## Context

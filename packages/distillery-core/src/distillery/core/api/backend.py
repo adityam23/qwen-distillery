@@ -49,12 +49,13 @@ class Offer(ApiModel):
     gpu_count: int = Field(ge=0)
     gpu_memory_gb: int = Field(ge=0)
     price_per_hour: Decimal = Field(ge=0)
-    """For interruptible offers, the bid this offer would place."""
+    """The list price of a node from this offer, in US dollars an hour."""
     interruptible: bool
 
 
 class NodeTags(ApiModel):
-    """Identifies which run, stage and attempt a node belongs to (ADR-0027)."""
+    """Identifies which run, stage and attempt a node belongs to. Backends carry them on the node
+    so the orphan sweep can find nodes no live attempt holds (ADR-0027, ADR-0031)."""
 
     run_id: RunId
     stage: StageName
@@ -95,7 +96,8 @@ class NodeHandle(ApiModel):
 
 class NodeStatus(StrEnum):
     """Provider-side state of a node. Liveness of the stage itself is judged by its
-    heartbeat lease, not by this status (ADR-0027)."""
+    heartbeat lease, not by this status; the status only labels the cause of a loss
+    (ADR-0010, ADR-0032)."""
 
     PENDING = "pending"
     RUNNING = "running"

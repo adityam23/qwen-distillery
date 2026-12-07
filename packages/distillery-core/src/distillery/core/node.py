@@ -1,6 +1,6 @@
 """What every stage node runs, ``supervisor_command``, and what it is given besides: the store it
 works against, the tracker it writes to, how it joins the tailnet and the environment variables
-of the user config's ``node`` section (ADR-0010, ADR-0030).
+of the user config's ``node`` section (ADR-0030, ADR-0033).
 
 The watcher builds a ``NodeEnvironment`` once from the user config and passes it to every node
 it starts; the supervisor on the node rebuilds the store from ``STORE_ENV`` and the tracker from

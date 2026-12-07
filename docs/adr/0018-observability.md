@@ -1,6 +1,6 @@
 # ADR-0018: Observability
 
-- **Status:** Accepted
+- **Status:** Accepted; who writes to the tracker and the local metric buffer amended by [ADR-0034](0034-tracking-and-notifications-in-m1.md)
 - **Date:** 2026-12-02
 
 ## Context
