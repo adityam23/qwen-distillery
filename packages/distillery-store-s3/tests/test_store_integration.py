@@ -10,7 +10,7 @@ from distillery.stores.s3 import S3Settings, S3Store, make_client
 
 pytestmark = pytest.mark.integration
 
-LARGE = 11 * 1024 * 1024  # three parts of the 5 MB test threshold
+LARGE = 11 * 1024 * 1024
 
 
 class TestS3Store(ArtifactStoreContract):
@@ -36,7 +36,7 @@ def key() -> str:
 def test_large_object_round_trips_in_parts(store: S3Store, key: str) -> None:
     data = secrets.token_bytes(LARGE)
     etag = store.put(key, BytesIO(data), if_none_match=True)
-    assert etag.endswith('-3"')  # a multipart ETag counts its parts
+    assert etag.endswith('-3"')
     body, got = store.get(key)
     assert (body.read(), got) == (data, etag)
 

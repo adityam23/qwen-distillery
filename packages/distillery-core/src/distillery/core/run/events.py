@@ -47,6 +47,11 @@ def changes(old: RunState, new: RunState, *, now: datetime) -> tuple[RunEvent, .
 def _stage_changes(
     run_id: RunId, name: StageName, old: StageState, new: StageState, now: datetime
 ) -> Iterator[RunEvent]:
+    """One event for each attempt that ended in this change, then one for the stage's new status.
+
+    The current attempt's end is told by the stage's own status event when both agree. That
+    event names the attempt while it runs, and when it ended with this very status.
+    """
     ended_before = {a.attempt_id for a in old.attempts if a.outcome is not None}
     current = new.current_attempt
     for attempt in new.attempts:
@@ -54,10 +59,9 @@ def _stage_changes(
         if ended is None or attempt.attempt_id in ended_before:
             continue
         if attempt is current and ended.outcome is new.status:
-            continue  # told by the stage's own change below
+            continue
         yield _status_changed(run_id, name, attempt.attempt_id, ended.outcome, ended.reason, now)
     if new.status is not old.status:
-        # The attempt is named while it runs, and when it ended with this very status.
         speaks = current is not None and current.outcome in (None, new.status)
         attempt_id = current.attempt_id if current is not None and speaks else None
         yield _status_changed(run_id, name, attempt_id, new.status, new.reason, now)

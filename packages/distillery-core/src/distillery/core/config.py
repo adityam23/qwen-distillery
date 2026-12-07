@@ -130,6 +130,9 @@ class NotifierSection(PluginSection):
 
 
 class UserConfig(FrozenModel):
+    """The user config. ``make_secrets()`` builds the secret provider; every other plugin
+    resolves its ``secret://`` references through the provider the caller passes it."""
+
     secrets: PluginSection = PluginSection(kind="keyring")
     """Where ``secret://`` references are resolved; the OS keyring unless set (ADR-0019)."""
     store: PluginSection
@@ -153,9 +156,6 @@ class UserConfig(FrozenModel):
     def make_secrets(self) -> SecretProvider:
         """The secret provider. Its own settings cannot reference secrets."""
         return cast(SecretProvider, _build(PluginGroup.SECRETS, self.secrets, _NoSecrets()))
-
-    # Every other plugin resolves its ``secret://`` references through the one provider the
-    # caller built with ``make_secrets()``.
 
     def make_store(self, secrets: SecretProvider) -> ArtifactStore:
         return cast(ArtifactStore, _build(PluginGroup.STORES, self.store, secrets))
@@ -267,6 +267,8 @@ def load_graph(path: Path) -> StageGraph:
 
 
 def _load[M: BaseModel](model: type[M], path: Path) -> M:
+    """Read ``path`` as YAML and validate it as ``model``. The data goes through JSON, so strict
+    models accept the strings YAML gives for enums and the like."""
     try:
         data: Any = yaml.safe_load(path.read_text())
     except OSError as error:
@@ -274,7 +276,6 @@ def _load[M: BaseModel](model: type[M], path: Path) -> M:
     except yaml.YAMLError as error:
         raise ConfigError(f"{path} is not valid YAML:\n{error}") from None
     try:
-        # Through JSON, so strict models accept the strings YAML gives for enums and the like.
         return model.model_validate_json(json.dumps(data))
     except ValidationError as error:
         raise ConfigError(f"{path} is invalid:\n{error}") from None

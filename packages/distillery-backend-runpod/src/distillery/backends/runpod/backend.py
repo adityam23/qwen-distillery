@@ -65,7 +65,8 @@ class RunpodBackend:
     def offers(self, requirement: ResourceRequirement) -> list[Offer]:
         """An offer for every GPU type in stock that fits, per cloud, cheapest first. At the same
         price, more stock first, so fewer creates fail before one is placed; then Community
-        before Secure. A stage without GPUs gets none: CPU pods are not supported yet."""
+        before Secure, kept by a stable sort in the order of ``_CLOUDS``. A stage without GPUs
+        gets none: CPU pods are not supported yet."""
         count = requirement.gpu_count
         if count == 0:
             return []
@@ -91,7 +92,6 @@ class RunpodBackend:
                     disk_gb=requirement.disk_gb,
                 )
                 ranked.append((_offer(shape, gpu), gpu.availability))
-        # Stable: at the same price and stock, the cloud listed first in _CLOUDS stays first.
         ranked.sort(key=lambda r: (r[0].price_per_hour, -r[1].rank))
         return [offer for offer, _ in ranked]
 

@@ -84,8 +84,8 @@ def test_offers_skip_gpus_that_cannot_hold_the_count(fake_backend: RunpodBackend
 def test_offers_ask_the_catalog_for_host_floors_per_gpu(
     fake_backend: RunpodBackend, runpod: FakeRunpod
 ) -> None:
+    """The clouds are asked at once, so their queries arrive in either order."""
     fake_backend.offers(ResourceRequirement(gpu_count=2, min_vcpus=7, min_memory_gb=33))
-    # The clouds are asked at once, so their queries arrive in either order.
     assert sorted(runpod.catalog_queries, key=lambda q: q["cloud"]) == [
         {
             "include": "AVAILABILITY",

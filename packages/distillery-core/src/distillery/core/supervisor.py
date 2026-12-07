@@ -228,7 +228,6 @@ class Supervisor:
                 checkpoint_dir=self._workdir / "checkpoints",
                 resume_from=self._resume_from,
             )
-            # A crashed try may have left partial outputs; they must not reach the cache.
             await asyncio.to_thread(_empty_dir, context.output_dir)
             code = await self._run_child(program, context)
             if self._exit_reason is not None or self._superseded:
@@ -299,7 +298,8 @@ class Supervisor:
     async def _upload_checkpoints(self) -> None:
         """Upload the newest reported checkpoint until none is pending. One reported while
         another uploads is skipped if a newer one comes before its turn. Once a checkpoint is
-        uploaded, the directories of older ones are deleted."""
+        uploaded, the directories of older ones are deleted. A failed upload is logged and the
+        stage runs on; its next checkpoint, or a new attempt, makes up for it."""
         while (saved := self._pending) is not None:
             self._pending = None
             try:
@@ -310,7 +310,6 @@ class Supervisor:
                 await self._give_up()
                 return
             except Exception:
-                # The stage runs on; its next checkpoint, or a new attempt, makes up for it.
                 _log.exception("uploading the checkpoint of step %s failed", saved.step)
                 continue
             uploaded = self._on_disk.index(saved.path)
@@ -320,7 +319,9 @@ class Supervisor:
 
     async def _begin_exit(self) -> None:
         """Pass the exit request to the running stage process, once per process. Without a
-        process, the supervise loop sees the request before it starts one."""
+        process, the supervise loop sees the request before it starts one. A stage that already
+        left ``running`` is not marked ``checkpointing``; its final transition records the
+        outcome."""
         if self._process is None or self._exit_sent:
             return
         self._exit_sent = True
@@ -328,7 +329,6 @@ class Supervisor:
         try:
             await self._move(StageStatus.CHECKPOINTING, expected={StageStatus.RUNNING})
         except StaleAttemptError:
-            # The stage already left ``running``; the final transition records the outcome.
             _log.debug("not marking checkpointing", exc_info=True)
 
     async def _send(self, command: CommandName) -> None:
@@ -342,6 +342,8 @@ class Supervisor:
             _log.debug("stage process closed its stdin")
 
     async def _heartbeat(self) -> None:
+        """Renew the lease and check the state every heartbeat. A store outage must not kill the
+        stage, so a failed heartbeat is logged and the lease simply ages."""
         interval = self._settings.heartbeat_interval.total_seconds()
         while True:
             try:
@@ -354,7 +356,6 @@ class Supervisor:
                 if state.stop_requested:
                     self.request_exit(StageStatus.STOPPED_USER)
             except Exception:
-                # A store outage must not kill the stage; the lease simply ages.
                 _log.warning("heartbeat failed", exc_info=True)
             await asyncio.sleep(interval)
 
@@ -400,5 +401,6 @@ def _remove(paths: Sequence[Path]) -> None:
 
 
 def _empty_dir(path: Path) -> None:
+    """Recreate ``path`` empty, so a crashed try's partial outputs never reach the cache."""
     _remove([path])
     path.mkdir(parents=True)

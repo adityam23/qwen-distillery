@@ -24,7 +24,6 @@ class TestOsKeyring(SecretProviderContract):
         def holding(values: Mapping[str, str]) -> SecretProvider:
             for name, value in values.items():
                 try:
-                    # keyring wraps set_password in an untyped decorator.
                     backend.set_password(service, name, value)  # pyright: ignore[reportUnknownMemberType]
                 except KeyringError as error:
                     pytest.skip(f"no usable OS keyring: {error}")

@@ -44,13 +44,15 @@ def _state_or_none(store: ArtifactStore, run_id: RunId) -> RunState | None:
 
 
 def _is_owned(node: NodeHandle, state: RunState | None) -> bool:
+    """Whether an attempt of the run holds ``node``, or is still being provisioned and so has
+    not recorded its node yet."""
     if state is None or node.tags.stage not in state.stages:
         return False
     for attempt in state.stages[node.tags.stage].attempts:
         if attempt.attempt_id != node.tags.attempt_id:
             continue
         if attempt.node is None:
-            return attempt.ended is None  # being provisioned
+            return attempt.ended is None
         held = attempt.held_node
         return held is not None and held.handle.node_id == node.node_id
     return False

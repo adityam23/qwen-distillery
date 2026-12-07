@@ -120,7 +120,7 @@ def test_ending_a_run_closes_it_and_its_open_stage_runs(
 ) -> None:
     tracker = mlflow.tracker()
     tracker.start_stage(_info()).end(StageStatus.SUCCEEDED)
-    tracker.start_stage(_info(SECOND))  # its node was lost for good
+    tracker.start_stage(_info(SECOND))
     tracker.end_run(RUN, outcome)
 
     statuses = {r["info"]["run_name"]: r["info"]["status"] for r in mlflow.runs.values()}

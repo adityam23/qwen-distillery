@@ -88,7 +88,7 @@ def test_metrics_are_dropped_while_the_tracker_is_behind(caplog: pytest.LogCaptu
     async def track() -> None:
         tracking = StageTracking(stage, max_pending=1)
         tracking.log({"loss": 1.0}, step=1, time=T0)
-        await asyncio.sleep(0.05)  # the sender takes step 1 and is stuck on it
+        await asyncio.sleep(0.05)
         tracking.log({"loss": 0.5}, step=2, time=T0)
         tracking.log({"loss": 0.3}, step=3, time=T0)
         tracking.log({"loss": 0.2}, step=4, time=T0)

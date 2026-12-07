@@ -92,8 +92,9 @@ class RunRepository:
     def create(self, plan: Plan) -> RunState:
         """Write ``plan`` and its initial state, and mark the run active.
 
-        Safe to repeat with the same plan after a crash part-way through; raises
-        ``RunExistsError`` for a different plan or a run whose state has moved on.
+        Safe to repeat with the same plan after a crash part-way through: an untouched initial
+        state is this same create, repeated after a crash before the run was marked active.
+        Raises ``RunExistsError`` for a different plan or a run whose state has moved on.
         """
         if plan.run_id != self.run_id:
             raise ValueError(f"plan is for run {plan.run_id!r}, not {self.run_id!r}")
@@ -110,8 +111,6 @@ class RunRepository:
                 put_document(self._store, self._layout.state, state, if_none_match=True),
             )
         except PreconditionFailedError:
-            # An untouched initial state is this same create, repeated after a crash before the
-            # run was marked active. Finishing it is safe.
             if self.state() != state:
                 raise RunExistsError(self.run_id) from None
         self._write_events(state)
@@ -144,11 +143,10 @@ class RunRepository:
         if the change no longer applies. Returns the state that was written. A change that
         returns the state unchanged writes nothing.
 
-        The events of the change are derived from it and written after the state.
+        The state last seen is tried first, since it is usually still current, which saves a
+        read. The events of the change are derived from it and written after the state.
         """
         if self._latest is not None:
-            # The state last seen is usually still current, which saves a read. If it is not,
-            # or ``change`` does not apply to it, read the state and try again.
             written = self._try_update(change, *self._latest, fresh=False)
             if written is not None:
                 return written
@@ -231,12 +229,12 @@ class RunRepository:
         return get_document(self._store, self._layout.event(number), RunEvent)[0]
 
     def _write_events(self, state: RunState) -> None:
-        """Write the events of the change that produced ``state``, unless already written."""
+        """Write the events of the change that produced ``state``, unless already written by
+        this change's writer or the one after it."""
         if state.event_count <= self._events_written:
             return
         first = state.event_count - len(state.latest_events)
         for number, event in enumerate(state.latest_events, start=first):
-            # Written already, if this change's writer or the one after it got there first.
             with suppress(PreconditionFailedError):
                 put_document(self._store, self._layout.event(number), event, if_none_match=True)
         self._events_written = state.event_count

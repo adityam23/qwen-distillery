@@ -143,6 +143,9 @@ class RunWatcher:
                     _log.warning("terminated orphan node %s", node.node_id)
 
     def check_run(self, run_id: RunId) -> None:
+        """One pass over a run. The active marker of a settled run is removed last, so a pass
+        that fails before that settles and relays the run again, and the state makes that
+        repeat announce nothing twice."""
         repo = self._repo(run_id)
         plan = repo.plan()
         repo.state()
@@ -154,8 +157,6 @@ class RunWatcher:
         settled = self._settle(repo, plan)
         self._relay.relay(repo)
         if settled:
-            # Last, so a pass that fails before this point settles and relays the run again,
-            # and the state makes that repeat announce nothing twice.
             self._active.remove(run_id)
 
     def _repo(self, run_id: RunId) -> RunRepository:
@@ -289,7 +290,12 @@ class RunWatcher:
         launch: NodeLaunch,
     ) -> _LaunchFailure | None:
         """Start a node on the first offer that can be placed and record it on the attempt.
-        ``None`` once a node runs, otherwise why none could be started."""
+        ``None`` once a node runs, otherwise why none could be started.
+
+        Any failure other than no capacity or a rejected launch, such as a timeout or a server
+        error, may pass: nothing is counted against the stage, the attempt is retracted and the
+        next pass tries again. A node the backend started anyway is left to the orphan sweep.
+        """
         reason = ""
         for offer in offers:
             try:
@@ -301,9 +307,6 @@ class RunWatcher:
             except LaunchRejectedError as error:
                 return _LaunchFailure(f"the backend rejected the launch: {error}", rejected=True)
             except Exception as error:
-                # A failure that may pass, such as a timeout or a server error. Nothing is
-                # counted against the stage: the attempt is retracted and the next pass tries
-                # again. A node the backend started anyway is left to the orphan sweep.
                 _log.exception("provisioning %s/%s failed", repo.run_id, stage)
                 return _LaunchFailure(f"provisioning failed: {error}", rejected=False)
             recorded = AttemptNode(handle=node, price_per_hour=offer.price_per_hour)

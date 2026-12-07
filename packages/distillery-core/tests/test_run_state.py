@@ -194,7 +194,7 @@ def test_each_change_of_state_records_its_events(
     repo.create(plan)
     clock.advance(timedelta(seconds=1))
     repo.update(lambda s: s.start_attempt(FIRST, attempt_id=a1, stage_key=StageKey("k"), now=T0))
-    repo.update(lambda s: s.note_waiting(SECOND, now=T0))  # no change of status: no event
+    repo.update(lambda s: s.note_waiting(SECOND, now=T0))
     repo.update(
         lambda s: s.requeue_lost(
             FIRST, attempt_id=a1, outcome=StageStatus.PREEMPTED, now=T0, reason="node gone"
@@ -222,7 +222,7 @@ def test_an_event_its_writer_did_not_write_is_written_by_the_next_reader_or_writ
 ) -> None:
     layout = RunLayout(plan.run_id)
     repo.create(plan)
-    store.delete(layout.event(0))  # as if the writer crashed after writing the state
+    store.delete(layout.event(0))
     RunRepository(store, plan.run_id).update(lambda s: s.stall(FIRST, reason="no offer"))
     store.delete(layout.event(1))
     reader = RunRepository(store, plan.run_id)
@@ -385,7 +385,7 @@ def test_a_change_that_no_longer_applies_to_the_known_state_is_checked_on_the_st
     repo.create(plan)
     RunRepository(store, plan.run_id).update(claim)
     with pytest.raises(ClaimLostError):
-        repo.update(claim)  # the known state is pending; the stored one is claimed
+        repo.update(claim)
 
 
 def test_resume_restarts_every_wait_for_capacity(plan: Plan) -> None:

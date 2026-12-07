@@ -37,12 +37,13 @@ class Checkpoints:
         the files of the checkpoint a new attempt may be restoring. Raises
         ``StaleAttemptError`` if ``attempt_id`` is not the stage's live attempt, before the
         upload, or after it, once the upload is deleted, if it stopped being live meanwhile.
+
+        Only the live attempt records checkpoints, so when the latest checkpoint is this
+        attempt's own, it is still the one this upload replaces.
         """
         state = self._repo.state()
         if not state.is_live_attempt(self._stage, attempt_id):
             raise StaleAttemptError(f"{self._stage}/{attempt_id} is not an active attempt")
-        # Only the live attempt records checkpoints, so if this one records its own, the latest
-        # read here is still the one it replaces.
         previous = state.stage(self._stage).checkpoint
         if previous is not None and previous.attempt_id == attempt_id and step <= previous.step:
             return

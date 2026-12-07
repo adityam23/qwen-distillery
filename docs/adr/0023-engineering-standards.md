@@ -1,6 +1,6 @@
 # ADR-0023: Engineering standards
 
-- **Status:** Accepted
+- **Status:** Accepted; code comments and their check amended by [ADR-0036](0036-no-code-comments.md)
 - **Date:** 2026-12-02
 
 ## Context
