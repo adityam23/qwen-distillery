@@ -85,7 +85,7 @@ class NodeSection(FrozenModel):
 
     image: str | None = None
     """The image, pinned by digest, that nodes run for stage kinds ``images`` names none for. It
-    asks no CUDA version of the node's driver."""
+    asks no CUDA UMD version of the node's host."""
     images: dict[StageKind, NodeImage] = Field(default_factory=dict[StageKind, NodeImage])
     """The image of each stage kind that needs its own, such as one built on an engine, with the
     CUDA version it needs (ADR-0037)."""

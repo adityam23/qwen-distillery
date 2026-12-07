@@ -8,7 +8,7 @@
 
 M2 adds the first training stage, which runs Axolotl. In M1 the only stage kind, `noop`, lived in the core: the core listed its programs by name, the stage protocol was in `distillery.core.stages`, and every stage ran `python -m distillery.core.stages <kind>`. A training stage cannot live in the core, which must not import heavy libraries, and its package must not import anything outside `distillery.core.api`. So an engine package had no way to provide a stage.
 
-Every stage of a run also ran one node image, set by `node.image`. Axolotl needs PyTorch and CUDA, which make an image of many gigabytes, and a CUDA build that only runs on hosts whose GPU driver supports that CUDA version. Putting the engine in the one node image would make `noop` and every later stage pull it, and Runpod could place a training pod on a host whose driver is too old for it.
+Every stage of a run also ran one node image, set by `node.image`. Axolotl needs PyTorch and CUDA, which make an image of many gigabytes, and a CUDA build that only runs on hosts whose CUDA UMD version (the newest CUDA the installed driver supports, which `nvidia-smi` reports as `CUDA UMD Version` and older releases labelled `CUDA Version`) is at least that CUDA version. Putting the engine in the one node image would make `noop` and every later stage pull it, and Runpod could place a training pod on a host whose driver is too old for it.
 
 ## Decision
 
@@ -26,7 +26,7 @@ This takes the place, for now, of the `Engine` protocol sketched in ADR-0005: an
 
 - The user config maps stage kinds to images in `node.images`: each entry is an `image`, pinned by digest, and the `min_cuda_version` (`major.minor`) it was built for. `node.image` stays as the image of every kind `node.images` does not name, and asks for no CUDA version.
 - The planner looks up each stage's image and fails if a kind has none. It records the image on the stage's placement in the plan (`StagePlacement.image`; `Plan.image` is gone, and the plan's `schema_version` is 2), so a run and a replay of it use the same images. The watcher launches each stage with its placement's image, and the supervisor reports it to the tracker.
-- `ResourceRequirement.min_cuda_version` is the lowest CUDA version the node's driver must support. The planner raises it to the image's `min_cuda_version` when that is higher, and records the result in the plan's graph, so the watcher asks for the same floor when it provisions.
+- `ResourceRequirement.min_cuda_version` is the lowest CUDA UMD version the node's host must have. The planner raises it to the image's `min_cuda_version` when that is higher, and records the result in the plan's graph, so the watcher asks for the same floor when it provisions.
 - The Runpod backend sends the floor as `minCudaVersion`, both on the GPU catalog query and in the `gpu` object of pod create, so offers come only from hosts that can run the image and the pod lands on one. Its `PodHost` maps the host floors to Runpod's names once for both calls.
 
 ## Consequences

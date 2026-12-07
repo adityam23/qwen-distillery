@@ -1,9 +1,9 @@
 """Turns a stage graph into a priced plan from live offers (ADR-0011, ADR-0031, ADR-0037).
 
-Each stage runs the node image of its kind, and only offers whose driver supports that image's
-CUDA version fit it. For M1 each stage is priced at the cheapest live offer that fits it, for
-its estimated duration plus node start-up. The full budget calculator (memory fit, pilots,
-allocations) is built on top of this later.
+Each stage runs the node image of its kind, and only offers whose CUDA UMD version is at
+least that image's CUDA version fit it. For M1 each stage is priced at the cheapest live offer
+that fits it, for its estimated duration plus node start-up. The full budget calculator
+(memory fit, pilots, allocations) is built on top of this later.
 """
 
 from dataclasses import dataclass
