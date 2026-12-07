@@ -9,11 +9,13 @@ from typer.testing import CliRunner, Result
 
 from distillery.cli.app import app
 from distillery.cli.wiring import Services
-from distillery.core.api import RunId
+from distillery.core.api import RunId, StageName
+from distillery.core.run import RunRepository
 from distillery.core.service import RunService
 from distillery.core.testing import (
     ONE_GPU,
     FakeBackend,
+    InMemoryStore,
     InProcessSite,
     gpu_offer,
     no_node_images,
@@ -120,6 +122,16 @@ def test_stop_and_resume(invoke: Invoke, run_file: Path) -> None:
     assert "stop requested" in invoke("status", run_id).output
     assert invoke("resume").output.strip() == f"resumed run {run_id}"
     assert "stop requested" not in invoke("status").output
+
+
+def test_status_tells_why_a_stage_is_in_its_status(
+    invoke: Invoke, run_file: Path, store: InMemoryStore
+) -> None:
+    run_id = _started_run(invoke, run_file)
+    RunRepository(store, RunId(run_id)).update(
+        lambda state: state.stall(StageName("first"), reason="no node\nanywhere")
+    )
+    assert "\n\nfirst: no node\n  anywhere\nspent " in invoke("status").output
 
 
 def test_resume_without_an_active_run_needs_an_id(invoke: Invoke) -> None:

@@ -35,10 +35,11 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0029](0029-local-sandbox-isolation-on-runpod.md) | Local sandbox isolation on Runpod | Accepted |
 | [0030](0030-m1-spike-results.md) | M1 spike results | Accepted |
 | [0031](0031-runpod-on-demand-pods.md) | Runpod on-demand pods | Accepted |
-| [0032](0032-watcher-protocol-as-built.md) | The watcher protocol as built in M1 | Accepted |
+| [0032](0032-watcher-protocol-as-built.md) | The watcher protocol as built in M1 | Accepted (amended by [0039](0039-a-failed-stage-says-why.md)) |
 | [0033](0033-user-config-and-node-secrets-in-m1.md) | User config and node secrets in M1 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
 | [0035](0035-m1-as-delivered-and-roadmap.md) | M1 as delivered, and what moves to M2 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0036](0036-no-code-comments.md) | No code comments | Accepted |
 | [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted |
 | [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted |
+| [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |

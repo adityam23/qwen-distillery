@@ -36,7 +36,10 @@ def _images(plan: Plan) -> str:
 
 
 def status_table(view: RunView) -> str:
+    """The status of each stage of the run, followed by why each stage that says why is in its
+    status, its lines after the first indented."""
     rows = [("stage", "status", "attempts", "node")]
+    reasons: list[str] = []
     for spec in view.plan.graph.stages:
         stage = view.state.stage(spec.name)
         attempt = stage.current_attempt
@@ -44,9 +47,12 @@ def status_table(view: RunView) -> str:
             attempt.node.handle.node_id if attempt is not None and attempt.node is not None else ""
         )
         rows.append((spec.name, stage.status.value, str(len(stage.attempts)), node))
+        if stage.reason:
+            reasons.append(f"{spec.name}: " + stage.reason.replace("\n", "\n  "))
     activity = "active" if view.active else "settled"
     stopping = ", stop requested" if view.state.stop_requested else ""
-    return f"run {view.plan.run_id} ({activity}{stopping})\n{_table(rows)}"
+    table = f"run {view.plan.run_id} ({activity}{stopping})\n{_table(rows)}"
+    return "\n\n".join([table, *reasons])
 
 
 def _node(offer: Offer) -> str:
