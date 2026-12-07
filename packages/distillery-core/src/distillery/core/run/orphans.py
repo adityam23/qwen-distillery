@@ -1,4 +1,4 @@
-"""Orphan nodes: tagged nodes that no live attempt owns (ADR-0027)."""
+"""Orphan nodes: tagged nodes that no live attempt owns (ADR-0027, ADR-0031)."""
 
 from distillery.core.api.backend import Backend, NodeHandle
 from distillery.core.api.ids import RunId

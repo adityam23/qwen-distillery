@@ -1,4 +1,4 @@
-"""The confirmed plan of a run: its stage graph, node image and prices (ADR-0004, ADR-0027).
+"""The confirmed plan of a run: its stage graph, node image and prices (ADR-0004, ADR-0031).
 
 Budget allocation is added with the budget calculator (ADR-0011).
 """
@@ -66,7 +66,7 @@ class StagePlacement(ApiModel):
     estimated_duration: timedelta
     estimated_cost_usd: Decimal = Field(ge=0)
     max_price_per_hour: Decimal = Field(ge=0)
-    """Pre-approved limit. The watcher never provisions an offer dearer than this (ADR-0027)."""
+    """The price cap. The watcher never provisions an offer dearer than this (ADR-0031)."""
 
 
 class Plan(ApiModel):

@@ -1,6 +1,6 @@
 # ADR-0019: Secrets
 
-- **Status:** Accepted
+- **Status:** Accepted; node secrets until the run identity is built amended by [ADR-0033](0033-user-config-and-node-secrets-in-m1.md)
 - **Date:** 2026-12-02
 
 ## Context

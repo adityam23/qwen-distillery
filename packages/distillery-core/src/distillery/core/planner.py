@@ -1,4 +1,4 @@
-"""Turns a stage graph into a priced plan from live offers (ADR-0011, ADR-0027).
+"""Turns a stage graph into a priced plan from live offers (ADR-0011, ADR-0031).
 
 For M1 each stage is priced at the cheapest live offer that fits it, for its estimated
 duration plus node start-up. The full budget calculator (memory fit, pilots, allocations) is
@@ -24,7 +24,7 @@ class PlannerSettings:
     boot_overhead: timedelta = timedelta(minutes=5)
     """Added to every stage for provisioning, image pull and bootstrap."""
     price_margin: Decimal = Decimal("0.10")
-    """How far above the planned price the watcher may go without asking (ADR-0027)."""
+    """How far above the cheapest live price each stage's price cap is set (ADR-0031)."""
 
 
 class PlanningError(Exception):

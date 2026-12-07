@@ -1,6 +1,6 @@
 # ADR-0010: Stage supervisor and relay protocol
 
-- **Status:** Accepted; relay placement and relay credentials amended by [ADR-0028](0028-run-watcher.md)
+- **Status:** Accepted; relay placement and relay credentials amended by [ADR-0028](0028-run-watcher.md); supervisor arguments, telemetry, crash retries and who ends a node amended by [ADR-0032](0032-watcher-protocol-as-built.md)
 - **Date:** 2026-12-02
 
 ## Context

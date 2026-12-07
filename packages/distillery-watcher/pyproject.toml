@@ -1,7 +1,7 @@
 [project]
 name = "distillery-watcher"
 version = "0.0.0"
-description = "Run watcher service: relays stages, recovers lost nodes and cleans up orphans (ADR-0028)."
+description = "Run watcher service: starts stages, recovers lost nodes and cleans up orphans (ADR-0028, ADR-0032)."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"

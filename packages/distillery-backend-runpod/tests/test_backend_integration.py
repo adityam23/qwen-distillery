@@ -1,4 +1,4 @@
-"""The Backend contract against the real Runpod API (ADR-0027).
+"""The Backend contract against the real Runpod API (ADR-0031).
 
 Costs a few minutes of the cheapest 1-GPU on-demand pod per provisioning test, and terminates every
 pod it starts. The API key is ``secret://RUNPOD_API_KEY`` from the local ``keyring`` provider.

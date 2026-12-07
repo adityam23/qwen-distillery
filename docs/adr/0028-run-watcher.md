@@ -1,6 +1,6 @@
 # ADR-0028: Run watcher
 
-- **Status:** Accepted
+- **Status:** Accepted; relay requests, where the watcher runs, consent and timings amended by [ADR-0032](0032-watcher-protocol-as-built.md)
 - **Date:** 2026-12-02
 - **Amends:** ADR-0010 (who runs the relay and which credentials nodes hold) and ADR-0024 (the long-running controller moves into v1).
 

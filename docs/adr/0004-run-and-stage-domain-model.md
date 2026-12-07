@@ -1,6 +1,6 @@
 # ADR-0004: Run and stage domain model
 
-- **Status:** Accepted
+- **Status:** Accepted; the `noop` stage kind added by [ADR-0035](0035-m1-as-delivered-and-roadmap.md)
 - **Date:** 2026-12-02
 
 ## Context

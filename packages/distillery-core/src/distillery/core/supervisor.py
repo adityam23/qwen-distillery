@@ -1,4 +1,4 @@
-"""The stage supervisor: the one long-lived platform process on a stage node (ADR-0010).
+"""The stage supervisor: the one long-lived platform process on a stage node (ADR-0010, ADR-0032).
 
 It claims its attempt, keeps the heartbeat lease fresh, downloads inputs and the latest
 checkpoint, runs the stage program as a child process, uploads checkpoints in the background as

@@ -1,4 +1,4 @@
-"""The watcher's pass over active runs (ADR-0010, ADR-0027, ADR-0028).
+"""The watcher's pass over active runs (ADR-0028, ADR-0032).
 
 ``state.json`` is the to-do list. On every pass, for each run with an ``active/`` marker:
 

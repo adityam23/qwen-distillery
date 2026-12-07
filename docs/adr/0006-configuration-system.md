@@ -1,6 +1,6 @@
 # ADR-0006: Configuration system
 
-- **Status:** Accepted
+- **Status:** Accepted; the M1 inputs and the plaintext-secret check amended by [ADR-0033](0033-user-config-and-node-secrets-in-m1.md)
 - **Date:** 2026-12-02
 
 ## Context

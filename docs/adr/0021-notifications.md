@@ -1,6 +1,6 @@
 # ADR-0021: Notifications
 
-- **Status:** Accepted
+- **Status:** Accepted; who sends notifications and the default events amended by [ADR-0034](0034-tracking-and-notifications-in-m1.md)
 - **Date:** 2026-12-02
 
 ## Context

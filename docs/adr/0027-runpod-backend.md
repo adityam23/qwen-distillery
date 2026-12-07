@@ -1,6 +1,6 @@
 # ADR-0027: Runpod backend
 
-- **Status:** Accepted
+- **Status:** Accepted; the spot, bid, GraphQL and consent parts are superseded by [ADR-0031](0031-runpod-on-demand-pods.md)
 - **Date:** 2026-12-02
 - **Supersedes:** the statement in ADR-0008 that SkyPilot covers Runpod in v1; the rest of ADR-0008 stands.
 
