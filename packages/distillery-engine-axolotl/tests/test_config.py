@@ -32,8 +32,10 @@ def test_pins_the_model_and_takes_the_first_examples_of_the_pinned_data_file(
     assert config["dataset_prepared_path"] == str(tmp_path / "scratch" / "prepared")
 
 
-def test_tokenizes_without_a_pool_of_workers(tmp_path: Path) -> None:
-    assert _config(tmp_path)["dataset_num_proc"] == 1
+def test_forks_no_workers_to_tokenize_or_load_batches(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    assert config["dataset_num_proc"] == 0
+    assert config["dataloader_num_workers"] == 0
 
 
 def test_checkpoints_go_to_the_stage_and_are_never_deleted(tmp_path: Path) -> None:

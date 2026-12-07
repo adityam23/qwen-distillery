@@ -8,8 +8,10 @@ Choices that are not settings are fixed here and covered by the program's
   examples are not packed.
 - Checkpoints are saved into the stage's checkpoint directory, as ``checkpoint-<step>``, and
   none is ever deleted by Axolotl: the supervisor owns them once reported.
-- The dataset is tokenized in the stage process. Axolotl otherwise forks a pool of workers after
-  the tokenizer has started its threads, which hung on Runpod. The tokens are the same either way.
+- No worker processes are forked to tokenize the dataset or to load batches. The stage process
+  forks only after CUDA and the Hub's download threads have started, and the forked workers
+  hung on Runpod. ``datasets`` forks a pool for any ``num_proc`` of 1 or more, so it is 0,
+  which Axolotl passes through. The data and the batches are the same either way.
 - No validation split and no experiment tracker: the supervisor reports the training metrics.
 - The trainer plugin reports to the supervisor and obeys its commands.
 """
@@ -45,7 +47,7 @@ def axolotl_config(
             }
         ],
         "dataset_prepared_path": str(scratch_dir / "prepared"),
-        "dataset_num_proc": 1,
+        "dataset_num_proc": 0,
         "val_set_size": 0.0,
         "sequence_len": params.sequence_len,
         "sample_packing": False,
@@ -60,6 +62,7 @@ def axolotl_config(
         "optimizer": "adamw_torch_fused",
         "num_epochs": params.num_epochs,
         "micro_batch_size": params.micro_batch_size,
+        "dataloader_num_workers": 0,
         "gradient_accumulation_steps": params.gradient_accumulation_steps,
         "bf16": True,
         "tf32": True,
