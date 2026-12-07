@@ -35,7 +35,8 @@ def axolotl_config(
             {
                 "path": params.dataset,
                 "revision": params.dataset_revision,
-                "split": f"{params.dataset_split}[:{params.max_examples}]",
+                "data_files": params.dataset_file,
+                "split": f"train[:{params.max_examples}]",
                 "type": "chat_template",
                 "field_messages": params.messages_field,
                 "roles_to_train": ["assistant"],

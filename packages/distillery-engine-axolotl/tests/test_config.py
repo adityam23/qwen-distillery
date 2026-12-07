@@ -12,7 +12,7 @@ def _config(tmp_path: Path, resume_from: Path | None = None) -> dict[str, object
     return axolotl_config(params, context, tmp_path / "scratch")
 
 
-def test_pins_the_model_and_takes_the_first_examples_of_the_pinned_split(
+def test_pins_the_model_and_takes_the_first_examples_of_the_pinned_data_file(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
@@ -22,7 +22,8 @@ def test_pins_the_model_and_takes_the_first_examples_of_the_pinned_split(
         {
             "path": "nvidia/Nemotron-SFT-Competitive-Programming-v2",
             "revision": DATASET_COMMIT,
-            "split": "exercism[:20]",
+            "data_files": "data/exercism.jsonl",
+            "split": "train[:20]",
             "type": "chat_template",
             "field_messages": "messages",
             "roles_to_train": ["assistant"],

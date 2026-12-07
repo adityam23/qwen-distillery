@@ -29,12 +29,15 @@ class TrainSftParams(FrozenModel):
     dataset: str = Field(min_length=1)
     """The Hub repository of the chat dataset."""
     dataset_revision: str = Field(pattern=HUB_COMMIT_PATTERN)
-    dataset_split: str = Field(min_length=1)
+    dataset_file: str = Field(min_length=1)
+    """The data file, by path in the dataset repository, to train on, for example
+    ``data/exercism.jsonl``. Only this file is downloaded, where naming one of the dataset's
+    splits would download the files of every split."""
     messages_field: str = Field(default="messages", min_length=1)
     """The column that holds each example's conversation, as a list of role and content
     messages."""
     max_examples: int = Field(ge=1)
-    """How many examples, from the start of the split, to train on."""
+    """How many examples, from the start of the data file, to train on."""
     sequence_len: int = Field(default=4096, ge=1)
     lora_r: int = Field(default=16, ge=1)
     lora_alpha: int = Field(default=32, ge=1)

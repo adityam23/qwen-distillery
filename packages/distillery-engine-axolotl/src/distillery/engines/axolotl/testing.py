@@ -20,7 +20,7 @@ def sft_params(**overrides: JsonValue) -> dict[str, JsonValue]:
         "chat_template": "qwen3_5",
         "dataset": "nvidia/Nemotron-SFT-Competitive-Programming-v2",
         "dataset_revision": DATASET_COMMIT,
-        "dataset_split": "exercism",
+        "dataset_file": "data/exercism.jsonl",
         "max_examples": 500,
     }
     return params | overrides
