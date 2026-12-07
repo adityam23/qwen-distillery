@@ -29,7 +29,9 @@ from distillery.core.testing.samples import (
     node_tags,
     noop_graph,
     run_event,
+    stage_context,
     stage_event,
+    stage_messages,
     stage_run_info,
 )
 from distillery.core.testing.secrets import InMemorySecrets
@@ -67,7 +69,9 @@ __all__ = [
     "node_tags",
     "noop_graph",
     "run_event",
+    "stage_context",
     "stage_event",
+    "stage_messages",
     "stage_run_info",
     "start_attempt",
 ]

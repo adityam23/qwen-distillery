@@ -41,7 +41,9 @@ from distillery.core.api.program import (
     StageMessage,
     StageProgram,
     StagePrograms,
+    params_as,
     parse_message,
+    python_module_command,
     read_context,
 )
 from distillery.core.api.secrets import (
@@ -123,6 +125,8 @@ __all__ = [
     "Tracker",
     "event_name",
     "mesh_proxy",
+    "params_as",
     "parse_message",
+    "python_module_command",
     "read_context",
 ]

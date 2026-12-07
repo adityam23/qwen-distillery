@@ -76,6 +76,19 @@ def parse_message(line: str | bytes) -> Progress | CheckpointSaved:
     return _MESSAGE.validate_json(line)
 
 
+def python_module_command(module: str, context_file: Path) -> list[str]:
+    """The command line that runs ``module`` as a stage process, with the interpreter that runs
+    the caller, which on a node is the image's."""
+    return [sys.executable, "-m", module, "--context", str(context_file)]
+
+
+def params_as[P: BaseModel](params: BaseModel, model: type[P]) -> P:
+    """``params`` as the program's ``model``, which the planner validated them with."""
+    if not isinstance(params, model):
+        raise TypeError(f"expected {model.__name__}, got {type(params).__name__}")
+    return params
+
+
 class StageProgram(Protocol):
     """How the core plans a stage kind and starts its process on a node."""
 

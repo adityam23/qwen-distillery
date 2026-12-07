@@ -23,6 +23,8 @@ from distillery.core.api.program import (
     Progress,
     StageChannel,
     StageContext,
+    params_as,
+    python_module_command,
     read_context,
 )
 from distillery.core.api.stage import NonSemantic
@@ -48,12 +50,11 @@ class NoopProgram:
         return NoopParams
 
     def estimate_duration(self, params: BaseModel) -> timedelta:
-        if not isinstance(params, NoopParams):
-            raise TypeError(f"expected NoopParams, got {type(params).__name__}")
-        return timedelta(seconds=params.steps * params.step_seconds)
+        noop = params_as(params, NoopParams)
+        return timedelta(seconds=noop.steps * noop.step_seconds)
 
     def command(self, context_file: Path) -> list[str]:
-        return [sys.executable, "-m", _MODULE, "--context", str(context_file)]
+        return python_module_command(_MODULE, context_file)
 
 
 PROGRAM: Final = NoopProgram()

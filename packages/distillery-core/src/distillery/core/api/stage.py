@@ -9,6 +9,7 @@ class StageKind(StrEnum):
     kinds of ADR-0004 are added with the programs that run them."""
 
     NOOP = "noop"
+    TRAIN_SFT = "train_sft"
 
 
 class StageStatus(StrEnum):

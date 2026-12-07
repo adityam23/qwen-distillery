@@ -5,35 +5,22 @@ from pathlib import Path
 
 import pytest
 
-from distillery.core.api import (
-    EXIT_RESUMABLE,
-    CheckpointSaved,
-    Progress,
-    StageContext,
-    parse_message,
-)
+from distillery.core.api import EXIT_RESUMABLE, CheckpointSaved, Progress, StageContext
 from distillery.core.stages.noop import PROGRAM, main, run
+from distillery.core.testing import stage_context, stage_messages
 
 
 def _context(tmp_path: Path, resume_from: Path | None = None, **params: float) -> StageContext:
-    return StageContext(
-        params=dict(params),
-        inputs={"upstream": tmp_path / "in"},
-        output_dir=tmp_path / "out",
-        checkpoint_dir=tmp_path / "ckpt",
-        resume_from=resume_from,
+    return stage_context(
+        tmp_path, params, inputs={"upstream": tmp_path / "in"}, resume_from=resume_from
     )
-
-
-def _messages(out: str) -> list[Progress | CheckpointSaved]:
-    return [parse_message(line) for line in out.splitlines()]
 
 
 def test_runs_all_steps_with_periodic_checkpoints(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run(_context(tmp_path, steps=5, checkpoint_every=2), io.StringIO(), sys.stdout) == 0
-    messages = _messages(capsys.readouterr().out)
+    messages = stage_messages(capsys.readouterr().out)
     assert [m.step for m in messages if isinstance(m, CheckpointSaved)] == [2, 4]
     assert [m.step for m in messages if isinstance(m, Progress)] == [1, 2, 3, 4, 5]
     output = json.loads((tmp_path / "out" / "output.json").read_text())
@@ -48,7 +35,7 @@ def test_checkpoint_and_exit_saves_then_exits(
     assert run(context, stdin, sys.stdout) == EXIT_RESUMABLE
     captured = capsys.readouterr()
     assert "ignoring bad command" in captured.err
-    saved = [m for m in _messages(captured.out) if isinstance(m, CheckpointSaved)]
+    saved = [m for m in stage_messages(captured.out) if isinstance(m, CheckpointSaved)]
     assert len(saved) == 1
     assert saved[-1].step < 100_000
 
@@ -59,7 +46,7 @@ def test_resumes_from_checkpoint(tmp_path: Path, capsys: pytest.CaptureFixture[s
     (checkpoint / "state.json").write_text('{"step": 3}')
     context = _context(tmp_path, checkpoint, steps=5, checkpoint_every=100)
     assert run(context, io.StringIO(), sys.stdout) == 0
-    steps = [m.step for m in _messages(capsys.readouterr().out)]
+    steps = [m.step for m in stage_messages(capsys.readouterr().out)]
     assert steps == [4, 5]
 
 
@@ -73,3 +60,8 @@ def test_main_reads_context_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_command_runs_the_noop_module() -> None:
     command = PROGRAM.command(Path("/x/context.json"))
     assert command[1:] == ["-m", "distillery.core.stages.noop", "--context", "/x/context.json"]
+
+
+def test_estimate_rejects_params_of_another_program() -> None:
+    with pytest.raises(TypeError, match="expected NoopParams, got StageContext"):
+        PROGRAM.estimate_duration(stage_context(Path("/x")))
