@@ -7,6 +7,7 @@ The conformance suites that real implementations must pass live in
 from distillery.core.testing.attempts import lose_attempt, start_attempt
 from distillery.core.testing.backend import FakeBackend, NodeLauncher, NullLauncher
 from distillery.core.testing.clock import ManualClock
+from distillery.core.testing.eval import WordDomain, WordSuite
 from distillery.core.testing.launcher import InProcessLauncher
 from distillery.core.testing.notify import RecordingNotifier
 from distillery.core.testing.plugins import (
@@ -15,6 +16,7 @@ from distillery.core.testing.plugins import (
     node_environment,
 )
 from distillery.core.testing.samples import (
+    EXEC_LIMITS,
     FIRST,
     IMAGE,
     ONE_GPU,
@@ -28,18 +30,21 @@ from distillery.core.testing.samples import (
     node_launch,
     node_tags,
     noop_graph,
+    python_request,
     run_event,
     stage_context,
     stage_event,
     stage_messages,
     stage_run_info,
 )
+from distillery.core.testing.sandbox import SubprocessPool
 from distillery.core.testing.secrets import InMemorySecrets
 from distillery.core.testing.site import InProcessSite
 from distillery.core.testing.store import InMemoryStore
 from distillery.core.testing.tracker import RecordedStage, RecordingTracker
 
 __all__ = [
+    "EXEC_LIMITS",
     "FIRST",
     "IMAGE",
     "ONE_GPU",
@@ -57,6 +62,9 @@ __all__ = [
     "RecordedStage",
     "RecordingNotifier",
     "RecordingTracker",
+    "SubprocessPool",
+    "WordDomain",
+    "WordSuite",
     "check_entry_point",
     "check_stage_entry_point",
     "every_event",
@@ -68,6 +76,7 @@ __all__ = [
     "node_launch",
     "node_tags",
     "noop_graph",
+    "python_request",
     "run_event",
     "stage_context",
     "stage_event",

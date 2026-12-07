@@ -1,10 +1,11 @@
-"""Sample offers, stage graphs, events, tracked stages and stage process contexts shaped like
-what the platform sees.
+"""Sample offers, stage graphs, events, tracked stages, stage process contexts and sandbox
+executions shaped like what the platform sees.
 
 Every test that needs an offer, a pipeline, an event, a stage's tracking labels or a stage
 process's context builds it here, so a change to what a real backend offers is made once.
 """
 
+import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -17,6 +18,7 @@ from distillery.core.api.backend import NodeLaunch, NodeTags, Offer, ResourceReq
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.program import CheckpointSaved, Progress, StageContext, parse_message
+from distillery.core.api.sandbox import ExecLimits, ExecRequest
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.tracker import StageRunInfo
 from distillery.core.run.plan import NodeImage, NodeImageOf, StageGraph, StageSpec
@@ -164,3 +166,33 @@ def every_event(run_id: RunId = RUN_ID) -> list[RunEvent]:
     """One event of each name a notifier can be sent."""
     run_wide = [run_event(t, run_id) for t in EventType if t is not EventType.STAGE_STATUS_CHANGED]
     return [*run_wide, *(stage_event(s, run_id) for s in StageStatus)]
+
+
+EXEC_LIMITS: Final = ExecLimits(
+    cpu_seconds=5,
+    wall_seconds=10,
+    memory_bytes=512 * 2**20,
+    processes=16,
+    output_bytes=2**20,
+    file_bytes=2**20,
+)
+"""Limits loose enough for any test program to run within."""
+
+
+def python_request(
+    request_id: str,
+    program: str,
+    *,
+    files: Mapping[str, bytes] | None = None,
+    stdin: str | None = None,
+    limits: ExecLimits = EXEC_LIMITS,
+) -> ExecRequest:
+    """An execution of the Python source ``program`` as ``main.py``, next to ``files``, by the
+    interpreter running the tests."""
+    return ExecRequest(
+        id=request_id,
+        command=(sys.executable, "-I", "main.py"),
+        files={"main.py": program.encode(), **(files or {})},
+        stdin=stdin,
+        limits=limits,
+    )
