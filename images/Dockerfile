@@ -54,7 +54,8 @@ CMD ["distillery-supervisor", "--help"]
 # The Axolotl engine image, for train_sft (ADR-0038): Axolotl's release image, with the node's
 # packages and distillery-engine-axolotl installed into Axolotl's environment. The workspace
 # packages come from the lockfile's export; their dependencies resolve against what Axolotl
-# installed, as constraints, so the install never moves a package Axolotl pinned.
+# installed, as constraints, so the install never moves a package Axolotl pinned. Without
+# --no-sources uv would install the workspace sources they name editable, linked to /src.
 FROM docker.io/axolotlai/axolotl:0.21.1-py3.12-cu130-2.14.1@sha256:357264a320f9e3869550a9ac0b728c467ee1f151f26401a2fef1d7f238b6d524 AS engine-axolotl
 ARG NODE_PLUGINS
 COPY --from=node-tools / /
@@ -66,7 +67,7 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
         | grep '^\./packages/' > /tmp/distillery.txt \
     && uv pip freeze --python /workspace/axolotl-venv/bin/python --exclude-editable \
         > /tmp/axolotl.txt \
-    && uv pip install --python /workspace/axolotl-venv/bin/python --no-cache \
+    && uv pip install --python /workspace/axolotl-venv/bin/python --no-cache --no-sources \
         --constraint /tmp/axolotl.txt --requirement /tmp/distillery.txt \
     && rm /tmp/distillery.txt /tmp/axolotl.txt
 ENV PYTHONUNBUFFERED=1
