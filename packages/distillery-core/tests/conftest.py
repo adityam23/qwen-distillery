@@ -4,9 +4,9 @@ import pytest
 
 from distillery.core.api import RunId
 from distillery.core.planner import PlannerSettings, make_plan
+from distillery.core.plugins import load_programs
 from distillery.core.run import Plan
-from distillery.core.stages import builtin_programs
-from distillery.core.testing import FakeBackend, ManualClock, gpu_offer, noop_graph
+from distillery.core.testing import FakeBackend, ManualClock, gpu_offer, node_images, noop_graph
 
 
 @pytest.fixture
@@ -18,9 +18,9 @@ def plan() -> Plan:
     return make_plan(
         noop_graph({"steps": 3}),
         run_id=RunId("r1"),
-        image="distillery@sha256:abc",
+        images=node_images(),
         backend=backend,
-        programs=builtin_programs(),
+        programs=load_programs(),
         settings=PlannerSettings(price_margin=Decimal(9)),
         clock=ManualClock(),
     )

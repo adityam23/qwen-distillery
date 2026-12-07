@@ -28,7 +28,7 @@ The repository uses SHA-256 git object names, so tools that assume SHA-1 (for ex
 
 The repository is a uv workspace. Every package in `packages/` is published separately (ADR-0003), and all share the `distillery` namespace.
 
-- `distillery-core` (`distillery.core`) holds the domain and the orchestration logic. `distillery.core.api` is the only surface plugins may import: the plugin protocols (`Backend`, `ArtifactStore`, `SecretProvider`, `Notifier`, `Tracker`), the ids, events and stage models.
+- `distillery-core` (`distillery.core`) holds the domain and the orchestration logic. `distillery.core.api` is the only surface plugins may import: the plugin protocols (`Backend`, `ArtifactStore`, `SecretProvider`, `Notifier`, `Tracker`), the stage program protocol (`distillery.core.api.program`), the ids, events and stage models.
 - Plugins (`distillery-backend-*`, `distillery-store-*`, `distillery-secrets-*`, `distillery-notifier-*`, `distillery-tracker-*`) each export a `PLUGIN = Plugin(config_model, factory)` and register it under an entry-point group from `PluginGroup` in `distillery.core.api.plugin`. The core finds them through `distillery.core.plugins`; it never imports them by name.
 - `distillery-http` (`distillery.http`) is a library for plugins, not a plugin: `connect` builds the client of a plugin's HTTP service (through the mesh proxy on mesh nodes), and `Service` turns error replies and requests without a reply into the plugin's own error. The Runpod, MLflow and ntfy plugins use it.
 - `distillery-cli` and `distillery-watcher` sit on top of the core and wire plugins together only through entry points.
@@ -43,7 +43,7 @@ The artifact store is the single source of truth. Each run has a plan, a `state.
 - `distillery run` (`service.py`) plans the run (`planner.py`: live offers within a price cap per stage), creates its state and marks it active.
 - The watcher (`watch.py`, run in a loop by `distillery-watcher`) polls active runs. Each pass it declares attempts with stale leases lost and sends them back to pending, releases nodes of ended attempts and books their cost in the run's ledger, starts ready stages on the cheapest offer, settles finished runs, relays unsent events to notifiers, and, every `WatcherSettings.orphan_sweep_interval`, terminates orphan nodes.
 - On each node, `distillery-supervisor` (`supervisor.py`) restores the latest checkpoint, runs the stage program, writes the heartbeat lease, uploads checkpoints and outputs, and records the attempt's outcome in the state. The node image is built from `images/node/`.
-- Stage kinds are programs resolved in `distillery.core.stages`. The `noop` kind, driven by `distillery selftest`, exercises the whole flow without training.
+- Each stage kind is a `StageProgram` registered under the `distillery.stages` entry-point group by the package that provides it, and loaded by `distillery.core.plugins.load_programs` (ADR-0037). The core provides `noop` (`distillery.core.stages.noop`), which `distillery selftest` drives through the whole flow without training. Each kind runs the node image the config's `node.images` (or `node.image`) gives it, recorded per stage in the plan.
 
 Plugin interfaces are synchronous. The supervisor is asyncio and calls plugins through `asyncio.to_thread`. `RunWatcher.check_once` is synchronous; `distillery-watcher` runs it in an asyncio loop through `asyncio.to_thread`. Time goes through `distillery.core.api.clock.Clock` so tests can drive it with `ManualClock`.
 

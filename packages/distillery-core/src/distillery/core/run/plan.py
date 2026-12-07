@@ -1,8 +1,10 @@
-"""The confirmed plan of a run: its stage graph, node image and prices (ADR-0004, ADR-0031).
+"""The confirmed plan of a run: its stage graph, node images and prices (ADR-0004, ADR-0031,
+ADR-0037).
 
 Budget allocation is added with the budget calculator (ADR-0011).
 """
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal, Self
@@ -10,9 +12,24 @@ from typing import Literal, Self
 from pydantic import Field, JsonValue, model_validator
 
 from distillery.core.api._model import ApiModel
-from distillery.core.api.backend import Offer, ResourceRequirement
+from distillery.core.api.backend import CUDA_VERSION_PATTERN, Offer, ResourceRequirement
 from distillery.core.api.ids import NAME_PATTERN, RunId, StageName
 from distillery.core.api.stage import StageKind
+
+
+class NodeImage(ApiModel):
+    """An image stage nodes run, and the CUDA version its GPU code needs from the node's
+    driver."""
+
+    image: str = Field(min_length=1)
+    """The image, pinned by digest."""
+    min_cuda_version: str | None = Field(default=None, pattern=CUDA_VERSION_PATTERN)
+    """The CUDA version, as ``major.minor``, the image was built for. Nodes whose driver supports
+    an older one cannot run it. ``None`` for an image that does not use the GPU."""
+
+
+type NodeImageOf = Callable[[StageKind], NodeImage | None]
+"""The node image stages of a kind run, or ``None`` if none is set for the kind."""
 
 
 class StageSpec(ApiModel):
@@ -25,7 +42,8 @@ class StageSpec(ApiModel):
     needs: tuple[StageName, ...] = ()
     """Stages whose outputs this stage consumes."""
     resources: ResourceRequirement = ResourceRequirement(gpu_count=0)
-    """What one node for this stage needs. Filled in by the planner."""
+    """What one node for this stage needs. The planner adds the CUDA floor of the stage's node
+    image."""
 
 
 class StageGraph(ApiModel):
@@ -63,6 +81,9 @@ class StagePlacement(ApiModel):
 
     offer: Offer
     """The live offer the stage was priced at when the plan was made."""
+    image: str = Field(min_length=1)
+    """The node image the stage runs, pinned by digest, so the whole run and any replay of it
+    use the same one."""
     estimated_duration: timedelta
     estimated_cost_usd: Decimal = Field(ge=0)
     max_price_per_hour: Decimal = Field(ge=0)
@@ -72,12 +93,10 @@ class StagePlacement(ApiModel):
 class Plan(ApiModel):
     """The plan the user confirmed. Written once to ``runs/<run_id>/plan.json``."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
+    """2 since each stage records its own node image (ADR-0037)."""
     run_id: RunId = Field(pattern=NAME_PATTERN)
     created_at: datetime
-    image: str = Field(min_length=1)
-    """The node image, pinned by digest, for every stage of the run, so the whole run and
-    any replay of it use the same one."""
     graph: StageGraph
     placements: dict[StageName, StagePlacement]
 

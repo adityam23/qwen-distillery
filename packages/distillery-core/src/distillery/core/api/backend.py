@@ -7,7 +7,7 @@ Every implementation must pass the conformance suite in
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from typing import Protocol
+from typing import Final, Protocol
 
 from pydantic import Field, SecretStr
 
@@ -26,6 +26,10 @@ class BackendCapabilities(ApiModel):
     """Longest a node may run, or ``None`` for no limit."""
 
 
+CUDA_VERSION_PATTERN: Final = r"^\d+\.\d+$"
+"""A CUDA version as ``major.minor``, such as ``12.8``."""
+
+
 class ResourceRequirement(ApiModel):
     """The resources a stage needs from one node."""
 
@@ -37,6 +41,9 @@ class ResourceRequirement(ApiModel):
     gpu_types: frozenset[str] = frozenset()
     """If not empty, only these GPU types are acceptable (the user pinned them)."""
     excluded_gpu_types: frozenset[str] = frozenset()
+    min_cuda_version: str | None = Field(default=None, pattern=CUDA_VERSION_PATTERN)
+    """The lowest CUDA version, as ``major.minor``, the node's GPU driver must support. The
+    planner sets it from the node image of the stage's kind (ADR-0037)."""
 
 
 class Offer(ApiModel):

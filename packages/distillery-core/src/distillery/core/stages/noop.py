@@ -2,33 +2,33 @@
 
 It counts steps, saves a checkpoint every few steps, reports a made-up loss, obeys supervisor
 commands and writes a small output that lists its inputs. ``distillery selftest`` runs a
-two-stage ``noop`` pipeline.
+two-stage ``noop`` pipeline. The core registers it under the ``distillery.stages`` entry-point
+group like any stage plugin, and it runs as ``python -m distillery.core.stages.noop``.
 """
 
-import argparse
 import json
-import queue
 import sys
-import threading
 import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Final, TextIO
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from distillery.core.api import FrozenModel
-from distillery.core.api.stage import NonSemantic, StageKind
-from distillery.core.stages.protocol import (
+from distillery.core.api.program import (
     EXIT_RESUMABLE,
     CheckpointSaved,
-    Command,
     CommandName,
     Progress,
+    StageChannel,
     StageContext,
+    read_context,
 )
+from distillery.core.api.stage import NonSemantic
 
 _STATE_FILE: Final = "state.json"
+_MODULE: Final = "distillery.core.stages.noop"
 
 
 class NoopParams(FrozenModel):
@@ -52,61 +52,45 @@ class NoopProgram:
             raise TypeError(f"expected NoopParams, got {type(params).__name__}")
         return timedelta(seconds=params.steps * params.step_seconds)
 
-    def main(self, argv: list[str]) -> int:
-        parser = argparse.ArgumentParser(prog="distillery-noop")
-        parser.add_argument("--context", type=Path, required=True)
-        args = parser.parse_args(argv)
-        context = StageContext.model_validate_json(Path(args.context).read_bytes())
-        return run(context, sys.stdin)
-
     def command(self, context_file: Path) -> list[str]:
-        return [
-            sys.executable,
-            "-m",
-            "distillery.core.stages",
-            StageKind.NOOP.value,
-            "--context",
-            str(context_file),
-        ]
+        return [sys.executable, "-m", _MODULE, "--context", str(context_file)]
 
 
-def _read_commands(stdin: TextIO, commands: "queue.Queue[CommandName]") -> None:
-    for line in stdin:
-        if line.strip():
-            try:
-                commands.put(Command.model_validate_json(line).command)
-            except ValidationError as error:
-                print(f"noop: ignoring bad command {line!r}: {error}", file=sys.stderr)
+PROGRAM: Final = NoopProgram()
+"""What the ``noop`` entry point names."""
 
 
-def _emit(message: Progress | CheckpointSaved) -> None:
-    print(message.model_dump_json(), flush=True)
-
-
-def _checkpoint(context: StageContext, step: int) -> None:
+def _checkpoint(channel: StageChannel, context: StageContext, step: int) -> None:
     directory = context.checkpoint_dir / f"{step:012d}"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / _STATE_FILE).write_text(json.dumps({"step": step}))
-    _emit(CheckpointSaved(step=step, path=directory))
+    channel.report(CheckpointSaved(step=step, path=directory))
 
 
-def run(context: StageContext, stdin: TextIO) -> int:
+def run(context: StageContext, stdin: TextIO, stdout: TextIO) -> int:
     params = NoopParams.model_validate(context.params)
     step = 0
     if context.resume_from is not None:
         step = json.loads((context.resume_from / _STATE_FILE).read_text())["step"]
-    commands: queue.Queue[CommandName] = queue.Queue()
-    threading.Thread(target=_read_commands, args=(stdin, commands), daemon=True).start()
+    channel = StageChannel(stdin, stdout)
     while step < params.steps:
         time.sleep(params.step_seconds)
         step += 1
-        _emit(Progress(step=step, metrics={"loss": 1 / step}))
-        if not commands.empty() and commands.get_nowait() is CommandName.CHECKPOINT_AND_EXIT:
-            _checkpoint(context, step)
+        channel.report(Progress(step=step, metrics={"loss": 1 / step}))
+        if channel.command() is CommandName.CHECKPOINT_AND_EXIT:
+            _checkpoint(channel, context, step)
             return EXIT_RESUMABLE
         if step % params.checkpoint_every == 0 and step < params.steps:
-            _checkpoint(context, step)
+            _checkpoint(channel, context, step)
     context.output_dir.mkdir(parents=True, exist_ok=True)
     output = {"steps": step, "inputs": sorted(context.inputs)}
     (context.output_dir / "output.json").write_text(json.dumps(output))
     return 0
+
+
+def main(argv: list[str]) -> int:
+    return run(read_context(argv, prog="distillery-noop"), sys.stdin, sys.stdout)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

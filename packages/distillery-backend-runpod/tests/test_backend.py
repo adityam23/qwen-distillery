@@ -1,6 +1,5 @@
 """RunpodBackend against the in-process Runpod stand-in of ``runpod.testing``."""
 
-import json
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -10,7 +9,7 @@ from pydantic import SecretStr
 from distillery.backends.runpod import PLUGIN, RunpodBackend
 from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
-from distillery.backends.runpod.rest import RunpodApiError
+from distillery.backends.runpod.rest import PodShape, RunpodApiError
 from distillery.backends.runpod.testing import FakeRunpod
 from distillery.core.api import (
     Backend,
@@ -18,6 +17,7 @@ from distillery.core.api import (
     NoCapacityError,
     NodeLaunch,
     NodeStatus,
+    Offer,
     PluginGroup,
     ResourceRequirement,
     StageName,
@@ -52,11 +52,15 @@ class TestRunpodContractWhenTheCheapestCannotBePlaced(TestRunpodContract):
         return fake_backend
 
 
+def _cloud(offer: Offer) -> str:
+    return PodShape.model_validate_json(offer.offer_id).host.cloud.value
+
+
 def test_offers_are_on_demand_in_stock_cheapest_first_community_before_secure(
     fake_backend: RunpodBackend,
 ) -> None:
     offers = fake_backend.offers(ResourceRequirement(gpu_count=2))
-    assert [(o.gpu_type, json.loads(o.offer_id)["cloud"], o.price_per_hour) for o in offers] == [
+    assert [(o.gpu_type, _cloud(o), o.price_per_hour) for o in offers] == [
         ("NVIDIA RTX A4000", "COMMUNITY", Decimal("0.34")),
         ("NVIDIA RTX A4000", "SECURE", Decimal("0.34")),
         ("NVIDIA GeForce RTX 4090", "COMMUNITY", Decimal("0.68")),
@@ -71,7 +75,7 @@ def test_offers_at_the_same_price_put_more_stock_first(
 ) -> None:
     runpod.catalog["COMMUNITY"][0]["availability"] = "LOW"
     offers = fake_backend.offers(ResourceRequirement(gpu_count=2))
-    assert [json.loads(o.offer_id)["cloud"] for o in offers[:2]] == ["SECURE", "COMMUNITY"]
+    assert [_cloud(o) for o in offers[:2]] == ["SECURE", "COMMUNITY"]
 
 
 def test_offers_skip_gpus_that_cannot_hold_the_count(fake_backend: RunpodBackend) -> None:
@@ -81,11 +85,21 @@ def test_offers_skip_gpus_that_cannot_hold_the_count(fake_backend: RunpodBackend
     assert "NVIDIA B200" not in double
 
 
+@pytest.mark.parametrize(
+    ("min_cuda_version", "cuda_query"), [(None, {}), ("12.8", {"minCudaVersion": "12.8"})]
+)
 def test_offers_ask_the_catalog_for_host_floors_per_gpu(
-    fake_backend: RunpodBackend, runpod: FakeRunpod
+    fake_backend: RunpodBackend,
+    runpod: FakeRunpod,
+    min_cuda_version: str | None,
+    cuda_query: dict[str, str],
 ) -> None:
     """The clouds are asked at once, so their queries arrive in either order."""
-    fake_backend.offers(ResourceRequirement(gpu_count=2, min_vcpus=7, min_memory_gb=33))
+    fake_backend.offers(
+        ResourceRequirement(
+            gpu_count=2, min_vcpus=7, min_memory_gb=33, min_cuda_version=min_cuda_version
+        )
+    )
     assert sorted(runpod.catalog_queries, key=lambda q: q["cloud"]) == [
         {
             "include": "AVAILABILITY",
@@ -94,6 +108,7 @@ def test_offers_ask_the_catalog_for_host_floors_per_gpu(
             "count": "2",
             "minVcpuCountPerGpu": "4",
             "minRamPerGpu": "17",
+            **cuda_query,
         }
         for cloud in ("COMMUNITY", "SECURE")
     ]
@@ -113,7 +128,9 @@ def test_cpu_only_stages_get_no_offers(fake_backend: RunpodBackend) -> None:
 def test_provision_creates_a_named_pod_for_the_offer(
     fake_backend: RunpodBackend, runpod: FakeRunpod
 ) -> None:
-    requirement = ResourceRequirement(gpu_count=2, min_vcpus=8, min_memory_gb=32, disk_gb=40)
+    requirement = ResourceRequirement(
+        gpu_count=2, min_vcpus=8, min_memory_gb=32, disk_gb=40, min_cuda_version="12.8"
+    )
     offer = fake_backend.offers(requirement)[2]
     node = fake_backend.provision(offer, LAUNCH)
     (body,) = runpod.created
@@ -128,6 +145,7 @@ def test_provision_creates_a_named_pod_for_the_offer(
             "count": 2,
             "minVcpuCountPerGpu": 4,
             "minRamPerGpu": 16,
+            "minCudaVersion": "12.8",
         },
         "disk": 40,
         "startSsh": False,

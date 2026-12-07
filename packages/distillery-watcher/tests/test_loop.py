@@ -4,7 +4,7 @@ from pathlib import Path
 from distillery.core.api import RunId, StageStatus
 from distillery.core.planner import make_plan
 from distillery.core.run import ActiveRuns, RunRepository
-from distillery.core.testing import InProcessSite, gpu_offer, noop_graph
+from distillery.core.testing import InProcessSite, gpu_offer, node_images, noop_graph
 from distillery.watcher import watch
 
 
@@ -13,7 +13,11 @@ def test_watch_relays_a_run_until_stopped(tmp_path: Path) -> None:
     site.backend.add_offer(gpu_offer())
     graph = noop_graph({"steps": 2})
     plan = make_plan(
-        graph, run_id=RunId("r1"), image="img", backend=site.backend, programs=site.programs
+        graph,
+        run_id=RunId("r1"),
+        images=node_images(),
+        backend=site.backend,
+        programs=site.programs,
     )
     repo = RunRepository(site.store, plan.run_id)
     repo.create(plan)

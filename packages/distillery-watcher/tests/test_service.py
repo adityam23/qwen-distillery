@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from distillery.core.stages import builtin_programs
+from distillery.core.plugins import load_programs
 from distillery.core.testing import FakeBackend, InMemoryStore
 from distillery.core.watch import RunWatcher
 from distillery.watcher.service import main, serve
@@ -15,7 +15,7 @@ class _StopsAfterTwoPasses(RunWatcher):
     """Sends itself ``sig`` during its second pass."""
 
     def __init__(self, sig: signal.Signals) -> None:
-        super().__init__(InMemoryStore(), FakeBackend(), programs=builtin_programs())
+        super().__init__(InMemoryStore(), FakeBackend(), programs=load_programs())
         self.passes = 0
         self._sig = sig
 

@@ -24,7 +24,15 @@ def plan_table(plan: Plan) -> str:
             )
         )
     rows.append(("total", "", "", "", "", usd(plan.estimated_cost_usd)))
-    return f"run {plan.run_id}, image {plan.image}\n{_table(rows)}"
+    return f"run {plan.run_id}, {_images(plan)}\n{_table(rows)}"
+
+
+def _images(plan: Plan) -> str:
+    """Each node image of ``plan`` and the stages that run it, in stage order."""
+    stages: dict[str, list[str]] = {}
+    for spec in plan.graph.stages:
+        stages.setdefault(plan.placements[spec.name].image, []).append(spec.name)
+    return "; ".join(f"image {image} for {', '.join(names)}" for image, names in stages.items())
 
 
 def status_table(view: RunView) -> str:

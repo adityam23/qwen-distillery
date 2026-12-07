@@ -11,9 +11,12 @@ from distillery.core.api import (
     StageKind,
     StageStatus,
 )
+from distillery.core.api.program import StagePrograms
 from distillery.core.planner import PlannerSettings, PlanningError, make_plan
+from distillery.core.plugins import load_programs
 from distillery.core.run import (
     ActiveRuns,
+    NodeImageOf,
     NothingToResumeError,
     Plan,
     RunRepository,
@@ -21,13 +24,15 @@ from distillery.core.run import (
     StageSpec,
 )
 from distillery.core.service import AnotherRunActiveError, RunService, RunView
-from distillery.core.stages import builtin_programs
 from distillery.core.testing import (
     FIRST,
+    IMAGE,
     FakeBackend,
     InMemoryStore,
     ManualClock,
     gpu_offer,
+    no_node_images,
+    node_images,
     node_launch,
     noop_graph,
 )
@@ -48,18 +53,31 @@ def backend() -> FakeBackend:
     return backend
 
 
-def test_plan_prices_each_stage_at_the_cheapestgpu_offer(backend: FakeBackend) -> None:
-    plan = make_plan(
-        _graph(step_seconds=10),
+def _make_plan(
+    graph: StageGraph,
+    backend: FakeBackend,
+    *,
+    images: NodeImageOf | None = None,
+    programs: StagePrograms | None = None,
+    settings: PlannerSettings | None = None,
+) -> Plan:
+    return make_plan(
+        graph,
         run_id=RunId("r1"),
-        image="img",
+        images=images or node_images(),
         backend=backend,
-        programs=builtin_programs(),
-        settings=PlannerSettings(boot_overhead=timedelta(minutes=0)),
+        programs=load_programs() if programs is None else programs,
+        settings=settings,
         clock=ManualClock(T0),
     )
+
+
+def test_plan_prices_each_stage_at_the_cheapestgpu_offer(backend: FakeBackend) -> None:
+    settings = PlannerSettings(boot_overhead=timedelta(minutes=0))
+    plan = _make_plan(_graph(step_seconds=10), backend, settings=settings)
     first = plan.placements[FIRST]
     assert first.offer.offer_id == "cheap"
+    assert first.image == IMAGE
     assert first.estimated_duration == timedelta(hours=1)
     assert first.estimated_cost_usd == Decimal("0.2000")
     assert first.max_price_per_hour == Decimal("0.2200")
@@ -69,22 +87,37 @@ def test_plan_prices_each_stage_at_the_cheapestgpu_offer(backend: FakeBackend) -
 
 def test_plan_errors_before_spending(backend: FakeBackend) -> None:
     with pytest.raises(PlanningError, match="invalid params"):
-        make_plan(
-            _graph(steps=0),
-            run_id=RunId("r1"),
-            image="i",
-            backend=backend,
-            programs=builtin_programs(),
-        )
+        _make_plan(_graph(steps=0), backend)
     gpu = StageGraph(
         stages=(
             StageSpec(name=FIRST, kind=StageKind.NOOP, resources=ResourceRequirement(gpu_count=2)),
         )
     )
     with pytest.raises(PlanningError, match="no fake offer"):
-        make_plan(gpu, run_id=RunId("r1"), image="i", backend=backend, programs=builtin_programs())
+        _make_plan(gpu, backend)
     with pytest.raises(PlanningError, match="no program"):
-        make_plan(_graph(), run_id=RunId("r1"), image="i", backend=backend, programs={})
+        _make_plan(_graph(), backend, programs={})
+    with pytest.raises(PlanningError, match=r"set node\.image or node\.images\.noop"):
+        _make_plan(_graph(), backend, images=no_node_images)
+
+
+@pytest.mark.parametrize(
+    ("stage_floor", "image_floor", "expected"),
+    [
+        (None, None, None),
+        (None, "12.8", "12.8"),
+        ("12.10", "12.8", "12.10"),
+        ("11.8", "12.4", "12.4"),
+    ],
+)
+def test_plan_asks_for_the_higher_cuda_floor_of_stage_and_image(
+    backend: FakeBackend, stage_floor: str | None, image_floor: str | None, expected: str | None
+) -> None:
+    resources = ResourceRequirement(gpu_count=1, min_cuda_version=stage_floor)
+    graph = StageGraph(stages=(StageSpec(name=FIRST, kind=StageKind.NOOP, resources=resources),))
+    plan = _make_plan(graph, backend, images=node_images(min_cuda_version=image_floor))
+    [stage] = plan.graph.stages
+    assert stage.resources.min_cuda_version == expected
 
 
 def test_plan_refuses_a_stage_longer_than_a_node_may_run() -> None:
@@ -92,13 +125,7 @@ def test_plan_refuses_a_stage_longer_than_a_node_may_run() -> None:
     backend = FakeBackend(capabilities=capabilities)
     backend.add_offer(gpu_offer("cheap", "0.20"))
     with pytest.raises(PlanningError, match=r"needs about 1:05:00, longer than a fake node"):
-        make_plan(
-            _graph(step_seconds=10),
-            run_id=RunId("r1"),
-            image="i",
-            backend=backend,
-            programs=builtin_programs(),
-        )
+        _make_plan(_graph(step_seconds=10), backend)
 
 
 def test_plan_must_place_every_stage(plan: Plan) -> None:
@@ -108,11 +135,11 @@ def test_plan_must_place_every_stage(plan: Plan) -> None:
 
 def test_watcher_never_provisions_above_the_cap(backend: FakeBackend) -> None:
     store = InMemoryStore()
-    service = RunService(store, backend, programs=builtin_programs(), clock=ManualClock(T0))
-    plan = service.plan(_graph(), image="img")
+    service = RunService(store, backend, programs=load_programs(), clock=ManualClock(T0))
+    plan = service.plan(_graph(), images=node_images())
     service.start(plan)
     backend.add_offer(gpu_offer("cheap", "0.30"))
-    RunWatcher(store, backend, programs=builtin_programs()).check_once()
+    RunWatcher(store, backend, programs=load_programs()).check_once()
     first = RunRepository(store, plan.run_id).state().stage(FIRST)
     assert first.status is StageStatus.PENDING
     assert first.waiting_since is not None
@@ -122,16 +149,16 @@ def test_watcher_never_provisions_above_the_cap(backend: FakeBackend) -> None:
 def test_start_stop_resume(backend: FakeBackend) -> None:
     store = InMemoryStore()
     clock = ManualClock(T0)
-    service = RunService(store, backend, programs=builtin_programs(), clock=clock)
-    plan = service.plan(_graph(), image="img")
+    service = RunService(store, backend, programs=load_programs(), clock=clock)
+    plan = service.plan(_graph(), images=node_images())
     assert plan.run_id.startswith("20260101-120000-")
     service.start(plan)
     assert service.active_run() == plan.run_id
     with pytest.raises(AnotherRunActiveError):
-        service.start(service.plan(_graph(), image="img"))
+        service.start(service.plan(_graph(), images=node_images()))
 
     service.stop(plan.run_id)
-    RunWatcher(store, backend, programs=builtin_programs()).check_once()
+    RunWatcher(store, backend, programs=load_programs()).check_once()
     view = service.view(plan.run_id)
     assert view.state.stop_requested
     assert not view.active
@@ -156,18 +183,18 @@ def test_start_stop_resume(backend: FakeBackend) -> None:
 def test_gc_terminates_orphans(backend: FakeBackend) -> None:
     store = InMemoryStore()
     node = backend.provision(gpu_offer("cheap", "0.20"), node_launch(RunId("gone")))
-    assert RunService(store, backend, programs=builtin_programs()).gc() == [node]
+    assert RunService(store, backend, programs=load_programs()).gc() == [node]
     assert backend.nodes() == []
     assert ActiveRuns(store).list() == []
 
 
 def test_wait_reports_each_change_and_polls_until_the_run_settles(backend: FakeBackend) -> None:
     store = InMemoryStore()
-    service = RunService(store, backend, programs=builtin_programs())
-    plan = service.plan(_graph(), image="img")
+    service = RunService(store, backend, programs=load_programs())
+    plan = service.plan(_graph(), images=node_images())
     service.start(plan)
     service.stop(plan.run_id)
-    watcher = RunWatcher(store, backend, programs=builtin_programs())
+    watcher = RunWatcher(store, backend, programs=load_programs())
     changes: list[RunView] = []
     polls: list[RunView] = []
 

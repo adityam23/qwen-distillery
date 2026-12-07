@@ -107,14 +107,34 @@ class _PodPage(Reply):
     pagination: _Pagination = _Pagination()
 
 
-class PodShape(FrozenModel):
-    """The machine of an on-demand GPU pod: where it runs and what it has."""
+class PodHost(FrozenModel):
+    """What every host a pod may land on must have. The GPU catalog and pod create take the same
+    floors under the same names."""
 
     cloud: Cloud
-    gpu_type: str
     gpu_count: int
     min_vcpus_per_gpu: int
     min_ram_gb_per_gpu: int
+    min_cuda_version: str | None = None
+    """The lowest CUDA version, as ``major.minor``, the host's driver must support."""
+
+    def gpu_fields(self) -> dict[str, str | int]:
+        """The floors as the catalog's query and the create body's ``gpu`` object name them."""
+        fields: dict[str, str | int] = {
+            "count": self.gpu_count,
+            "minVcpuCountPerGpu": self.min_vcpus_per_gpu,
+            "minRamPerGpu": self.min_ram_gb_per_gpu,
+        }
+        if self.min_cuda_version is not None:
+            fields["minCudaVersion"] = self.min_cuda_version
+        return fields
+
+
+class PodShape(FrozenModel):
+    """The machine of an on-demand GPU pod: where it runs and what it has."""
+
+    host: PodHost
+    gpu_type: str
     disk_gb: int
 
 
@@ -146,18 +166,13 @@ class RestApi:
             )
         )
 
-    def gpu_types(
-        self, cloud: Cloud, count: int, min_vcpus_per_gpu: int, min_ram_gb_per_gpu: int
-    ) -> list[GpuType]:
-        """The GPU catalog with pod stock in ``cloud`` for ``count`` GPUs on hosts with at least
-        the given vCPUs and RAM per GPU."""
+    def gpu_types(self, host: PodHost) -> list[GpuType]:
+        """The GPU catalog with pod stock on hosts that meet ``host``."""
         params: dict[str, str | int] = {
             "include": "AVAILABILITY",
             "product": "POD",
-            "cloud": cloud.value,
-            "count": count,
-            "minVcpuCountPerGpu": min_vcpus_per_gpu,
-            "minRamPerGpu": min_ram_gb_per_gpu,
+            "cloud": host.cloud.value,
+            **host.gpu_fields(),
         }
         response = self._runpod.request("GET", "/catalog/gpus", params=params)
         return self._runpod.parse(response, _Catalog).gpus
@@ -172,13 +187,8 @@ class RestApi:
             "image": spec.image,
             "cmd": list(spec.command),
             "env": dict(spec.env),
-            "cloud": shape.cloud.value,
-            "gpu": {
-                "id": shape.gpu_type,
-                "count": shape.gpu_count,
-                "minVcpuCountPerGpu": shape.min_vcpus_per_gpu,
-                "minRamPerGpu": shape.min_ram_gb_per_gpu,
-            },
+            "cloud": shape.host.cloud.value,
+            "gpu": {"id": shape.gpu_type, **shape.host.gpu_fields()},
             "disk": shape.disk_gb,
             "startSsh": False,
         }
@@ -187,7 +197,7 @@ class RestApi:
         response = self._runpod.request("POST", "/pods", json=body)
         if self._unplaceable(response):
             detail = self._runpod.detail(response)
-            raise NoCapacityError(f"{shape.gpu_type} in {shape.cloud.value}: {detail}")
+            raise NoCapacityError(f"{shape.gpu_type} in {shape.host.cloud.value}: {detail}")
         if response.status_code in _REJECTED:
             raise LaunchRejectedError(self._runpod.describe(response))
         return self._runpod.parse(response, Pod)

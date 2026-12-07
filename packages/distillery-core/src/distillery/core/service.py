@@ -9,15 +9,15 @@ from decimal import Decimal
 from distillery.core.api.backend import Backend, NodeHandle
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import RunId
+from distillery.core.api.program import StagePrograms
 from distillery.core.api.store import ArtifactStore
 from distillery.core.planner import make_plan
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.ledger import total_usd
 from distillery.core.run.orphans import terminate_orphans
-from distillery.core.run.plan import Plan, StageGraph
+from distillery.core.run.plan import NodeImageOf, Plan, StageGraph
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState
-from distillery.core.stages.program import StagePrograms
 
 
 class AnotherRunActiveError(Exception):
@@ -46,13 +46,13 @@ class RunService:
         self._clock = clock
         self._active = ActiveRuns(store)
 
-    def plan(self, graph: StageGraph, *, image: str) -> Plan:
+    def plan(self, graph: StageGraph, *, images: NodeImageOf) -> Plan:
         """Price ``graph`` with live offers under a new run id. Writes nothing."""
         run_id = RunId(f"{self._clock():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}")
         return make_plan(
             graph,
             run_id=run_id,
-            image=image,
+            images=images,
             backend=self._backend,
             programs=self._programs,
             clock=self._clock,

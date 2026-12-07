@@ -1,7 +1,4 @@
 import json
-import sys
-import types
-from importlib.metadata import EntryPoint, EntryPoints
 from pathlib import Path
 
 import pytest
@@ -17,6 +14,7 @@ from distillery.core.api import (
 )
 from distillery.core.config import (
     ConfigError,
+    NodeSection,
     UserConfig,
     default_config_path,
     load_graph,
@@ -31,6 +29,7 @@ from distillery.core.node import (
     NodeEnvironment,
 )
 from distillery.core.plugins import load_plugin
+from distillery.core.run import NodeImage
 from distillery.core.testing import (
     FIRST,
     FakeBackend,
@@ -39,8 +38,7 @@ from distillery.core.testing import (
     RecordingNotifier,
     RecordingTracker,
 )
-
-_MODULE = "fake_distillery_plugins"
+from distillery.core.testing.entry_points import fake_entry_points
 
 
 class _MemoryConfig(BaseModel):
@@ -72,29 +70,21 @@ def _fake_backend(config: _FakeConfig) -> FakeBackend:
 def fake_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     """Entry points for a ``keyring`` secret provider, a ``memory`` store, a ``fake`` backend,
     ``record`` notifier and tracker, and one that is not a Plugin."""
-    module = types.ModuleType(_MODULE)
-    module.__dict__.update(
-        SECRETS=Plugin(_SecretsConfig, lambda c: InMemorySecrets(c.values)),
-        STORE=Plugin(_MemoryConfig, lambda _: InMemoryStore()),
-        BACKEND=Plugin(_FakeConfig, _fake_backend),
-        NOTIFIER=Plugin(_MemoryConfig, lambda _: RecordingNotifier()),
-        TRACKER=Plugin(_MemoryConfig, lambda _: RecordingTracker()),
-        BROKEN=object(),
+    fake_entry_points(
+        monkeypatch,
+        [
+            (
+                PluginGroup.SECRETS,
+                "keyring",
+                Plugin(_SecretsConfig, lambda c: InMemorySecrets(c.values)),
+            ),
+            (PluginGroup.STORES, "memory", Plugin(_MemoryConfig, lambda _: InMemoryStore())),
+            (PluginGroup.BACKENDS, "fake", Plugin(_FakeConfig, _fake_backend)),
+            (PluginGroup.BACKENDS, "broken", object()),
+            (PluginGroup.NOTIFIERS, "record", Plugin(_MemoryConfig, lambda _: RecordingNotifier())),
+            (PluginGroup.TRACKERS, "record", Plugin(_MemoryConfig, lambda _: RecordingTracker())),
+        ],
     )
-    monkeypatch.setitem(sys.modules, _MODULE, module)
-    found = [
-        EntryPoint("keyring", f"{_MODULE}:SECRETS", PluginGroup.SECRETS.value),
-        EntryPoint("memory", f"{_MODULE}:STORE", PluginGroup.STORES.value),
-        EntryPoint("fake", f"{_MODULE}:BACKEND", PluginGroup.BACKENDS.value),
-        EntryPoint("broken", f"{_MODULE}:BROKEN", PluginGroup.BACKENDS.value),
-        EntryPoint("record", f"{_MODULE}:NOTIFIER", PluginGroup.NOTIFIERS.value),
-        EntryPoint("record", f"{_MODULE}:TRACKER", PluginGroup.TRACKERS.value),
-    ]
-
-    def entry_points(group: str) -> EntryPoints:
-        return EntryPoints(ep for ep in found if ep.group == group)
-
-    monkeypatch.setattr("distillery.core.plugins.entry_points", entry_points)
 
 
 def _write(tmp_path: Path, text: str) -> Path:
@@ -114,6 +104,23 @@ def test_config_builds_plugins_from_their_sections(tmp_path: Path) -> None:
     backend = config.make_backend(config.make_secrets())
     assert isinstance(backend, FakeBackend)
     assert backend.name == "lab"
+
+
+def test_node_images_fall_back_to_the_default_image(tmp_path: Path) -> None:
+    node = UserConfig.load(
+        _write(
+            tmp_path,
+            "store: {kind: memory}\nbackend: {kind: fake}\nnode:\n"
+            "  image: img@sha256:1\n"
+            "  images: {noop: {image: noop@sha256:2, min_cuda_version: '12.8'}}\n",
+        )
+    ).node
+    assert node.image_for(StageKind.NOOP) == NodeImage(
+        image="noop@sha256:2", min_cuda_version="12.8"
+    )
+    default = node.model_copy(update={"images": {}})
+    assert default.image_for(StageKind.NOOP) == NodeImage(image="img@sha256:1")
+    assert NodeSection().image_for(StageKind.NOOP) is None
 
 
 def test_plugin_settings_are_checked_by_the_plugin(tmp_path: Path) -> None:

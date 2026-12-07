@@ -30,6 +30,20 @@ from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, St
 from distillery.core.api.mesh import MESH_PROXY_ENV, mesh_proxy
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
+from distillery.core.api.program import (
+    EXIT_RESUMABLE,
+    CheckpointSaved,
+    Command,
+    CommandName,
+    Progress,
+    StageChannel,
+    StageContext,
+    StageMessage,
+    StageProgram,
+    StagePrograms,
+    parse_message,
+    read_context,
+)
 from distillery.core.api.secrets import (
     SECRET_NAME_PATTERN,
     SECRET_SCHEME,
@@ -53,6 +67,7 @@ from distillery.core.api.tracker import RunOutcome, StageRunInfo, TrackedStage, 
 __all__ = [
     "DEFAULT_NOTIFIED",
     "EVENT_NAMES",
+    "EXIT_RESUMABLE",
     "MESH_PROXY_ENV",
     "NAME_PATTERN",
     "SECRET_NAME_PATTERN",
@@ -62,6 +77,9 @@ __all__ = [
     "Backend",
     "BackendCapabilities",
     "BackendError",
+    "CheckpointSaved",
+    "Command",
+    "CommandName",
     "ETag",
     "EventName",
     "EventType",
@@ -81,6 +99,7 @@ __all__ = [
     "Plugin",
     "PluginGroup",
     "PreconditionFailedError",
+    "Progress",
     "ResourceRequirement",
     "RunEvent",
     "RunId",
@@ -89,9 +108,14 @@ __all__ = [
     "SecretNotFoundError",
     "SecretProvider",
     "SecretRef",
+    "StageChannel",
+    "StageContext",
     "StageKey",
     "StageKind",
+    "StageMessage",
     "StageName",
+    "StageProgram",
+    "StagePrograms",
     "StageRunInfo",
     "StageStatus",
     "StoreError",
@@ -99,4 +123,6 @@ __all__ = [
     "Tracker",
     "event_name",
     "mesh_proxy",
+    "parse_message",
+    "read_context",
 ]

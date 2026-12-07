@@ -7,7 +7,14 @@ from distillery.core.run.files import FileEntry
 from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, cost_usd, total_usd
 from distillery.core.run.log import AppendLog
 from distillery.core.run.orphans import find_orphans, terminate_orphans
-from distillery.core.run.plan import Plan, StageGraph, StagePlacement, StageSpec
+from distillery.core.run.plan import (
+    NodeImage,
+    NodeImageOf,
+    Plan,
+    StageGraph,
+    StagePlacement,
+    StageSpec,
+)
 from distillery.core.run.repository import (
     RunExistsError,
     RunNotFoundError,
@@ -38,6 +45,8 @@ __all__ = [
     "CostCategory",
     "FileEntry",
     "LedgerEntry",
+    "NodeImage",
+    "NodeImageOf",
     "NothingToResumeError",
     "Plan",
     "RunExistsError",

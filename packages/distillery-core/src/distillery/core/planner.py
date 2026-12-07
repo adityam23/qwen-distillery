@@ -1,8 +1,9 @@
-"""Turns a stage graph into a priced plan from live offers (ADR-0011, ADR-0031).
+"""Turns a stage graph into a priced plan from live offers (ADR-0011, ADR-0031, ADR-0037).
 
-For M1 each stage is priced at the cheapest live offer that fits it, for its estimated
-duration plus node start-up. The full budget calculator (memory fit, pilots, allocations) is
-built on top of this later.
+Each stage runs the node image of its kind, and only offers whose driver supports that image's
+CUDA version fit it. For M1 each stage is priced at the cheapest live offer that fits it, for
+its estimated duration plus node start-up. The full budget calculator (memory fit, pilots,
+allocations) is built on top of this later.
 """
 
 from dataclasses import dataclass
@@ -14,9 +15,9 @@ from pydantic import ValidationError
 from distillery.core.api.backend import Backend
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import RunId, StageName
+from distillery.core.api.program import StagePrograms
 from distillery.core.run.ledger import cost_usd, round_usd
-from distillery.core.run.plan import Plan, StageGraph, StagePlacement
-from distillery.core.stages.program import StagePrograms
+from distillery.core.run.plan import NodeImageOf, Plan, StageGraph, StagePlacement, StageSpec
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,11 +32,26 @@ class PlanningError(Exception):
     """The graph cannot be planned: invalid settings, or no offer fits a stage."""
 
 
+def _cuda_version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def _with_cuda_floor(spec: StageSpec, min_cuda_version: str | None) -> StageSpec:
+    """``spec`` needing at least ``min_cuda_version``, on top of any floor it already has."""
+    floors = [v for v in (spec.resources.min_cuda_version, min_cuda_version) if v is not None]
+    if not floors:
+        return spec
+    resources = spec.resources.model_copy(
+        update={"min_cuda_version": max(floors, key=_cuda_version_key)}
+    )
+    return spec.model_copy(update={"resources": resources})
+
+
 def make_plan(
     graph: StageGraph,
     *,
     run_id: RunId,
-    image: str,
+    images: NodeImageOf,
     backend: Backend,
     programs: StagePrograms,
     settings: PlannerSettings | None = None,
@@ -44,7 +60,16 @@ def make_plan(
     settings = settings or PlannerSettings()
     max_session = backend.capabilities.max_session
     placements: dict[StageName, StagePlacement] = {}
+    stages: list[StageSpec] = []
     for spec in graph.stages:
+        image = images(spec.kind)
+        if image is None:
+            raise PlanningError(
+                f"stage {spec.name!r}: no node image for kind {spec.kind}; "
+                f"set node.image or node.images.{spec.kind}"
+            )
+        spec = _with_cuda_floor(spec, image.min_cuda_version)
+        stages.append(spec)
         program = programs.get(spec.kind)
         if program is None:
             raise PlanningError(f"stage {spec.name!r}: no program for kind {spec.kind}")
@@ -64,8 +89,14 @@ def make_plan(
         offer = offers[0]
         placements[spec.name] = StagePlacement(
             offer=offer,
+            image=image.image,
             estimated_duration=duration,
             estimated_cost_usd=cost_usd(offer.price_per_hour, duration),
             max_price_per_hour=round_usd(offer.price_per_hour * (1 + settings.price_margin)),
         )
-    return Plan(run_id=run_id, created_at=clock(), image=image, graph=graph, placements=placements)
+    return Plan(
+        run_id=run_id,
+        created_at=clock(),
+        graph=graph.model_copy(update={"stages": tuple(stages)}),
+        placements=placements,
+    )

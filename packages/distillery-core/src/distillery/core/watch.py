@@ -41,6 +41,7 @@ from distillery.core.api.backend import (
 )
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
+from distillery.core.api.program import StagePrograms
 from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import RunOutcome, Tracker
@@ -60,7 +61,6 @@ from distillery.core.run.state import (
     StageState,
     StaleAttemptError,
 )
-from distillery.core.stages.program import StagePrograms
 from distillery.core.tracking import end_run
 
 _log = logging.getLogger(__name__)
@@ -244,7 +244,8 @@ class RunWatcher:
         if self._cache.get(key) is not None:
             _apply(repo, lambda s: s.complete_from_cache(spec.name, stage_key=key))
             return
-        cap = plan.placements[spec.name].max_price_per_hour
+        placement = plan.placements[spec.name]
+        cap = placement.max_price_per_hour
         offers = [o for o in self._backend.offers(spec.resources) if o.price_per_hour <= cap]
         if not offers:
             self._wait_for_capacity(repo, spec.name, f"no offer at or below {cap}/h")
@@ -259,13 +260,11 @@ class RunWatcher:
         tags = NodeTags(run_id=repo.run_id, stage=spec.name, attempt_id=attempt_id)
         node_environment = self._node_environment
         launch = NodeLaunch(
-            image=plan.image,
+            image=placement.image,
             command=supervisor_command(tags),
             env=dict(node_environment.env),
             secret_env=dict(node_environment.secret_env),
-            deadline=now
-            + plan.placements[spec.name].estimated_duration
-            + self._settings.lifetime_reserve,
+            deadline=now + placement.estimated_duration + self._settings.lifetime_reserve,
             tags=tags,
         )
         failure = self._provision(repo, spec.name, attempt_id, offers, launch)
