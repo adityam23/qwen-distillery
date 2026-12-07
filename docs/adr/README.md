@@ -19,7 +19,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted |
 | [0014](0014-data-pipeline-decontamination-and-licensing.md) | Data pipeline, decontamination and licensing | Accepted |
 | [0015](0015-sandbox.md) | Sandbox | Accepted (amended by [0029](0029-local-sandbox-isolation-on-runpod.md)) |
-| [0016](0016-coding-domain-pack.md) | Coding domain pack | Accepted |
+| [0016](0016-coding-domain-pack.md) | Coding domain pack | Accepted (amended by [0040](0040-slice-1-student-and-data.md)) |
 | [0017](0017-evaluation.md) | Evaluation | Accepted |
 | [0018](0018-observability.md) | Observability | Accepted (amended by [0034](0034-tracking-and-notifications-in-m1.md)) |
 | [0019](0019-secrets.md) | Secrets | Accepted (amended by [0033](0033-user-config-and-node-secrets-in-m1.md)) |
@@ -43,3 +43,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted |
 | [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted |
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
+| [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
