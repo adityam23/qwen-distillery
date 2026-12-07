@@ -70,7 +70,9 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     && uv pip install --python /workspace/axolotl-venv/bin/python --no-cache --no-sources \
         --constraint /tmp/axolotl.txt --requirement /tmp/distillery.txt \
     && rm /tmp/distillery.txt /tmp/axolotl.txt
-ENV PYTHONUNBUFFERED=1
+# Axolotl sends usage telemetry unless told not to.
+ENV PYTHONUNBUFFERED=1 \
+    AXOLOTL_DO_NOT_TRACK=1
 WORKDIR /
 ENTRYPOINT ["distillery-node-entrypoint"]
 CMD ["distillery-supervisor", "--help"]
