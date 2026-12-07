@@ -6,9 +6,9 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-product-scope.md) | Product scope | Accepted |
-| [0003](0003-system-architecture-and-package-layout.md) | System architecture and package layout | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md)) |
+| [0003](0003-system-architecture-and-package-layout.md) | System architecture and package layout | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md) and [0044](0044-eval-stage-and-m2-scope.md)) |
 | [0004](0004-run-and-stage-domain-model.md) | Run and stage domain model | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md) and [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
-| [0005](0005-plugin-interfaces.md) | Plugin interfaces | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md), [0041](0041-synchronous-sandbox-interface.md)) |
+| [0005](0005-plugin-interfaces.md) | Plugin interfaces | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md), [0041](0041-synchronous-sandbox-interface.md), [0044](0044-eval-stage-and-m2-scope.md)) |
 | [0006](0006-configuration-system.md) | Configuration system | Accepted (amended by [0033](0033-user-config-and-node-secrets-in-m1.md)) |
 | [0007](0007-training-engines.md) | Training engines | Accepted (amended by [0030](0030-m1-spike-results.md) and [0038](0038-axolotl-train-sft-stage.md)) |
 | [0008](0008-compute-backends.md) | Compute backends | Accepted (SkyPilot-for-Runpod superseded by [0027](0027-runpod-backend.md); amended by [0031](0031-runpod-on-demand-pods.md)) |
@@ -19,22 +19,22 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted |
 | [0014](0014-data-pipeline-decontamination-and-licensing.md) | Data pipeline, decontamination and licensing | Accepted |
 | [0015](0015-sandbox.md) | Sandbox | Accepted (amended by [0029](0029-local-sandbox-isolation-on-runpod.md), [0041](0041-synchronous-sandbox-interface.md)) |
-| [0016](0016-coding-domain-pack.md) | Coding domain pack | Accepted (amended by [0040](0040-slice-1-student-and-data.md)) |
-| [0017](0017-evaluation.md) | Evaluation | Accepted |
+| [0016](0016-coding-domain-pack.md) | Coding domain pack | Accepted (amended by [0040](0040-slice-1-student-and-data.md), [0042](0042-post-release-coding-eval-set.md)) |
+| [0017](0017-evaluation.md) | Evaluation | Accepted (amended by [0042](0042-post-release-coding-eval-set.md), [0044](0044-eval-stage-and-m2-scope.md)) |
 | [0018](0018-observability.md) | Observability | Accepted (amended by [0034](0034-tracking-and-notifications-in-m1.md)) |
 | [0019](0019-secrets.md) | Secrets | Accepted (amended by [0033](0033-user-config-and-node-secrets-in-m1.md)) |
 | [0020](0020-storage-infrastructure-and-model-weights.md) | Storage, infrastructure hosting and model weights | Accepted (MinIO choice superseded by [0026](0026-self-hosted-s3-store-rustfs.md); amended by [0030](0030-m1-spike-results.md)) |
 | [0021](0021-notifications.md) | Notifications | Accepted (amended by [0034](0034-tracking-and-notifications-in-m1.md)) |
 | [0022](0022-cli.md) | Command-line interface | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md)) |
 | [0023](0023-engineering-standards.md) | Engineering standards | Accepted (amended by [0036](0036-no-code-comments.md)) |
-| [0024](0024-roadmap-and-deferred-work.md) | Roadmap and deferred work | Accepted (amended by [0028](0028-run-watcher.md), [0030](0030-m1-spike-results.md) and [0035](0035-m1-as-delivered-and-roadmap.md)) |
+| [0024](0024-roadmap-and-deferred-work.md) | Roadmap and deferred work | Accepted (amended by [0028](0028-run-watcher.md), [0030](0030-m1-spike-results.md), [0035](0035-m1-as-delivered-and-roadmap.md) and [0044](0044-eval-stage-and-m2-scope.md)) |
 | [0025](0025-python-version.md) | Python version | Accepted |
 | [0026](0026-self-hosted-s3-store-rustfs.md) | Self-hosted S3 store: RustFS replaces MinIO | Accepted |
 | [0027](0027-runpod-backend.md) | Runpod backend | Accepted (spot, bid, GraphQL and consent superseded by [0031](0031-runpod-on-demand-pods.md)) |
 | [0028](0028-run-watcher.md) | Run watcher | Accepted (amended by [0032](0032-watcher-protocol-as-built.md)) |
 | [0029](0029-local-sandbox-isolation-on-runpod.md) | Local sandbox isolation on Runpod | Accepted |
 | [0030](0030-m1-spike-results.md) | M1 spike results | Accepted |
-| [0031](0031-runpod-on-demand-pods.md) | Runpod on-demand pods | Accepted |
+| [0031](0031-runpod-on-demand-pods.md) | Runpod on-demand pods | Accepted (amended by [0043](0043-eval-set-builder-as-stages.md)) |
 | [0032](0032-watcher-protocol-as-built.md) | The watcher protocol as built in M1 | Accepted (amended by [0039](0039-a-failed-stage-says-why.md)) |
 | [0033](0033-user-config-and-node-secrets-in-m1.md) | User config and node secrets in M1 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
@@ -45,3 +45,6 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
 | [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
 | [0041](0041-synchronous-sandbox-interface.md) | The sandbox interface is synchronous | Accepted |
+| [0042](0042-post-release-coding-eval-set.md) | A post-release coding eval set | Accepted |
+| [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted |
+| [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted |
