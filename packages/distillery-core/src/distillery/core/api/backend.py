@@ -27,7 +27,10 @@ class BackendCapabilities(ApiModel):
 
 
 CUDA_VERSION_PATTERN: Final = r"^\d+\.\d+$"
-"""A CUDA version as ``major.minor``, such as ``12.8``."""
+"""A CUDA version as ``major.minor``, such as ``12.8``.
+
+A host's CUDA UMD version is the newest CUDA its installed driver supports: ``nvidia-smi``
+reports it as ``CUDA UMD Version``, which older releases labelled ``CUDA Version``."""
 
 
 class ResourceRequirement(ApiModel):
@@ -42,8 +45,8 @@ class ResourceRequirement(ApiModel):
     """If not empty, only these GPU types are acceptable (the user pinned them)."""
     excluded_gpu_types: frozenset[str] = frozenset()
     min_cuda_version: str | None = Field(default=None, pattern=CUDA_VERSION_PATTERN)
-    """The lowest CUDA version, as ``major.minor``, the node's GPU driver must support. The
-    planner sets it from the node image of the stage's kind (ADR-0037)."""
+    """The lowest CUDA UMD version, as ``major.minor``, the node's host must have. The planner
+    sets it from the node image of the stage's kind (ADR-0037)."""
 
 
 class Offer(ApiModel):
