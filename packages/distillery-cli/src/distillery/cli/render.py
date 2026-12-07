@@ -17,13 +17,13 @@ def plan_table(plan: Plan) -> str:
             (
                 spec.name,
                 _node(placement.offer),
-                _usd(placement.offer.price_per_hour),
-                _usd(placement.max_price_per_hour),
+                usd(placement.offer.price_per_hour),
+                usd(placement.max_price_per_hour),
                 _duration(placement.estimated_duration),
-                _usd(placement.estimated_cost_usd),
+                usd(placement.estimated_cost_usd),
             )
         )
-    rows.append(("total", "", "", "", "", _usd(plan.estimated_cost_usd)))
+    rows.append(("total", "", "", "", "", usd(plan.estimated_cost_usd)))
     return f"run {plan.run_id}, image {plan.image}\n{_table(rows)}"
 
 
@@ -32,7 +32,9 @@ def status_table(view: RunView) -> str:
     for spec in view.plan.graph.stages:
         stage = view.state.stage(spec.name)
         attempt = stage.current_attempt
-        node = attempt.node.node_id if attempt is not None and attempt.node is not None else ""
+        node = (
+            attempt.node.handle.node_id if attempt is not None and attempt.node is not None else ""
+        )
         rows.append((spec.name, stage.status.value, str(len(stage.attempts)), node))
     activity = "active" if view.active else "settled"
     stopping = ", stop requested" if view.state.stop_requested else ""
@@ -46,7 +48,7 @@ def _node(offer: Offer) -> str:
     return f"{offer.gpu_count}x {offer.gpu_type} {kind}"
 
 
-def _usd(amount: Decimal) -> str:
+def usd(amount: Decimal) -> str:
     return f"${amount:.2f}"
 
 

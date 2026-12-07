@@ -329,9 +329,6 @@ def _secret(provider: SecretProvider, reference: str, where: str) -> SecretStr:
 class _NoSecrets:
     """The provider used while the secret provider itself is built."""
 
-    def put(self, ref: SecretRef, value: SecretStr) -> None:  # noqa: ARG002
-        raise SecretError(f"cannot store {ref}: no secret provider is configured yet")
-
     def get(self, ref: SecretRef) -> SecretStr:
         raise SecretError(f"{ref} cannot be used in the secrets section")
 

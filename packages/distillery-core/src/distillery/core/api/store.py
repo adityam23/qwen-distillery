@@ -34,7 +34,11 @@ class ObjectNotFoundError(StoreError):
 
 
 class PreconditionFailedError(StoreError):
-    """A conditional write or delete lost: the object changed, exists, or is missing."""
+    """A conditional write lost: the object changed, exists, or is missing."""
+
+
+class NotModifiedError(StoreError):
+    """A conditional read found the object unchanged: it still has the ETag the reader holds."""
 
 
 class ArtifactStore(Protocol):
@@ -56,8 +60,12 @@ class ArtifactStore(Protocol):
         """
         ...
 
-    def get(self, key: str) -> tuple[BinaryIO, ETag]:
-        """Return the object's content and ETag, or raise ``ObjectNotFoundError``."""
+    def get(self, key: str, *, if_none_match: ETag | None = None) -> tuple[BinaryIO, ETag]:
+        """Return the object's content and ETag, or raise ``ObjectNotFoundError``.
+
+        With ``if_none_match`` the object is sent only if its ETag differs; if it still has
+        that ETag, ``NotModifiedError`` is raised without sending it.
+        """
         ...
 
     def head(self, key: str) -> ObjectInfo:
@@ -68,7 +76,7 @@ class ArtifactStore(Protocol):
         """Yield every object whose key starts with ``prefix``, in key order."""
         ...
 
-    def delete(self, key: str, *, if_match: ETag | None = None) -> None:
-        """Delete ``key``. Deleting a missing key is a no-op unless ``if_match`` is given,
-        in which case a missing or changed object raises ``PreconditionFailedError``."""
+    def delete(self, *keys: str) -> None:
+        """Delete every key in ``keys``, in as few requests as the store allows. A missing key
+        is skipped."""
         ...

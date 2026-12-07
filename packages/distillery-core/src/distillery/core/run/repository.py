@@ -2,12 +2,17 @@
 
 The keys are in ``RunLayout``: the plan (written once), the state (changed only by conditional
 write through ``RunRepository.update``), the events (numbered, derived from the state changes),
-the ledger (append-only), one heartbeat lease per attempt, and how many events the watcher has
-sent to the notifiers.
+the ledger (entries written once), one heartbeat lease per attempt, and how many events the
+watcher has sent to the notifiers.
 
 Each write of the state records the events of its change in the state itself, then writes them
 to the event log. Every writer first writes the events of the state it is about to replace, so
 an event is never lost, even if the writer that made it crashed.
+
+A repository remembers what it last read or wrote: the plan, which never changes, the state
+and its etag, which ``update`` tries first and every read of the state sends as a condition, so
+the store sends the state only when it changed, and how many events it knows are written and
+sent. Keep one per run for as long as the run is watched, so each pass reads only what changed.
 """
 
 from collections.abc import Callable
@@ -24,6 +29,7 @@ from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
+    NotModifiedError,
     ObjectNotFoundError,
     PreconditionFailedError,
 )
@@ -71,7 +77,17 @@ class RunRepository:
         self.run_id = run_id
         self._layout = RunLayout(run_id)
         self._max_update_tries = max_update_tries
-        self.ledger = AppendLog(store, self._layout.ledger, LedgerEntry, clock)
+        self.ledger = AppendLog(store, self._layout.ledger, LedgerEntry)
+        self._plan: Plan | None = None
+        self._latest: tuple[RunState, ETag] | None = None
+        self._events_written = 0
+        """Events ``0`` to ``_events_written - 1`` are known to be in the event log."""
+        self._notified: int | None = None
+
+    @property
+    def store(self) -> ArtifactStore:
+        """The store the run is kept in."""
+        return self._store
 
     def create(self, plan: Plan) -> RunState:
         """Write ``plan`` and its initial state, and mark the run active.
@@ -89,7 +105,10 @@ class RunRepository:
         initial = RunState.for_plan(plan)
         state = _with_events(initial, events.run_started(initial, now=plan.created_at))
         try:
-            put_document(self._store, self._layout.state, state, if_none_match=True)
+            self._latest = (
+                state,
+                put_document(self._store, self._layout.state, state, if_none_match=True),
+            )
         except PreconditionFailedError:
             # An untouched initial state is this same create, repeated after a crash before the
             # run was marked active. Finishing it is safe.
@@ -100,10 +119,22 @@ class RunRepository:
         return state
 
     def plan(self) -> Plan:
-        return self._read(self._layout.plan, Plan)[0]
+        """The run's plan, read once: it never changes after ``create``."""
+        if self._plan is None:
+            self._plan = self._read(self._layout.plan, Plan)[0]
+        return self._plan
 
     def state(self) -> RunState:
-        return self._read(self._layout.state, RunState)[0]
+        """The run's state as it is in the store now."""
+        return self._read_state()[0]
+
+    def known_state(self) -> RunState:
+        """The state as this repository last read or wrote it, read now if it has not yet.
+
+        Saves a read between steps that each update the state they were handed; a step that
+        must see other writers' changes calls ``state``.
+        """
+        return self.state() if self._latest is None else self._latest[0]
 
     def update(self, change: Callable[[RunState], RunState]) -> RunState:
         """Apply ``change`` to the current state and write the result by conditional write.
@@ -115,20 +146,44 @@ class RunRepository:
 
         The events of the change are derived from it and written after the state.
         """
+        if self._latest is not None:
+            # The state last seen is usually still current, which saves a read. If it is not,
+            # or ``change`` does not apply to it, read the state and try again.
+            written = self._try_update(change, *self._latest, fresh=False)
+            if written is not None:
+                return written
         for _ in range(self._max_update_tries):
-            current, etag = self._read(self._layout.state, RunState)
-            new = change(current)
-            if new == current:
-                return current
-            self._write_events(current)
-            new = _with_events(new, events.changes(current, new, now=self._clock()), current)
-            try:
-                put_document(self._store, self._layout.state, new, if_match=etag)
-            except PreconditionFailedError:
-                continue
-            self._write_events(new)
-            return new
+            written = self._try_update(change, *self._read_state(), fresh=True)
+            if written is not None:
+                return written
         raise StateConflictError(f"{self._layout.state} changed {self._max_update_tries} times")
+
+    def _try_update(
+        self, change: Callable[[RunState], RunState], current: RunState, etag: ETag, *, fresh: bool
+    ) -> RunState | None:
+        """Write ``change(current)`` if ``current`` is still the stored state, else ``None``.
+
+        A state that was not ``fresh`` from the store may be out of date, so a change that does
+        not apply to it is tried again on the stored state. A change that leaves it as it is
+        writes nothing, as it would on a state read a moment before another writer's change.
+        """
+        try:
+            new = change(current)
+        except Exception:
+            if fresh:
+                raise
+            return None
+        if new == current:
+            return current
+        self._write_events(current)
+        new = _with_events(new, events.changes(current, new, now=self._clock()), current)
+        try:
+            written = put_document(self._store, self._layout.state, new, if_match=etag)
+        except PreconditionFailedError:
+            return None
+        self._latest = (new, written)
+        self._write_events(new)
+        return new
 
     def events(self, start: int = 0) -> list[RunEvent]:
         """The run's events from number ``start`` on, in the order they happened.
@@ -159,29 +214,51 @@ class RunRepository:
             return None
 
     def notified(self) -> int:
-        """How many of the run's events were sent to the notifiers."""
-        notified = find_document(self._store, self._layout.notified, Notified)
-        return 0 if notified is None else notified.sent
+        """How many of the run's events were sent to the notifiers. Read once: only this
+        repository's ``mark_notified`` changes it."""
+        if self._notified is None:
+            notified = find_document(self._store, self._layout.notified, Notified)
+            self._notified = 0 if notified is None else notified.sent
+        return self._notified
 
     def mark_notified(self, sent: int) -> None:
         """Record that the first ``sent`` events were sent. Only the watcher writes it, so no
         conditional write."""
         put_document(self._store, self._layout.notified, Notified(sent=sent))
+        self._notified = sent
 
     def _event(self, number: int) -> RunEvent:
         return get_document(self._store, self._layout.event(number), RunEvent)[0]
 
     def _write_events(self, state: RunState) -> None:
         """Write the events of the change that produced ``state``, unless already written."""
+        if state.event_count <= self._events_written:
+            return
         first = state.event_count - len(state.latest_events)
         for number, event in enumerate(state.latest_events, start=first):
             # Written already, if this change's writer or the one after it got there first.
             with suppress(PreconditionFailedError):
                 put_document(self._store, self._layout.event(number), event, if_none_match=True)
+        self._events_written = state.event_count
 
-    def _read[M: BaseModel](self, key: str, model: type[M]) -> tuple[M, ETag]:
+    def _read_state(self) -> tuple[RunState, ETag]:
+        known = self._latest
         try:
-            return get_document(self._store, key, model)
+            latest = self._read(
+                self._layout.state, RunState, if_none_match=None if known is None else known[1]
+            )
+        except NotModifiedError:
+            if known is None:
+                raise
+            latest = known
+        self._latest = latest
+        return latest
+
+    def _read[M: BaseModel](
+        self, key: str, model: type[M], *, if_none_match: ETag | None = None
+    ) -> tuple[M, ETag]:
+        try:
+            return get_document(self._store, key, model, if_none_match=if_none_match)
         except ObjectNotFoundError:
             raise RunNotFoundError(self.run_id) from None
 

@@ -41,6 +41,7 @@ Runpod behaviours that shape the design:
 - Prices and stock are read **live at plan time**. The plan records the price it was approved at.
 - **Spot on Community Cloud is the default.** Secure Cloud is the fallback. A run can be set to **Secure only**.
 - The planner ranks **every GPU type with enough memory** by estimated total run cost (price per hour times estimated hours, plus the expected restart overhead for spot), not by hourly price alone. The user can pin or exclude GPU types.
+- The backend reads the Community and Secure catalogs at once. Offers at the same price are ordered by Runpod's reported stock, highest first, so the watcher tries the offer most likely to be placed before the others; then Community before Secure.
 - The bid is the **minimum bid**. The hard limit is **10% above the price in the approved plan**; bidding higher needs consent.
 - v1 places a stage on **one pod with 1 to 8 GPUs**. Instant Clusters are deferred (ADR-0024), not least because they have no spot option.
 
@@ -69,7 +70,7 @@ Pods download model weights from our S3 store, falling back to Hugging Face (ADR
 
 - **Self-destruct timer:** the supervisor terminates its own pod when the stage's budgeted time plus the reserve (ADR-0011) has passed, using the pod-scoped `RUNPOD_API_KEY`. This works without the watcher, so a runaway pod ends even if the watcher is down.
 - **Tags:** every pod is named and tagged with its run, stage and attempt.
-- **Orphan cleanup:** the watcher and `distillery gc` list tagged pods and terminate any that no live attempt in `state.json` owns.
+- **Orphan cleanup:** the watcher and `distillery gc` list tagged pods and terminate any that no attempt in `state.json` holds. An ended attempt holds its node until the watcher releases it, so the sweep never races the release that books the node's cost.
 
 ## Consequences
 

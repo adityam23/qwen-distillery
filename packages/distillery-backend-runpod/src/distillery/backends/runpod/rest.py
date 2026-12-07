@@ -7,22 +7,24 @@ from enum import StrEnum
 from typing import Final, Self
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import Field, JsonValue
 
 from distillery.backends.runpod.settings import RunpodSettings
-from distillery.core.api import BackendError, LaunchRejectedError, NoCapacityError
-from distillery.http import Service, connect
+from distillery.core.api import BackendError, FrozenModel, LaunchRejectedError, NoCapacityError
+from distillery.http import Reply, Service, connect
 
 _MAX_PAGES: Final = 100
 _NOT_FOUND: Final = 404
-_UNPLACEABLE: Final = frozenset({400, 403})
-"""Create answers that mean "try the next offer", per Runpod's create-pod error table. Capacity
-exhaustion has no code of its own: it is a ``400`` like a broken cross-field rule, and ``403`` is
-a GPU pool this account cannot use. A rule violation fails on every offer, so the watcher reports
-the last ``detail`` when no offer could be placed."""
-_REJECTED: Final = frozenset({401, 402, 409, 413, 422})
-"""Create answers that no other offer will get past until the user acts: a bad key, too little
-balance, a usage tier limit, a request too large, or a body that fails validation."""
+_BAD_REQUEST: Final = 400
+_NO_POOL_ACCESS: Final = 403
+_NO_CAPACITY_DETAIL: Final = "no longer any instances available"
+"""What Runpod's ``detail`` says when a create finds no host for the GPU. Capacity exhaustion has
+no machine-readable code of its own: it is a ``400`` like a broken cross-field rule, so only the
+wording tells them apart. Any other ``400`` fails on every offer and rejects the launch."""
+_REJECTED: Final = frozenset({_BAD_REQUEST, 401, 402, 409, 413, 422})
+"""Create answers that no other offer will get past until the user acts: a request that breaks a
+rule, a bad key, too little balance, a usage tier limit, a request too large, or a body that fails
+validation."""
 
 
 class RunpodApiError(BackendError):
@@ -49,12 +51,13 @@ class Availability(StrEnum):
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"
 
+    @property
+    def rank(self) -> int:
+        """Higher for more stock."""
+        return tuple(Availability).index(self)
 
-class _Reply(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
 
-
-class _PerCloud[T](_Reply):
+class _PerCloud[T](Reply):
     community: T
     secure: T
 
@@ -62,7 +65,7 @@ class _PerCloud[T](_Reply):
         return self.secure if cloud is Cloud.SECURE else self.community
 
 
-class GpuType(_Reply):
+class GpuType(Reply):
     """A catalog entry, with stock for the cloud and GPU count it was read for."""
 
     id: str
@@ -76,50 +79,54 @@ class GpuType(_Reply):
 
     def deployable(self, cloud: Cloud, count: int) -> bool:
         """Offered in ``cloud`` with ``count`` GPUs on one pod, and in stock now."""
-        offered = self.secure if cloud is Cloud.SECURE else self.community
+        offered = _PerCloud(community=self.community, secure=self.secure)
         return (
-            offered
+            offered.of(cloud)
             and self.max_count.of(cloud) >= count
             and self.availability is not Availability.NONE
         )
 
 
-class _Catalog(_Reply):
+class _Catalog(Reply):
     gpus: list[GpuType]
 
 
-class Pod(_Reply):
+class Pod(Reply):
     id: str
     name: str
     status: PodStatus
 
 
-class _Pagination(_Reply):
+class _Pagination(Reply):
     next_cursor: str | None = Field(default=None, alias="nextCursor")
     has_next_page: bool = Field(default=False, alias="hasNextPage")
 
 
-class _PodPage(_Reply):
+class _PodPage(Reply):
     pods: list[Pod]
     pagination: _Pagination = _Pagination()
 
 
-class PodSpec(BaseModel):
-    """An on-demand GPU pod to create."""
+class PodShape(FrozenModel):
+    """The machine of an on-demand GPU pod: where it runs and what it has."""
 
-    model_config = ConfigDict(frozen=True)
-
-    name: str
-    image: str
-    command: tuple[str, ...]
-    """The container command (Docker CMD)."""
-    env: Mapping[str, str]
     cloud: Cloud
     gpu_type: str
     gpu_count: int
     min_vcpus_per_gpu: int
     min_ram_gb_per_gpu: int
     disk_gb: int
+
+
+class PodSpec(FrozenModel):
+    """An on-demand GPU pod to create."""
+
+    name: str
+    image: str
+    command: tuple[str, ...]
+    """The container command (Docker CMD)."""
+    env: Mapping[str, str]
+    shape: PodShape
     registry: str | None = None
     """The id of the registry credential to pull ``image`` with, if it is private."""
 
@@ -158,31 +165,39 @@ class RestApi:
     def create_pod(self, spec: PodSpec) -> Pod:
         """Create the pod. Raises ``NoCapacityError`` when Runpod cannot place it and
         ``LaunchRejectedError`` when no pod can be created until the user acts."""
+        shape = spec.shape
         body: dict[str, JsonValue] = {
             "name": spec.name,
             "image": spec.image,
             "cmd": list(spec.command),
             "env": dict(spec.env),
-            "cloud": spec.cloud.value,
+            "cloud": shape.cloud.value,
             "gpu": {
-                "id": spec.gpu_type,
-                "count": spec.gpu_count,
-                "minVcpuCountPerGpu": spec.min_vcpus_per_gpu,
-                "minRamPerGpu": spec.min_ram_gb_per_gpu,
+                "id": shape.gpu_type,
+                "count": shape.gpu_count,
+                "minVcpuCountPerGpu": shape.min_vcpus_per_gpu,
+                "minRamPerGpu": shape.min_ram_gb_per_gpu,
             },
             # No volume disk: a stopped pod would keep billing for it (ADR-0027).
-            "disk": spec.disk_gb,
+            "disk": shape.disk_gb,
             "startSsh": False,
         }
         if spec.registry is not None:
             body["registry"] = spec.registry
         response = self._runpod.request("POST", "/pods", json=body)
-        if response.status_code in _UNPLACEABLE:
+        if self._unplaceable(response):
             detail = self._runpod.detail(response)
-            raise NoCapacityError(f"{spec.gpu_type} in {spec.cloud.value}: {detail}")
+            raise NoCapacityError(f"{shape.gpu_type} in {shape.cloud.value}: {detail}")
         if response.status_code in _REJECTED:
             raise LaunchRejectedError(self._runpod.describe(response))
         return self._runpod.parse(response, Pod)
+
+    def _unplaceable(self, response: httpx.Response) -> bool:
+        """Whether a create answer means "try the next offer": no host for the GPU, or a GPU pool
+        this account cannot use (Runpod's create-pod error table)."""
+        if response.status_code == _BAD_REQUEST:
+            return _NO_CAPACITY_DETAIL in self._runpod.detail(response).lower()
+        return response.status_code == _NO_POOL_ACCESS
 
     def get_pod(self, pod_id: str) -> Pod | None:
         """The pod, or ``None`` once Runpod no longer knows it."""

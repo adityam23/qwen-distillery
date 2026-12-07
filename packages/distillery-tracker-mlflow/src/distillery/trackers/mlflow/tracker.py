@@ -13,7 +13,7 @@ import json
 from collections.abc import Iterator, Mapping
 from datetime import datetime
 from itertools import batched
-from typing import Any, Final
+from typing import Final
 
 from pydantic import JsonValue
 
@@ -64,7 +64,7 @@ class MlflowTracker:
             experiment_id, {RUN_ID_TAG: info.run_id, STAGE_TAG: info.stage}
         )
         if found:
-            run_id = found[0]["info"]["run_id"]
+            run_id = found[0].info.run_id
             self._api.update_run(run_id, RunStatus.RUNNING)
             self._api.log_batch(run_id, tags={ATTEMPT_TAG: info.attempt_id})
             return MlflowStageRun(self._api, run_id)
@@ -76,9 +76,8 @@ class MlflowTracker:
     def end_run(self, run_id: RunId, outcome: RunOutcome) -> None:
         status, end = _RUN_STATUS[outcome], _now_ms()
         for run in self._api.search_runs(self._experiment_id_once(), {RUN_ID_TAG: run_id}):
-            info = run["info"]
-            if info["status"] == RunStatus.RUNNING or _level(run) == _PIPELINE:
-                self._api.update_run(info["run_id"], status, end)
+            if run.info.status is RunStatus.RUNNING or run.tag(LEVEL_TAG) == _PIPELINE:
+                self._api.update_run(run.info.run_id, status, end)
 
     def _experiment_id_once(self) -> str:
         if self._experiment_id is None:
@@ -88,9 +87,9 @@ class MlflowTracker:
     def _pipeline_run(self, experiment_id: str, run_id: RunId) -> str:
         tags = {RUN_ID_TAG: run_id, LEVEL_TAG: _PIPELINE}
         if found := self._api.search_runs(experiment_id, tags):
-            return found[0]["info"]["run_id"]
+            return found[0].info.run_id
         mine = self._api.create_run(experiment_id, run_id, _now_ms(), tags)
-        oldest = self._api.search_runs(experiment_id, tags)[0]["info"]["run_id"]
+        oldest = self._api.search_runs(experiment_id, tags)[0].info.run_id
         if oldest != mine:
             self._api.delete_run(mine)
         return oldest
@@ -130,13 +129,6 @@ def _stage_run_status(status: StageStatus) -> RunStatus:
     if status is StageStatus.FAILED:
         return RunStatus.FAILED
     return RunStatus.KILLED
-
-
-def _level(run: Mapping[str, Any]) -> str | None:
-    for tag in run.get("data", {}).get("tags", []):
-        if tag["key"] == LEVEL_TAG:
-            return tag["value"]
-    return None
 
 
 def _now_ms() -> int:

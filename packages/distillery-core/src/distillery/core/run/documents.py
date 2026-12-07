@@ -20,9 +20,12 @@ def put_document(
     return store.put(key, data, if_match=if_match, if_none_match=if_none_match)
 
 
-def get_document[M: BaseModel](store: ArtifactStore, key: str, model: type[M]) -> tuple[M, ETag]:
-    """The ``model`` document at ``key`` and its ETag; ``ObjectNotFoundError`` if missing."""
-    body, etag = store.get(key)
+def get_document[M: BaseModel](
+    store: ArtifactStore, key: str, model: type[M], *, if_none_match: ETag | None = None
+) -> tuple[M, ETag]:
+    """The ``model`` document at ``key`` and its ETag; ``ObjectNotFoundError`` if missing, and
+    ``NotModifiedError`` if it still has the ETag ``if_none_match``."""
+    body, etag = store.get(key, if_none_match=if_none_match)
     return model.model_validate_json(body.read()), etag
 
 

@@ -15,7 +15,7 @@ from distillery.core.stages import (
     parse_message,
 )
 from distillery.core.stages.__main__ import main as stage_main
-from distillery.core.stages.noop import main, run
+from distillery.core.stages.noop import run
 
 
 def _context(tmp_path: Path, resume_from: Path | None = None, **params: float) -> StageContext:
@@ -43,19 +43,16 @@ def test_runs_all_steps_with_periodic_checkpoints(
     assert output == {"steps": 5, "inputs": ["upstream"]}
 
 
-def test_commands_checkpoint_decay_and_exit(
+def test_checkpoint_and_exit_saves_then_exits(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stdin = io.StringIO(
-        '{"command": "start_decay"}\nnot json\n{"command": "checkpoint"}\n'
-        '{"command": "checkpoint_and_exit"}\n'
-    )
+    stdin = io.StringIO('not json\n{"command": "checkpoint_and_exit"}\n')
     context = _context(tmp_path, steps=100_000, checkpoint_every=100_000, step_seconds=0.001)
     assert run(context, stdin) == EXIT_RESUMABLE
     captured = capsys.readouterr()
     assert "ignoring bad command" in captured.err
     saved = [m for m in _messages(captured.out) if isinstance(m, CheckpointSaved)]
-    assert len(saved) == 2
+    assert len(saved) == 1
     assert saved[-1].step < 100_000
 
 
@@ -72,7 +69,7 @@ def test_main_reads_context_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     context_file = tmp_path / "context.json"
     context_file.write_text(_context(tmp_path, steps=1).model_dump_json())
     monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert main(["--context", str(context_file)]) == 0
+    assert NoopProgram().main(["--context", str(context_file)]) == 0
     assert stage_main(["noop", "--context", str(context_file)]) == 0
 
 
@@ -87,7 +84,6 @@ def test_stage_entry_point_rejects_unknown_kinds(
 def test_program_registry() -> None:
     program = builtin_programs()[StageKind.NOOP]
     assert isinstance(program, NoopProgram)
-    assert program.kind is StageKind.NOOP
     assert program.implementation_version == "1"
     command = program.command(Path("/x/context.json"))
     assert command[1:] == ["-m", "distillery.core.stages", "noop", "--context", "/x/context.json"]

@@ -23,7 +23,7 @@ Two findings change this:
   3. Successors that share the finishing node's placement group still start in-process on that node, without involving the watcher.
 - **The watcher watches heartbeats.** When a stage's heartbeat lease in the store expires, the watcher classifies the cause through the Backend and recovers it as described in ADR-0027 (re-provision from the last checkpoint, retry with backoff, or stall and notify).
 - **The watcher executes consent-gated actions.** Actions within the plan's pre-approved limits happen automatically; anything else pauses the run and notifies (ADR-0027).
-- **The watcher cleans up orphans** by terminating tagged pods that no live attempt owns (ADR-0027).
+- **The watcher cleans up orphans** by terminating tagged pods that no attempt holds (ADR-0027): an attempt holds its node while it runs and, once it ends, until the watcher releases the node and books its cost.
 - `distillery run`, `distillery resume` and `distillery stop` keep their meaning. The laptop writes the same requests to the store; it does not need the watcher to be reachable directly.
 - **If the watcher is down, runs wait.** Running stages continue and finish, their relay requests stay in the store, and no new pods are created, so spending stops. The watcher processes pending requests when it comes back.
 

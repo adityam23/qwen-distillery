@@ -6,7 +6,7 @@ without one are an unfinished upload, and a later stage with the same key reuses
 """
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -34,6 +34,11 @@ class ArtifactManifest(ApiModel):
     stage: StageName
     """The run and stage that produced it. Later runs may reuse it from the cache."""
     created_at: datetime
+
+
+def content_hashes(manifests: Mapping[StageName, ArtifactManifest]) -> list[str]:
+    """The content hashes of a stage's inputs, which its stage key and lineage are built from."""
+    return [manifest.content_hash for manifest in manifests.values()]
 
 
 class InputMissingError(Exception):
@@ -69,7 +74,7 @@ class ArtifactCache:
         local: Path,
         *,
         kind: StageKind,
-        input_hashes: Iterable[str],
+        inputs: Mapping[StageName, ArtifactManifest],
         run_id: RunId,
         stage: StageName,
     ) -> ArtifactManifest:
@@ -84,7 +89,7 @@ class ArtifactCache:
             kind=kind,
             content_hash=_content_hash(files),
             files=files,
-            input_hashes=tuple(sorted(input_hashes)),
+            input_hashes=tuple(sorted(content_hashes(inputs))),
             run_id=run_id,
             stage=stage,
             created_at=self._clock(),

@@ -1,8 +1,8 @@
 """Sends run events to an ntfy topic (ADR-0021).
 
 Each event is one message published as JSON to the server's root URL, so titles and messages
-may hold any text. Failures, stalls and budget stops are sent with high priority; progress
-events such as ``stage_running`` with low priority.
+may hold any text. Failures and stalls are sent with high priority; ends of a run and
+preemptions with default priority; progress events such as ``stage_running`` with low priority.
 """
 
 from typing import Final
@@ -30,8 +30,6 @@ _URGENT: Final = frozenset(
         EventType.RUN_FAILED,
         StageStatus.FAILED,
         StageStatus.STALLED,
-        StageStatus.STOPPED_BUDGET,
-        StageStatus.STOPPED_DEGRADED,
     )
 )
 _NOTABLE: Final = frozenset(
@@ -39,7 +37,6 @@ _NOTABLE: Final = frozenset(
     for of in (
         EventType.RUN_SUCCEEDED,
         EventType.RUN_STOPPED,
-        EventType.STAGE_SHORTENED,
         StageStatus.PREEMPTED,
     )
 )

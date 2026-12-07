@@ -15,7 +15,8 @@ The project's guiding principle is to avoid tech debt: no duplicated implementat
 - **ruff** for linting and formatting.
 - **pyright in strict mode** for every package.
 - **pytest** with coverage; **85% line coverage on `distillery-core`**. Engine and backend adapters rely on conformance and integration tests instead of a coverage target.
-- **pre-commit** running ruff, pyright and import-linter.
+- **pylint's `duplicate-code` check** over every package's sources and tests, failing on four or more repeated lines. Ruff and pyright cannot see copied code, so pylint runs with only this check enabled.
+- **pre-commit** running ruff, pyright, import-linter and the duplicate-code check.
 - **import-linter contracts** enforcing the layering in ADR-0003: core imports no plugin; plugins import only `distillery.core.api`; plugins do not import each other.
 - **Conventional commits.**
 - No Claude or other AI attribution in commits, PRs or any project artifact.

@@ -3,18 +3,26 @@
 ``connect`` builds a plugin's client; on a mesh node its requests go through the tailnet proxy.
 ``Service`` sends the requests and raises the plugin's own error for an error reply, an
 unexpected reply or a request that got no reply, so no ``httpx`` error escapes a plugin.
+Successful replies are parsed into ``Reply`` models.
 """
 
 from collections.abc import Callable, Mapping
 from typing import Any, Final
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from distillery.core.api import mesh_proxy
 
 _SHOWN: Final = 300
 """How much of an error reply's body a message quotes when the reply names no detail."""
+
+
+class Reply(BaseModel):
+    """The part of a service's JSON reply a plugin reads. Fields it does not read are ignored, so
+    a service that adds fields breaks nothing."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
 
 def connect(

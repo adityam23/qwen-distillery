@@ -16,11 +16,12 @@ from distillery.core.api.ids import AttemptId, RunId, StageName
 
 
 class BackendCapabilities(ApiModel):
-    """What a backend can do. The planner only places a stage where these fit."""
+    """What a backend can do. A stage is only placed where these fit (ADR-0008): the config
+    refuses a mesh on a backend whose nodes cannot join it, and the planner a stage that runs
+    longer than a node may. Capabilities a later stage needs, such as privileged containers,
+    are added with that stage."""
 
     joins_mesh: bool
-    interruptible: bool
-    privileged: bool
     max_session: timedelta | None = None
     """Longest a node may run, or ``None`` for no limit."""
 
@@ -75,6 +76,13 @@ class NodeLaunch(ApiModel):
     watcher is left to terminate it, so a lost watcher cannot leave it billing. It is a fixed
     time, not a duration, so a node that restarts cannot extend it."""
     tags: NodeTags
+
+    def environment(self) -> dict[str, str]:
+        """The node's environment: ``env`` and the revealed ``secret_env``. Hand it only to the
+        node; never print or log it."""
+        return self.env | {
+            name: value.get_secret_value() for name, value in self.secret_env.items()
+        }
 
 
 class NodeHandle(ApiModel):
@@ -142,7 +150,6 @@ class Backend(Protocol):
         """Terminate the node and release everything it bills for. Idempotent."""
         ...
 
-    def nodes(self, run_id: RunId | None = None) -> list[NodeHandle]:
-        """Return the tagged nodes that are not terminated, optionally for one run only.
-        Used for orphan cleanup."""
+    def nodes(self) -> list[NodeHandle]:
+        """Return the tagged nodes that are not terminated. Used for orphan cleanup."""
         ...

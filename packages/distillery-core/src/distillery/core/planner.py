@@ -7,18 +7,16 @@ built on top of this later.
 
 from dataclasses import dataclass
 from datetime import timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from pydantic import ValidationError
 
 from distillery.core.api.backend import Backend
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import RunId, StageName
+from distillery.core.run.ledger import cost_usd, round_usd
 from distillery.core.run.plan import Plan, StageGraph, StagePlacement
 from distillery.core.stages.program import StagePrograms
-
-_HOUR = Decimal(3600)
-_CENT = Decimal("0.0001")
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +42,7 @@ def make_plan(
     clock: Clock = system_clock,
 ) -> Plan:
     settings = settings or PlannerSettings()
+    max_session = backend.capabilities.max_session
     placements: dict[StageName, StagePlacement] = {}
     for spec in graph.stages:
         program = programs.get(spec.kind)
@@ -53,18 +52,20 @@ def make_plan(
             params = program.params_model.model_validate(spec.params)
         except ValidationError as error:
             raise PlanningError(f"stage {spec.name!r} has invalid params:\n{error}") from None
+        duration = program.estimate_duration(params) + settings.boot_overhead
+        if max_session is not None and duration > max_session:
+            raise PlanningError(
+                f"stage {spec.name!r}: needs about {duration}, longer than a {backend.name} "
+                f"node may run ({max_session})"
+            )
         offers = backend.offers(spec.resources)
         if not offers:
             raise PlanningError(f"stage {spec.name!r}: no {backend.name} offer fits it now")
         offer = offers[0]
-        duration = program.estimate_duration(params) + settings.boot_overhead
-        hours = Decimal(duration.total_seconds()) / _HOUR
         placements[spec.name] = StagePlacement(
             offer=offer,
             estimated_duration=duration,
-            estimated_cost_usd=(offer.price_per_hour * hours).quantize(_CENT, ROUND_HALF_UP),
-            max_price_per_hour=(offer.price_per_hour * (1 + settings.price_margin)).quantize(
-                _CENT, ROUND_HALF_UP
-            ),
+            estimated_cost_usd=cost_usd(offer.price_per_hour, duration),
+            max_price_per_hour=round_usd(offer.price_per_hour * (1 + settings.price_margin)),
         )
     return Plan(run_id=run_id, created_at=clock(), image=image, graph=graph, placements=placements)

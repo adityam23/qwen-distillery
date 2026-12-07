@@ -11,7 +11,7 @@ Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12 ([ADR-0025](docs/
 ```sh
 make sync                                    # install every workspace package and dev tools
 uv run pre-commit install --hook-type pre-commit --hook-type commit-msg
-make check                                   # lint, type-check, import contracts, tests
+make check                                   # lint, type-check, import contracts, duplicate code, tests
 uv run distillery --help
 ```
 

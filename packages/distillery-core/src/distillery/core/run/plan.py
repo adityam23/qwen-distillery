@@ -26,9 +26,6 @@ class StageSpec(ApiModel):
     """Stages whose outputs this stage consumes."""
     resources: ResourceRequirement = ResourceRequirement(gpu_count=0)
     """What one node for this stage needs. Filled in by the planner."""
-    placement_group: str | None = None
-    """Stages in the same group run one after another on the same node. ``None`` means a node
-    of its own."""
 
 
 class StageGraph(ApiModel):
@@ -59,11 +56,6 @@ class StageGraph(ApiModel):
             if stage.name == name:
                 return stage
         raise KeyError(name)
-
-    def successors(self, name: StageName) -> tuple[StageSpec, ...]:
-        """The stages that need ``name``, in graph order."""
-        self.stage(name)
-        return tuple(s for s in self.stages if name in s.needs)
 
 
 class StagePlacement(ApiModel):

@@ -24,6 +24,12 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: duplicates
+        name: duplicate code
+        entry: make duplicates
+        language: system
+        types: [python]
+        pass_filenames: false
       - id: conventional-commit
         name: conventional commit message
         entry: uv run python -c "import re,sys; m=open(sys.argv[1]).readline(); sys.exit(0 if re.match(r'^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([\w./-]+\))?!?:\s.+', m) else 'commit message must follow Conventional Commits')"

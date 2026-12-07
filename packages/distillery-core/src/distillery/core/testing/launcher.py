@@ -49,14 +49,10 @@ class InProcessLauncher:
 
     def start(self, node: NodeHandle, launch: NodeLaunch) -> None:
         state = _Node()
-        environ = {
-            **launch.env,
-            **{name: value.get_secret_value() for name, value in launch.secret_env.items()},
-        }
         running = run_node(
             launch.tags,
             self._workdir / node.node_id,
-            environ,
+            launch.environment(),
             programs=self._programs,
             settings=self._settings,
             clock=self._clock,

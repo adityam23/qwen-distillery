@@ -29,6 +29,7 @@ dev = [
     "boto3-stubs-lite[s3]>=1.44",
     "import-linter>=2.1",
     "pre-commit>=4.0",
+    "pylint>=3.3",
     "pyright>=1.1.390",
     "pytest>=8.3",
     "pytest-cov>=6.0",
@@ -171,8 +172,6 @@ source_modules = [
 ]
 forbidden_modules = ["distillery.core"]
 ignore_imports = ["** -> distillery.core.api", "** -> distillery.core.api.**"]
-# Plugins do not import the API yet; keep the exemption without failing on it.
-unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 name = "Plugins are independent of each other"
@@ -232,3 +231,13 @@ forbidden_modules = [
 name = "CLI and watcher are independent of each other"
 type = "independence"
 modules = ["distillery.cli", "distillery.watcher"]
+
+[tool.pylint.main]
+# Ruff and pyright do the linting; pylint only finds copied code, which they cannot.
+disable = ["all"]
+enable = ["duplicate-code"]
+reports = false
+score = false
+
+[tool.pylint.similarities]
+min-similarity-lines = 4

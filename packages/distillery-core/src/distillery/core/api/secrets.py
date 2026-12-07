@@ -45,11 +45,8 @@ class SecretRef(ApiModel):
 
 
 class SecretProvider(Protocol):
-    """Where secret values are stored and read."""
-
-    def put(self, ref: SecretRef, value: SecretStr) -> None:
-        """Store ``value`` under ``ref``, replacing any value it had."""
-        ...
+    """Where secret values are read. Users store them with the provider's own tools, such as
+    ``keyring set``; distillery only reads them."""
 
     def get(self, ref: SecretRef) -> SecretStr:
         """The value of ``ref``. Raises ``SecretNotFoundError`` if none is stored."""

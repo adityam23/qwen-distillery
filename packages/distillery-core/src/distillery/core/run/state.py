@@ -2,6 +2,7 @@
 
 from collections.abc import Collection
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field
@@ -28,23 +29,50 @@ class StaleAttemptError(Exception):
     status the change expected. Another actor changed the stage first."""
 
 
+class AttemptNode(ApiModel):
+    """The node an attempt runs on and the hourly price of the offer it was placed on."""
+
+    handle: NodeHandle
+    price_per_hour: Decimal
+
+
+class AttemptEnd(ApiModel):
+    at: datetime
+    outcome: StageStatus
+    reason: str = ""
+    """Why the attempt ended, if more needs saying than its outcome."""
+
+
 class Attempt(ApiModel):
     """One execution of a stage on one node."""
 
     attempt_id: AttemptId
     started_at: datetime
-    node: NodeHandle | None = None
+    node: AttemptNode | None = None
     """Set once the node is provisioned."""
-    ended_at: datetime | None = None
-    outcome: StageStatus | None = None
-    """How the attempt ended, set together with ``ended_at``."""
+    ended: AttemptEnd | None = None
     node_released: bool = False
     """The node was terminated after the attempt ended."""
-    reason: str = ""
-    """Why the attempt ended, if more needs saying than its outcome."""
+
+    @property
+    def held_node(self) -> AttemptNode | None:
+        """The attempt's node until the watcher releases it."""
+        return None if self.node_released else self.node
+
+    @property
+    def outcome(self) -> StageStatus | None:
+        """How the attempt ended, or ``None`` while it runs."""
+        return None if self.ended is None else self.ended.outcome
 
     def end(self, outcome: StageStatus, *, now: datetime, reason: str = "") -> "Attempt":
-        return self.model_copy(update={"ended_at": now, "outcome": outcome, "reason": reason})
+        return self.model_copy(update={"ended": AttemptEnd(at=now, outcome=outcome, reason=reason)})
+
+
+class StageCheckpoint(ApiModel):
+    """A checkpoint of a stage, uploaded by one of its attempts (ADR-0012)."""
+
+    attempt_id: AttemptId
+    step: int = Field(ge=0)
 
 
 class StageState(ApiModel):
@@ -56,6 +84,8 @@ class StageState(ApiModel):
     attempts: tuple[Attempt, ...] = ()
     waiting_since: datetime | None = None
     """When the stage first found no capacity while ``pending``; cleared once it starts."""
+    checkpoint: StageCheckpoint | None = None
+    """The latest checkpoint, which a new attempt continues from."""
 
     @property
     def current_attempt(self) -> Attempt | None:
@@ -220,7 +250,21 @@ class RunState(ApiModel):
         self._expect_pending(stage)
         return self._with_status(stage, StageStatus.STALLED, reason=reason)
 
-    def with_node(self, stage: StageName, *, attempt_id: AttemptId, node: NodeHandle) -> "RunState":
+    def record_checkpoint(
+        self, stage: StageName, *, attempt_id: AttemptId, step: int
+    ) -> "RunState":
+        """Make the checkpoint that ``attempt_id`` uploaded for ``step`` the stage's latest.
+
+        Only the stage's live attempt may, so a node that outlived its attempt can never move
+        the stage back to an older checkpoint.
+        """
+        current = self._current_attempt(stage, attempt_id, ACTIVE_STATUSES, "an active attempt")
+        checkpoint = StageCheckpoint(attempt_id=attempt_id, step=step)
+        return self.with_stage(stage, current.model_copy(update={"checkpoint": checkpoint}))
+
+    def with_node(
+        self, stage: StageName, *, attempt_id: AttemptId, node: AttemptNode
+    ) -> "RunState":
         """Record the node of the stage's current attempt."""
         return self._replace_attempt(stage, attempt_id, current_only=True, node=node)
 

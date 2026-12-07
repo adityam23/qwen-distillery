@@ -29,8 +29,9 @@ Run-state correctness depends on conditional writes (ADR-0010, ADR-0020), so the
   - concurrent creates and concurrent compare-and-swap on one key, each with exactly one winner;
   - `If-None-Match` on multipart-upload completion;
   - `If-Match` on delete.
+  - `If-None-Match: <etag>` on get, which answers 304 without the body while the object is unchanged. The run repository sends it on every read of `state.json`, so a heartbeat or a watcher pass that finds the state unchanged downloads nothing.
 - v1 runs on RustFS. Cloudflare R2 stays in the design and is set up after v1; the suite runs against it then, as it does against any other store a user configures.
-- The plugin treats both **412 Precondition Failed** and **404 NoSuchKey** (returned by `If-Match` on a missing key, as AWS S3 also does) as a failed precondition.
+- The plugin maps **304 Not Modified** on a conditional get to `NotModifiedError`, and treats both **412 Precondition Failed** and **404 NoSuchKey** (returned by `If-Match` on a missing key, as AWS S3 also does) as a failed precondition.
 
 ## Spike result
 

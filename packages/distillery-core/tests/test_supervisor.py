@@ -20,16 +20,14 @@ from distillery.core.api import (
     StageStatus,
 )
 from distillery.core.config import store_from_env
-from distillery.core.node import STORE_ENV
+from distillery.core.node import STORE_ENV, supervisor_command
 from distillery.core.planner import make_plan
 from distillery.core.run import (
     ArtifactCache,
     Attempt,
-    Checkpoints,
     Plan,
     RunRepository,
     RunState,
-    StageState,
     StaleAttemptError,
 )
 from distillery.core.stages import StagePrograms, builtin_programs
@@ -43,6 +41,7 @@ from distillery.core.testing import (
     ManualClock,
     RecordingTracker,
     gpu_offer,
+    lose_attempt,
     node_environment,
     node_tags,
     noop_graph,
@@ -70,13 +69,17 @@ def _provisioning(
     stage: StageName, attempt: str, key: str | None
 ) -> Callable[[RunState], RunState]:
     def change(state: RunState) -> RunState:
-        previous = state.stage(stage).attempts
+        current = state.stage(stage)
+        started = Attempt(attempt_id=AttemptId(attempt), started_at=T0)
         return state.with_stage(
             stage,
-            StageState(
-                status=StageStatus.PROVISIONING,
-                stage_key=StageKey(key) if key else None,
-                attempts=(*previous, Attempt(attempt_id=AttemptId(attempt), started_at=T0)),
+            current.model_copy(
+                update={
+                    "status": StageStatus.PROVISIONING,
+                    "reason": "",
+                    "stage_key": StageKey(key) if key else None,
+                    "attempts": (*current.attempts, started),
+                }
             ),
         )
 
@@ -133,7 +136,7 @@ def test_successful_attempt_commits_outputs_and_records_each_status(
     attempt = stage.current_attempt
     assert attempt is not None
     assert attempt.outcome is StageStatus.SUCCEEDED
-    assert attempt.ended_at is not None
+    assert attempt.ended is not None
     assert _statuses(repo, FIRST) == [
         StageStatus.PROVISIONING,
         StageStatus.BOOTSTRAPPING,
@@ -165,7 +168,7 @@ def test_the_stage_run_is_tracked_with_its_metrics_and_outcome(
     )
     assert stage.info.params == {"steps": 3, "step_seconds": 0}
     assert [step for step, _ in stage.metrics] == [1, 2, 3]
-    assert stage.metrics[-1][1] == {"loss": 1 / 3, "decay": 0.0}
+    assert stage.metrics[-1][1] == {"loss": 1 / 3}
     assert stage.ended is StageStatus.SUCCEEDED
 
 
@@ -211,16 +214,18 @@ def test_user_stop_checkpoints_and_a_new_attempt_resumes(
 
     assert asyncio.run(stop_while_running()) is StageStatus.STOPPED_USER
     assert StageStatus.CHECKPOINTING in _statuses(repo, FIRST)
-    step = Checkpoints(store, RUN, FIRST).latest()
-    assert step is not None
+    checkpoint = repo.state().stage(FIRST).checkpoint
+    assert checkpoint is not None
+    step = checkpoint.step
     assert 0 < step < 50
 
     repo.update(lambda s: s.model_copy(update={"stop_requested": False}))
     repo.update(_provisioning(FIRST, "a2", "k1"))
-    supervisor = _supervisor(store, tmp_path, attempt="a2")
+    tracker = RecordingTracker()
+    supervisor = _supervisor(store, tmp_path, attempt="a2", tracker=tracker)
     assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
-    assert supervisor.last_progress is not None
-    assert supervisor.last_progress.step == 50
+    [resumed] = tracker.stages
+    assert [s for s, _ in resumed.metrics] == list(range(step + 1, 51))
     assert [a.outcome for a in repo.state().stage(FIRST).attempts] == [
         StageStatus.STOPPED_USER,
         StageStatus.SUCCEEDED,
@@ -231,7 +236,6 @@ class _CrashingProgram:
     """Writes a file named after the try into ``output_dir``, then crashes, ``crashes`` times
     (always, if ``None``), then succeeds."""
 
-    kind = StageKind.NOOP
     implementation_version = "1"
     params_model: type[BaseModel] = BaseModel
 
@@ -286,9 +290,10 @@ def test_stop_before_the_stage_starts_ends_without_running_it(
     repo.create(_plan())
     repo.update(_provisioning(FIRST, "a1", "k1"))
     repo.update(lambda s: s.model_copy(update={"stop_requested": True}))
-    supervisor = _supervisor(store, tmp_path)
+    tracker = RecordingTracker()
+    supervisor = _supervisor(store, tmp_path, tracker=tracker)
     assert asyncio.run(supervisor.run()) is StageStatus.STOPPED_USER
-    assert supervisor.last_progress is None or supervisor.last_progress.step < 3
+    assert all(s < 3 for stage in tracker.stages for s, _ in stage.metrics)
 
 
 @pytest.mark.parametrize(("stage", "key"), [(SECOND, "k2"), (FIRST, None)])
@@ -320,24 +325,19 @@ def test_an_attempt_superseded_while_running_stops_writing_to_the_stage(
 ) -> None:
     repo.create(_plan(steps=1000, step_seconds=0.02))
     repo.update(_provisioning(FIRST, "a1", "k1"))
-    checkpoints = Checkpoints(store, RUN, FIRST)
 
     async def supersede_while_running() -> None:
         task = asyncio.create_task(_supervisor(store, tmp_path).run())
         await _until_running(repo)
-        repo.update(
-            lambda s: s.requeue_lost(
-                FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=T0, reason="lost"
-            )
-        )
+        lose_attempt(repo, FIRST, "a1")
         repo.update(_provisioning(FIRST, "a2", "k1"))
         with pytest.raises(StaleAttemptError):
             await task
 
     asyncio.run(asyncio.wait_for(supersede_while_running(), timeout=10))
-    step = checkpoints.latest()
+    checkpoint = repo.state().stage(FIRST).checkpoint
     time.sleep(0.2)
-    assert checkpoints.latest() == step
+    assert repo.state().stage(FIRST).checkpoint == checkpoint
     assert repo.state().stage(FIRST).status is StageStatus.PROVISIONING
 
 
@@ -358,6 +358,11 @@ def test_cancelling_the_supervisor_kills_the_stage_like_a_preemption(
     assert repo.state().stage(FIRST).status is StageStatus.RUNNING
 
 
+def _node_args(workdir: Path) -> list[str]:
+    """What the watcher starts a node with for attempt ``a1`` of ``first``, without the program."""
+    return [*supervisor_command(node_tags(RUN, FIRST, "a1"))[1:], "--workdir", str(workdir)]
+
+
 def _main(
     store: InMemoryStore,
     tmp_path: Path,
@@ -366,8 +371,7 @@ def _main(
 ) -> int:
     for name, value in node_environment(store, tracker).secret_env.items():
         monkeypatch.setenv(name, value.get_secret_value())
-    args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
-    return main(args)
+    return main(_node_args(tmp_path))
 
 
 def test_the_node_command_supervises_its_attempt(
@@ -392,8 +396,7 @@ def test_the_node_command_needs_its_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.delenv(STORE_ENV, raising=False)
-    args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
-    assert main(args) == 1
+    assert main(_node_args(tmp_path)) == 1
     assert "DISTILLERY_STORE is not set" in caplog.text
 
 
@@ -403,3 +406,15 @@ def test_a_node_cannot_reach_a_store_that_is_gone(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv(STORE_ENV, section)
     with pytest.raises(LookupError, match="no InMemoryStore"):
         store_from_env(os.environ)
+
+
+def test_only_the_latest_uploaded_checkpoint_stays_on_disk(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(steps=12, checkpoint_every=1))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    assert asyncio.run(_supervisor(store, tmp_path).run()) is StageStatus.SUCCEEDED
+    latest = repo.state().stage(FIRST).checkpoint
+    assert latest is not None
+    on_disk = sorted(p.name for p in (tmp_path / "a1" / "checkpoints").iterdir())
+    assert on_disk == [f"{latest.step:012d}"]

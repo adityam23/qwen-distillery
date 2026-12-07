@@ -50,13 +50,12 @@ def _stage_changes(
     ended_before = {a.attempt_id for a in old.attempts if a.outcome is not None}
     current = new.current_attempt
     for attempt in new.attempts:
-        if attempt.outcome is None or attempt.attempt_id in ended_before:
+        ended = attempt.ended
+        if ended is None or attempt.attempt_id in ended_before:
             continue
-        if attempt is current and attempt.outcome is new.status:
+        if attempt is current and ended.outcome is new.status:
             continue  # told by the stage's own change below
-        yield _status_changed(
-            run_id, name, attempt.attempt_id, attempt.outcome, attempt.reason, now
-        )
+        yield _status_changed(run_id, name, attempt.attempt_id, ended.outcome, ended.reason, now)
     if new.status is not old.status:
         # The attempt is named while it runs, and when it ended with this very status.
         speaks = current is not None and current.outcome in (None, new.status)

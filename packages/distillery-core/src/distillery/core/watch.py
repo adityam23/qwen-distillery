@@ -7,12 +7,16 @@
 - an active attempt whose heartbeat lease has gone stale is declared lost: the stage goes back
   to ``pending`` and restarts from its last checkpoint, or fails after too many losses that
   were not preemptions;
-- an ended attempt whose node was not yet released has its node terminated;
+- an ended attempt whose node was not yet released has its node terminated and its compute cost
+  booked in the run's ledger;
 - a run with nothing left to start or watch is settled: its outcome is recorded, its marker
   removed and its tracked run ended;
 - the run's events not yet sent go to the notifiers (``notify``).
 
-After the runs, nodes that no live attempt owns are terminated.
+Every ``orphan_sweep_interval``, after the runs, nodes that no live attempt owns are terminated.
+
+The watcher keeps one ``RunRepository`` per active run across passes. Each pass reads the run's
+state once and every step works on the state the step before it wrote.
 
 Every change is one conditional write through ``RunRepository.update``, so a second watcher
 or a laptop command racing this one cannot start a stage twice. The repository derives the
@@ -21,9 +25,10 @@ events from the changes; the watcher never writes one.
 
 import logging
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from distillery.core.api.backend import (
     Backend,
@@ -39,17 +44,23 @@ from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import RunOutcome, Tracker
-from distillery.core.node import NodeEnvironment
+from distillery.core.node import NodeEnvironment, supervisor_command
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run.active import ActiveRuns
-from distillery.core.run.artifacts import ArtifactCache
+from distillery.core.run.artifacts import ArtifactCache, content_hashes
+from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, cost_usd
 from distillery.core.run.orphans import terminate_orphans
 from distillery.core.run.plan import Plan, StageSpec
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.stage_key import stage_key
-from distillery.core.run.state import Attempt, RunState, StageState, StaleAttemptError
+from distillery.core.run.state import (
+    Attempt,
+    AttemptNode,
+    RunState,
+    StageState,
+    StaleAttemptError,
+)
 from distillery.core.stages.program import StagePrograms
-from distillery.core.supervisor import supervisor_command
 from distillery.core.tracking import end_run
 
 _log = logging.getLogger(__name__)
@@ -78,6 +89,9 @@ class WatcherSettings:
     lifetime_reserve: timedelta = timedelta(hours=1)
     """Added to a stage's estimated duration to give its node's deadline, at which the backend
     ends the node even if no watcher is left."""
+    orphan_sweep_interval: timedelta = timedelta(minutes=5)
+    """How often the watcher lists the backend's nodes to terminate orphans. Ended attempts
+    release their own nodes each pass; the sweep only catches what slipped through."""
 
 
 class RunWatcher:
@@ -103,35 +117,57 @@ class RunWatcher:
         self._clock = clock
         self._active = ActiveRuns(store)
         self._cache = ArtifactCache(store, clock)
+        self._repos: dict[RunId, RunRepository] = {}
+        self._last_sweep: datetime | None = None
 
     def check_once(self) -> None:
-        """One pass over every active run. A failure in one run does not stop the others."""
-        for run_id in self._active.list():
-            try:
-                self.check_run(run_id)
-            except Exception:
-                _log.exception("checking run %s failed", run_id)
-        try:
-            for node in terminate_orphans(self._store, self._backend):
-                _log.warning("terminated orphan node %s", node.node_id)
-        except Exception:
-            _log.exception("orphan cleanup failed")
+        """One pass over every active run, then the orphan sweep when it is due.
+
+        Never raises: a failure is logged and the pass goes on, because nothing else starts
+        stages or ends nodes. A failure in one run does not stop the others.
+        """
+        with _logged_failure("listing the active runs"):
+            active = self._active.list()
+            self._repos = {run_id: self._repo(run_id) for run_id in active}
+            for run_id in active:
+                with _logged_failure("checking run %s", run_id):
+                    self.check_run(run_id)
+        now = self._clock()
+        if (
+            self._last_sweep is None
+            or now - self._last_sweep >= self._settings.orphan_sweep_interval
+        ):
+            self._last_sweep = now
+            with _logged_failure("orphan cleanup"):
+                for node in terminate_orphans(self._store, self._backend):
+                    _log.warning("terminated orphan node %s", node.node_id)
 
     def check_run(self, run_id: RunId) -> None:
-        repo = RunRepository(self._store, run_id, clock=self._clock)
+        repo = self._repo(run_id)
         plan = repo.plan()
+        repo.state()
         self._recover_lost(repo)
         self._release_nodes(repo)
         for spec in plan.graph.stages:
-            if _is_ready(spec, repo.state()):
+            if _is_ready(spec, repo.known_state()):
                 self._start(repo, plan, spec)
-        self._settle(repo, plan)
+        settled = self._settle(repo, plan)
         self._relay.relay(repo)
+        if settled:
+            # Last, so a pass that fails before this point settles and relays the run again,
+            # and the state makes that repeat announce nothing twice.
+            self._active.remove(run_id)
+
+    def _repo(self, run_id: RunId) -> RunRepository:
+        repo = self._repos.get(run_id)
+        if repo is None:
+            repo = self._repos[run_id] = RunRepository(self._store, run_id, clock=self._clock)
+        return repo
 
     def _recover_lost(self, repo: RunRepository) -> None:
-        for name, stage in repo.state().stages.items():
+        for name, stage in repo.known_state().stages.items():
             attempt = stage.current_attempt
-            if stage.status.is_active and attempt is not None and attempt.ended_at is None:
+            if stage.status.is_active and attempt is not None and attempt.ended is None:
                 self._check_alive(repo, name, stage, attempt)
 
     def _check_alive(
@@ -145,7 +181,7 @@ class RunWatcher:
             silent_for, limit = now - attempt.started_at, self._settings.boot_timeout
         if silent_for <= limit:
             return
-        node_status = None if attempt.node is None else self._backend.status(attempt.node)
+        node_status = None if attempt.node is None else self._backend.status(attempt.node.handle)
         lost = f"node lost: silent for {silent_for}, node {node_status or 'unknown'}"
         _log.warning("%s/%s %s", repo.run_id, name, lost)
         attempt_id = attempt.attempt_id
@@ -173,17 +209,37 @@ class RunWatcher:
         )
 
     def _release_nodes(self, repo: RunRepository) -> None:
-        for name, stage in repo.state().stages.items():
+        """Terminate the nodes of ended attempts and book what each cost in the ledger.
+
+        The cost is the node's price for the time from the attempt's start to its release, an
+        estimate until the backend's billing is read (ADR-0011). Each attempt is booked under
+        its own name, so a pass that repeats a release after a crash books it once.
+        """
+        for name, stage in repo.known_state().stages.items():
             for attempt in stage.attempts:
-                if attempt.ended_at is None or attempt.node is None or attempt.node_released:
+                node = attempt.held_node
+                if attempt.ended is None or node is None:
                     continue
-                self._backend.terminate(attempt.node)
+                self._backend.terminate(node.handle)
+                now = self._clock()
+                repo.ledger.append(
+                    f"{name}.{attempt.attempt_id}.compute",
+                    LedgerEntry(
+                        time=now,
+                        stage=name,
+                        attempt_id=attempt.attempt_id,
+                        category=CostCategory.COMPUTE,
+                        amount_usd=cost_usd(node.price_per_hour, now - attempt.started_at),
+                        basis=CostBasis.ESTIMATED,
+                        source="price x uptime",
+                    ),
+                )
                 repo.update(
                     lambda s, name=name, a=attempt.attempt_id: s.release_node(name, attempt_id=a)
                 )
 
     def _start(self, repo: RunRepository, plan: Plan, spec: StageSpec) -> None:
-        key = self._stage_key(spec, repo.state())
+        key = self._stage_key(spec, repo.known_state())
         if self._cache.get(key) is not None:
             _apply(repo, lambda s: s.complete_from_cache(spec.name, stage_key=key))
             return
@@ -250,7 +306,8 @@ class RunWatcher:
                 # again. A node the backend started anyway is left to the orphan sweep.
                 _log.exception("provisioning %s/%s failed", repo.run_id, stage)
                 return _LaunchFailure(f"provisioning failed: {error}", rejected=False)
-            repo.update(lambda s, node=node: s.with_node(stage, attempt_id=attempt_id, node=node))
+            recorded = AttemptNode(handle=node, price_per_hour=offer.price_per_hour)
+            repo.update(lambda s, n=recorded: s.with_node(stage, attempt_id=attempt_id, node=n))
             return None
         return _LaunchFailure(reason, rejected=False)
 
@@ -270,23 +327,20 @@ class RunWatcher:
         return stage_key(
             spec.kind,
             program.params_model.model_validate(spec.params),
-            [manifest.content_hash for manifest in self._cache.inputs(spec, state).values()],
+            content_hashes(self._cache.inputs(spec, state)),
             program.implementation_version,
         )
 
-    def _settle(self, repo: RunRepository, plan: Plan) -> None:
-        state = repo.state()
+    def _settle(self, repo: RunRepository, plan: Plan) -> bool:
+        """Settle the run once nothing in it can move any more. ``True`` if it is settled."""
+        state = repo.known_state()
         statuses = [state.stage(spec.name).status for spec in plan.graph.stages]
         if any(s.is_active or s is StageStatus.PREEMPTED for s in statuses):
-            return
+            return False
         if any(_is_ready(spec, state) for spec in plan.graph.stages):
-            return
-        if any(
-            a.node is not None and not a.node_released
-            for stage in state.stages.values()
-            for a in stage.attempts
-        ):
-            return
+            return False
+        if any(a.held_node is not None for stage in state.stages.values() for a in stage.attempts):
+            return False
         if all(s is StageStatus.SUCCEEDED for s in statuses):
             outcome = RunOutcome.SUCCEEDED
         elif any(s is StageStatus.FAILED for s in statuses):
@@ -295,9 +349,7 @@ class RunWatcher:
             outcome = RunOutcome.STOPPED
         if _apply(repo, lambda s: s.settle(outcome)):
             end_run(self._tracker, repo.run_id, outcome)
-        # Last, so a pass that fails before this point settles the run again, and the state
-        # makes that repeat announce nothing twice.
-        self._active.remove(repo.run_id)
+        return True
 
 
 def _apply(repo: RunRepository, change: Callable[[RunState], RunState]) -> bool:
@@ -316,3 +368,12 @@ def _is_ready(spec: StageSpec, state: RunState) -> bool:
         and state.stage(spec.name).status is StageStatus.PENDING
         and all(state.stage(n).status is StageStatus.SUCCEEDED for n in spec.needs)
     )
+
+
+@contextmanager
+def _logged_failure(what: str, *args: object) -> Generator[None]:
+    """Log an exception raised in the block as ``<what> failed`` and carry on."""
+    try:
+        yield
+    except Exception:
+        _log.exception(f"{what} failed", *args)

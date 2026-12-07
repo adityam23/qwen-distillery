@@ -15,6 +15,7 @@ import pytest
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
+    NotModifiedError,
     ObjectNotFoundError,
     PreconditionFailedError,
 )
@@ -71,6 +72,18 @@ class ArtifactStoreContract:
             store.get(f"{prefix}missing")
         with pytest.raises(ObjectNotFoundError):
             store.head(f"{prefix}missing")
+
+    def test_conditional_get_sends_only_a_changed_object(
+        self, store: ArtifactStore, prefix: str
+    ) -> None:
+        first = store.put(f"{prefix}a", BytesIO(b"one"))
+        with pytest.raises(NotModifiedError):
+            store.get(f"{prefix}a", if_none_match=first)
+        second = store.put(f"{prefix}a", BytesIO(b"two"))
+        body, etag = store.get(f"{prefix}a", if_none_match=first)
+        assert (body.read(), etag) == (b"two", second)
+        with pytest.raises(ObjectNotFoundError):
+            store.get(f"{prefix}missing", if_none_match=first)
 
     @pytest.mark.parametrize("body", [b"12345", b""])
     def test_head_reports_metadata(self, store: ArtifactStore, prefix: str, body: bytes) -> None:
@@ -145,14 +158,20 @@ class ArtifactStoreContract:
         with pytest.raises(ObjectNotFoundError):
             store.head(f"{prefix}a")
 
-    def test_conditional_delete(self, store: ArtifactStore, prefix: str) -> None:
-        stale = store.put(f"{prefix}a", BytesIO(b"one"))
-        current = store.put(f"{prefix}a", BytesIO(b"two"))
-        with pytest.raises(PreconditionFailedError):
-            store.delete(f"{prefix}a", if_match=stale)
-        store.delete(f"{prefix}a", if_match=current)
-        with pytest.raises(ObjectNotFoundError):
-            store.head(f"{prefix}a")
+    def test_delete_removes_many_keys_and_skips_missing_ones(
+        self, store: ArtifactStore, prefix: str
+    ) -> None:
+        keys = [f"{prefix}many/{n}" for n in range(3)]
+        for key in keys:
+            store.put(key, BytesIO(b"x"))
+        store.put(f"{prefix}kept", BytesIO(b"x"))
+        store.delete(*keys, f"{prefix}missing")
+        assert [info.key for info in store.list(prefix)] == [f"{prefix}kept"]
+
+    def test_deleting_no_keys_does_nothing(self, store: ArtifactStore, prefix: str) -> None:
+        store.put(f"{prefix}a", BytesIO(b"x"))
+        store.delete()
+        assert store.head(f"{prefix}a").size == 1
 
     def test_if_match_and_if_none_match_are_exclusive(
         self, store: ArtifactStore, prefix: str

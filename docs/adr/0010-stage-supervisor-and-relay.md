@@ -18,7 +18,7 @@ Responsibilities:
 - **Bootstrap:** exchange the run identity for short-lived secrets (ADR-0019), join the tailnet if the placement says so, claim the stage in `state.json` by conditional write, download inputs.
 - **Watchdogs:** budget (ADR-0011), degradation (ADR-0017), heartbeat, user stop (polls `stop_requested` in `state.json`), preemption (SIGTERM from the provider).
 - **Telemetry:** receive progress events from the stage or engine hook, update the live cost projection, write metrics and traces to the Tracker through a **local on-disk buffer** that is flushed when the Tracker is reachable. Short outages of the VPS lose no data.
-- **Control:** send `checkpoint`, `checkpoint_and_exit` and `start_decay` commands to the engine hook (ADR-0007).
+- **Control:** send `checkpoint`, `checkpoint_and_exit` and `start_decay` commands to the engine hook (ADR-0007). M1 implements only `checkpoint_and_exit`; the others are added with the budget and engine work that sends them.
 - **Finalize:** upload outputs to a staging prefix, write the manifest (the commit point), update the cache index, mark the stage `succeeded`.
 - **Relay:** start the next stage (below), then terminate its own node through the Backend.
 
@@ -42,6 +42,8 @@ Responsibilities:
 - Unexpected crashes (non-zero exit without a control command) are retried in place up to a configured count before the attempt is marked `failed`.
 
 ### Relay protocol
+
+M1 has no `relaying` status: the watcher starts successors (ADR-0028). The status is added with the node-side relay.
 
 When an attempt reaches `relaying`:
 

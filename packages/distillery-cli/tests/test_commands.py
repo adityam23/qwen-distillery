@@ -2,7 +2,6 @@ import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -10,18 +9,13 @@ from typer.testing import CliRunner, Result
 
 from distillery.cli.app import app
 from distillery.cli.wiring import Services
-from distillery.core.api import (
-    RunId,
-)
+from distillery.core.api import RunId
 from distillery.core.service import RunService
-from distillery.core.stages import builtin_programs
-from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
     ONE_GPU,
     FakeBackend,
-    InMemoryStore,
-    InProcessLauncher,
-    node_environment,
+    InProcessSite,
+    gpu_offer,
     node_launch,
 )
 from distillery.core.watch import RunWatcher
@@ -109,6 +103,7 @@ def test_run_starts_after_confirmation_and_blocks_a_second_run(
     assert status.exit_code == 0
     assert status.output.splitlines()[0] == f"run {run_id} (active)"
     assert status.output.splitlines()[2].split() == ["first", "pending", "0"]
+    assert status.output.splitlines()[-1] == "spent $0.00 on ended attempts"
 
     second = invoke("run", "--yes", str(run_file))
     assert second.exit_code == 1
@@ -127,7 +122,7 @@ def test_stop_and_resume(invoke: Invoke, run_file: Path) -> None:
 def test_resume_without_an_active_run_needs_an_id(invoke: Invoke) -> None:
     result = invoke("resume")
     assert result.exit_code == 1
-    assert "no run is active; pass its id" in result.output
+    assert "no run is active; pass a run id" in result.output
 
 
 def test_unknown_run_is_reported(invoke: Invoke) -> None:
@@ -154,24 +149,15 @@ def test_local_selftest_passes(invoke: Invoke) -> None:
     assert result.output.strip().endswith("selftest passed")
 
 
-def test_selftest_runs_through_the_watcher(tmp_path: Path, backend: FakeBackend) -> None:
-    store = InMemoryStore()
-    launcher = InProcessLauncher(
-        tmp_path,
-        programs=builtin_programs(),
-        settings=SupervisorSettings(heartbeat_interval=timedelta(seconds=1)),
-    )
-    running = FakeBackend(launcher=launcher)
-    running.add_offer(backend.offers(ONE_GPU)[0], stock=2)
+def test_selftest_runs_through_the_watcher(tmp_path: Path) -> None:
+    site = InProcessSite(tmp_path)
+    site.backend.add_offer(gpu_offer(price="0.20"), stock=2)
     services = Services(
-        runs=RunService(store, running, programs=builtin_programs()),
+        runs=RunService(site.store, site.backend, programs=site.programs),
         node_image="img",
         poll_interval=0.01,
     )
-    watcher = RunWatcher(
-        store, running, node_environment=node_environment(store), programs=builtin_programs()
-    )
-    with _watching(watcher):
+    with _watching(site.watcher):
         result = CliRunner().invoke(
             app, ["selftest", "--yes", "--step-seconds", "0"], obj=lambda: services
         )

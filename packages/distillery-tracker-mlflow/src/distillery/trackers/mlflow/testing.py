@@ -9,7 +9,7 @@ import httpx
 
 from distillery.core.api import RunId, StageName
 from distillery.http.testing import FakeService, json_body
-from distillery.trackers.mlflow.rest import MlflowApi, RunStatus
+from distillery.trackers.mlflow.rest import MlflowApi, Run, RunStatus
 from distillery.trackers.mlflow.settings import MlflowSettings
 from distillery.trackers.mlflow.tracker import RUN_ID_TAG, STAGE_TAG, MlflowTracker
 
@@ -27,14 +27,14 @@ class MlflowView:
 
     def metrics(self, run_id: RunId, stage: StageName, key: str) -> list[tuple[int, float]]:
         run = self._stage_run(run_id, stage)
-        history = [] if run is None else self._api.metric_history(run["info"]["run_id"], key)
-        return sorted((m["step"], m["value"]) for m in history)
+        history = () if run is None else self._api.metric_history(run.info.run_id, key)
+        return sorted((m.step, m.value) for m in history)
 
     def is_open(self, run_id: RunId, stage: StageName) -> bool:
         run = self._stage_run(run_id, stage)
-        return run is not None and run["info"]["status"] == RunStatus.RUNNING
+        return run is not None and run.info.status is RunStatus.RUNNING
 
-    def _stage_run(self, run_id: RunId, stage: StageName) -> dict[str, Any] | None:
+    def _stage_run(self, run_id: RunId, stage: StageName) -> Run | None:
         experiment_id = self._api.experiment_id(self._experiment)
         found = self._api.search_runs(experiment_id, {RUN_ID_TAG: run_id, STAGE_TAG: stage})
         return found[0] if found else None

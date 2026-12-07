@@ -6,11 +6,12 @@ tracker's requests through the node's tailnet proxy (``mesh_proxy``, ADR-0030).
 
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Any, Final, Self, cast
+from typing import Any, Final, Self
 
 import httpx
+from pydantic import BaseModel
 
-from distillery.http import Service, connect, field
+from distillery.http import Reply, Service, connect, field
 from distillery.trackers.mlflow.settings import MlflowSettings
 
 _PREFIX: Final = "/api/2.0/mlflow"
@@ -36,6 +37,54 @@ class RunStatus(StrEnum):
 type Tags = Mapping[str, str]
 
 
+class _Tag(Reply):
+    key: str
+    value: str
+
+
+class _RunData(Reply):
+    tags: tuple[_Tag, ...] = ()
+
+
+class RunInfo(Reply):
+    run_id: str
+    status: RunStatus
+
+
+class Run(Reply):
+    info: RunInfo
+    data: _RunData = _RunData()
+
+    def tag(self, key: str) -> str | None:
+        """The value of the run's tag ``key``, if it has one."""
+        return next((tag.value for tag in self.data.tags if tag.key == key), None)
+
+
+class Metric(Reply):
+    step: int
+    value: float
+
+
+class _Experiment(Reply):
+    experiment_id: str
+
+
+class _ExperimentReply(Reply):
+    experiment: _Experiment
+
+
+class _Runs(Reply):
+    runs: tuple[Run, ...] = ()
+
+
+class _CreatedRun(Reply):
+    run: Run
+
+
+class _History(Reply):
+    metrics: tuple[Metric, ...] = ()
+
+
 class _Mlflow(Service):
     def failed(self, response: httpx.Response) -> MlflowError:
         return MlflowError(self.describe(response), field(response, "error_code"))
@@ -52,22 +101,29 @@ class MlflowApi:
     def experiment_id(self, name: str) -> str:
         """The id of the experiment ``name``, which is created if missing."""
         try:
-            reply = self._call("GET", "/experiments/get-by-name", params={"experiment_name": name})
-            return reply["experiment"]["experiment_id"]
+            reply = self._parse(
+                _ExperimentReply,
+                "GET",
+                "/experiments/get-by-name",
+                params={"experiment_name": name},
+            )
+            return reply.experiment.experiment_id
         except MlflowError as error:
             if error.code != "RESOURCE_DOES_NOT_EXIST":
                 raise
         try:
-            return self._call("POST", "/experiments/create", json={"name": name})["experiment_id"]
+            created = self._parse(_Experiment, "POST", "/experiments/create", json={"name": name})
+            return created.experiment_id
         except MlflowError as error:
             if error.code != "RESOURCE_ALREADY_EXISTS":
                 raise
         return self.experiment_id(name)
 
-    def search_runs(self, experiment_id: str, tags: Tags) -> list[dict[str, Any]]:
+    def search_runs(self, experiment_id: str, tags: Tags) -> tuple[Run, ...]:
         """The runs carrying every tag in ``tags``, oldest first."""
         condition = " AND ".join(f"tags.`{k}` = '{_quoted(v)}'" for k, v in tags.items())
-        reply = self._call(
+        reply = self._parse(
+            _Runs,
             "POST",
             "/runs/search",
             json={
@@ -77,10 +133,11 @@ class MlflowApi:
                 "order_by": ["attributes.start_time ASC"],
             },
         )
-        return list(reply.get("runs", []))
+        return reply.runs
 
     def create_run(self, experiment_id: str, name: str, start_ms: int, tags: Tags) -> str:
-        reply = self._call(
+        reply = self._parse(
+            _CreatedRun,
             "POST",
             "/runs/create",
             json={
@@ -90,7 +147,7 @@ class MlflowApi:
                 "tags": _pairs(tags),
             },
         )
-        return reply["run"]["info"]["run_id"]
+        return reply.run.info.run_id
 
     def delete_run(self, run_id: str) -> None:
         self._call("POST", "/runs/delete", json={"run_id": run_id})
@@ -120,16 +177,16 @@ class MlflowApi:
             },
         )
 
-    def metric_history(self, run_id: str, key: str) -> list[dict[str, Any]]:
-        """Every value logged for ``key`` in the run, each with its step and timestamp."""
-        reply = self._call(
-            "GET", "/metrics/get-history", params={"run_id": run_id, "metric_key": key}
-        )
-        return list(reply.get("metrics", []))
+    def metric_history(self, run_id: str, key: str) -> tuple[Metric, ...]:
+        """Every value logged for ``key`` in the run, with its step."""
+        params = {"run_id": run_id, "metric_key": key}
+        return self._parse(_History, "GET", "/metrics/get-history", params=params).metrics
 
-    def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        response = self._mlflow.call(method, _PREFIX + path, **kwargs)
-        return cast(dict[str, Any], response.json()) if response.content else {}
+    def _call(self, method: str, path: str, **kwargs: Any) -> None:
+        self._mlflow.call(method, _PREFIX + path, **kwargs)
+
+    def _parse[M: BaseModel](self, model: type[M], method: str, path: str, **kwargs: Any) -> M:
+        return self._mlflow.parse(self._mlflow.request(method, _PREFIX + path, **kwargs), model)
 
 
 def _pairs(values: Mapping[str, str]) -> list[dict[str, str]]:

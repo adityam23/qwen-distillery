@@ -1,6 +1,6 @@
-"""What every stage node is given besides its command: the store it works against, the tracker
-it writes to, how it joins the tailnet and the environment variables of the user config's
-``node`` section (ADR-0010, ADR-0030).
+"""What every stage node runs, ``supervisor_command``, and what it is given besides: the store it
+works against, the tracker it writes to, how it joins the tailnet and the environment variables
+of the user config's ``node`` section (ADR-0010, ADR-0030).
 
 The watcher builds a ``NodeEnvironment`` once from the user config and passes it to every node
 it starts; the supervisor on the node rebuilds the store from ``STORE_ENV`` and the tracker from
@@ -13,6 +13,7 @@ from typing import Final
 
 from pydantic import SecretStr
 
+from distillery.core.api.backend import NodeTags
 from distillery.core.api.mesh import MESH_PROXY_ENV
 
 STORE_ENV: Final = "DISTILLERY_STORE"
@@ -36,3 +37,16 @@ RESERVED_ENV: Final = frozenset({STORE_ENV, TRACKER_ENV, MESH_AUTH_KEY_ENV, MESH
 class NodeEnvironment:
     env: Mapping[str, str] = field(default_factory=dict[str, str])
     secret_env: Mapping[str, SecretStr] = field(default_factory=dict[str, SecretStr])
+
+
+def supervisor_command(tags: NodeTags) -> tuple[str, ...]:
+    """The command a node runs to supervise the attempt ``tags`` names."""
+    return (
+        "distillery-supervisor",
+        "--run",
+        tags.run_id,
+        "--stage",
+        tags.stage,
+        "--attempt",
+        tags.attempt_id,
+    )

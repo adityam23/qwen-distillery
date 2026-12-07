@@ -3,7 +3,8 @@
 ``secret://NAME`` is the keyring item of service ``settings.service`` and username ``NAME``,
 which is what ``keyring set distillery NAME`` stores. On Linux the library uses the Secret
 Service (GNOME Keyring, KWallet, oo7). A value the keyring does not have is looked up as
-``NAME`` in the optional ``.env`` file. Values are only ever written to the keyring.
+``NAME`` in the optional ``.env`` file. Distillery only reads secrets; users store them with
+``keyring set`` or in the ``.env`` file.
 """
 
 from pathlib import Path
@@ -36,15 +37,6 @@ class KeyringSecrets:
     def __init__(self, settings: KeyringSettings, backend: KeyringBackend | None = None) -> None:
         self._settings = settings
         self._backend = backend or keyring.get_keyring()
-
-    def put(self, ref: SecretRef, value: SecretStr) -> None:
-        try:
-            # keyring wraps set_password in an untyped decorator.
-            self._backend.set_password(  # pyright: ignore[reportUnknownMemberType]
-                self._settings.service, ref.name, value.get_secret_value()
-            )
-        except KeyringError as error:
-            raise SecretError(f"cannot store {ref} in the keyring: {error}") from None
 
     def get(self, ref: SecretRef) -> SecretStr:
         try:

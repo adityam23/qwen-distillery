@@ -7,7 +7,7 @@ watcher lists one small prefix instead of every run's files.
 from io import BytesIO
 
 from distillery.core.api.ids import RunId
-from distillery.core.api.store import ArtifactStore
+from distillery.core.api.store import ArtifactStore, ObjectNotFoundError
 from distillery.core.run import layout
 
 
@@ -20,6 +20,13 @@ class ActiveRuns:
 
     def remove(self, run_id: RunId) -> None:
         self._store.delete(layout.active_marker(run_id))
+
+    def contains(self, run_id: RunId) -> bool:
+        try:
+            self._store.head(layout.active_marker(run_id))
+        except ObjectNotFoundError:
+            return False
+        return True
 
     def list(self) -> list[RunId]:
         return [

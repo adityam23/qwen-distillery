@@ -14,7 +14,6 @@ from distillery.core.api.backend import (
     Offer,
     ResourceRequirement,
 )
-from distillery.core.api.ids import RunId
 
 
 class NodeLauncher(Protocol):
@@ -53,9 +52,7 @@ class FakeBackend:
         launcher: NodeLauncher | None = None,
     ) -> None:
         self._name = name
-        self._capabilities = capabilities or BackendCapabilities(
-            joins_mesh=True, interruptible=False, privileged=False
-        )
+        self._capabilities = capabilities or BackendCapabilities(joins_mesh=True)
         self._launcher = launcher or NullLauncher()
         self._offers: dict[str, Offer] = {}
         self._stock: dict[str, int] = {}
@@ -133,13 +130,9 @@ class FakeBackend:
         if entry is not None:
             self._launcher.stop(entry[0])
 
-    def nodes(self, run_id: RunId | None = None) -> list[NodeHandle]:
+    def nodes(self) -> list[NodeHandle]:
         with self._lock:
-            return [
-                handle
-                for handle, _ in self._nodes.values()
-                if run_id is None or handle.tags.run_id == run_id
-            ]
+            return [handle for handle, _ in self._nodes.values()]
 
 
 def _satisfies(offer: Offer, req: ResourceRequirement) -> bool:

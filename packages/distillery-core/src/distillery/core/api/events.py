@@ -18,8 +18,6 @@ class EventType(StrEnum):
     RUN_STOPPED = "run_stopped"
     """The run ended early with stages that ``distillery resume`` can continue."""
     STAGE_STATUS_CHANGED = "stage_status_changed"
-    STAGE_SHORTENED = "stage_shortened"
-    """The overrun policy shortened a stage to fit its budget (ADR-0011)."""
 
 
 EventName = NewType("EventName", str)
@@ -52,12 +50,12 @@ class RunEvent(ApiModel):
 
     @model_validator(mode="after")
     def _check_fields_for_type(self) -> Self:
-        is_stage_event = self.type in {EventType.STAGE_STATUS_CHANGED, EventType.STAGE_SHORTENED}
+        is_stage_event = self.type is EventType.STAGE_STATUS_CHANGED
         if is_stage_event != (self.stage is not None):
             raise ValueError(
                 f"{self.type} events must {'' if is_stage_event else 'not '}name a stage"
             )
-        if (self.type is EventType.STAGE_STATUS_CHANGED) != (self.status is not None):
+        if is_stage_event != (self.status is not None):
             raise ValueError("only stage_status_changed events carry a status")
         return self
 
@@ -79,10 +77,7 @@ DEFAULT_NOTIFIED: Final = frozenset(
         EventType.RUN_SUCCEEDED,
         EventType.RUN_FAILED,
         EventType.RUN_STOPPED,
-        EventType.STAGE_SHORTENED,
         StageStatus.STALLED,
-        StageStatus.STOPPED_BUDGET,
-        StageStatus.STOPPED_DEGRADED,
     )
 )
 """The events a notifier sends unless configured otherwise (ADR-0021)."""

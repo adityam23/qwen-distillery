@@ -45,5 +45,4 @@ def test_key_changes_with_anything_semantic() -> None:
     assert _key(Params(steps=4)) != base
     assert _key(Params(steps=3, inner=Inner(seed=1))) != base
     assert _key(Params(steps=3), ("h1",)) != base
-    assert stage_key(StageKind.EVAL, Params(steps=3), ("h1", "h2"), "1") != base
     assert stage_key(StageKind.NOOP, Params(steps=3), ("h1", "h2"), "2") != base

@@ -10,7 +10,12 @@ from botocore.stub import ANY, Stubber
 
 from distillery.core.api import PluginGroup
 from distillery.core.api.mesh import MESH_PROXY_ENV
-from distillery.core.api.store import ETag, ObjectNotFoundError, PreconditionFailedError
+from distillery.core.api.store import (
+    ETag,
+    ObjectNotFoundError,
+    PreconditionFailedError,
+    StoreError,
+)
 from distillery.core.testing import check_entry_point
 from distillery.stores.s3 import PLUGIN, S3Settings, S3Store
 from distillery.stores.s3.store import make_client
@@ -51,13 +56,10 @@ def test_missing_key_is_a_failed_precondition_only_for_conditional_requests(
     stub: Stubber, store: S3Store
 ) -> None:
     stub.add_client_error("put_object", "NoSuchKey", http_status_code=404)
-    stub.add_client_error("delete_object", "NoSuchKey", http_status_code=404)
     stub.add_client_error("get_object", "NoSuchKey", http_status_code=404)
     stub.add_client_error("head_object", "404", http_status_code=404)
     with pytest.raises(PreconditionFailedError):
         store.put("a", BytesIO(b"x"), if_match=ETag('"e"'))
-    with pytest.raises(PreconditionFailedError):
-        store.delete("a", if_match=ETag('"e"'))
     with pytest.raises(ObjectNotFoundError):
         store.get("a")
     with pytest.raises(ObjectNotFoundError):
@@ -123,3 +125,23 @@ def test_the_client_goes_through_the_mesh_proxy_on_mesh_nodes(
 
 def test_the_s3_entry_point_builds_a_store() -> None:
     check_entry_point(PluginGroup.STORES, "s3", PLUGIN, {"bucket": "bucket"})
+
+
+def test_delete_sends_the_keys_a_thousand_at_a_time(stub: Stubber, store: S3Store) -> None:
+    keys = [f"k{n}" for n in range(1001)]
+    for batch in (keys[:1000], keys[1000:]):
+        objects = [{"Key": f"p/{key}"} for key in batch]
+        stub.add_response(
+            "delete_objects",
+            {},
+            {"Bucket": "bucket", "Delete": {"Objects": objects, "Quiet": True}},
+        )
+    store.delete(*keys)
+
+
+def test_keys_the_server_could_not_delete_raise(stub: Stubber, store: S3Store) -> None:
+    stub.add_response(
+        "delete_objects", {"Errors": [{"Key": "p/a", "Code": "AccessDenied", "Message": "no"}]}
+    )
+    with pytest.raises(StoreError, match="could not delete 1 keys; p/a: AccessDenied no"):
+        store.delete("a")

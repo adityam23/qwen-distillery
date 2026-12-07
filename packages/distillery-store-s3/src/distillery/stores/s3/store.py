@@ -5,7 +5,9 @@ than ``multipart_threshold_mb`` are uploaded in parts, and the write condition i
 the upload is completed, so a large checkpoint commits as atomically as a small object.
 """
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
+from itertools import batched
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
 import boto3
@@ -17,6 +19,7 @@ from distillery.core.api import FrozenModel
 from distillery.core.api.mesh import mesh_proxy
 from distillery.core.api.store import (
     ETag,
+    NotModifiedError,
     ObjectInfo,
     ObjectNotFoundError,
     PreconditionFailedError,
@@ -29,7 +32,10 @@ if TYPE_CHECKING:
 
 _MB: Final = 1024 * 1024
 _NOT_FOUND: Final = frozenset({"404", "NoSuchKey", "NotFound"})
+_NOT_MODIFIED: Final = frozenset({"304", "NotModified"})
 _PRECONDITION: Final = frozenset({"412", "PreconditionFailed", "ConditionalRequestConflict"})
+_MAX_DELETE: Final = 1000
+"""How many keys one ``DeleteObjects`` request may name."""
 
 
 class S3Settings(FrozenModel):
@@ -76,9 +82,12 @@ class S3Store:
                 return ETag(response["ETag"])
             return self._put_multipart(key, first, data, condition)
 
-    def get(self, key: str) -> tuple[BinaryIO, ETag]:
+    def get(self, key: str, *, if_none_match: ETag | None = None) -> tuple[BinaryIO, ETag]:
+        condition: dict[str, Any] = {} if if_none_match is None else {"IfNoneMatch": if_none_match}
         with _errors(key):
-            response = self._client.get_object(Bucket=self._settings.bucket, Key=self._key(key))
+            response = self._client.get_object(
+                Bucket=self._settings.bucket, Key=self._key(key), **condition
+            )
         # StreamingBody is a readable binary stream; it streams large objects without buffering.
         return cast(BinaryIO, response["Body"]), ETag(response["ETag"])
 
@@ -106,12 +115,18 @@ class S3Store:
                     last_modified=_listed(item.get("LastModified"), "LastModified"),
                 )
 
-    def delete(self, key: str, *, if_match: ETag | None = None) -> None:
-        condition: dict[str, Any] = {} if if_match is None else {"IfMatch": if_match}
-        with _errors(key, conditional=if_match is not None):
-            self._client.delete_object(
-                Bucket=self._settings.bucket, Key=self._key(key), **condition
+    def delete(self, *keys: str) -> None:
+        for batch in batched(keys, _MAX_DELETE):
+            response = self._client.delete_objects(
+                Bucket=self._settings.bucket,
+                Delete={"Objects": [{"Key": self._key(key)} for key in batch], "Quiet": True},
             )
+            if failed := response.get("Errors"):
+                first = failed[0]
+                raise StoreError(
+                    f"could not delete {len(failed)} keys; "
+                    f"{first.get('Key')}: {first.get('Code')} {first.get('Message')}"
+                )
 
     def _put_multipart(
         self, key: str, first: bytes, rest: BinaryIO, condition: dict[str, Any]
@@ -181,28 +196,25 @@ def _condition(if_match: ETag | None, if_none_match: bool) -> dict[str, Any]:
     return {}
 
 
-class _errors:  # noqa: N801 - used as a context manager, like contextlib.suppress
+@contextmanager
+def _errors(key: str, *, conditional: bool = False) -> Generator[None]:
     """Map S3 errors to store errors.
 
-    A conditional request on a missing key fails with 404 on some servers and 412 on others;
-    both are a failed precondition (ADR-0026). A 409 from a concurrent conditional write means
-    another writer got there first, which is a failed precondition too.
+    A conditional read of an unchanged object fails with 304. A conditional write on a missing
+    key fails with 404 on some servers and 412 on others; both are a failed precondition
+    (ADR-0026). A 409 from a concurrent conditional write means another writer got there first,
+    which is a failed precondition too.
     """
-
-    def __init__(self, key: str, *, conditional: bool = False) -> None:
-        self._key = key
-        self._conditional = conditional
-
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(self, kind: object, error: BaseException | None, traceback: object) -> None:
-        if not isinstance(error, ClientError):
-            return
+    try:
+        yield
+    except ClientError as error:
         code = str(error.response.get("Error", {}).get("Code", ""))
         status = str(error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", ""))
         codes = {code, status}
-        if codes & _PRECONDITION or (self._conditional and codes & _NOT_FOUND):
-            raise PreconditionFailedError(self._key) from error
+        if codes & _PRECONDITION or (conditional and codes & _NOT_FOUND):
+            raise PreconditionFailedError(key) from error
         if codes & _NOT_FOUND:
-            raise ObjectNotFoundError(self._key) from error
+            raise ObjectNotFoundError(key) from error
+        if codes & _NOT_MODIFIED:
+            raise NotModifiedError(key) from error
+        raise

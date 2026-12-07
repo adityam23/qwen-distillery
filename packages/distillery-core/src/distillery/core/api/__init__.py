@@ -42,6 +42,7 @@ from distillery.core.api.stage import NonSemantic, StageKind, StageStatus
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
+    NotModifiedError,
     ObjectInfo,
     ObjectNotFoundError,
     PreconditionFailedError,
@@ -72,6 +73,7 @@ __all__ = [
     "NodeStatus",
     "NodeTags",
     "NonSemantic",
+    "NotModifiedError",
     "Notifier",
     "ObjectInfo",
     "ObjectNotFoundError",

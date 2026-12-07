@@ -51,7 +51,7 @@ def repo(plan: Plan) -> RunRepository:
 def test_event_names_are_the_type_or_the_stage_status() -> None:
     assert run_event(EventType.RUN_FAILED).name == "run_failed"
     assert stage_event(StageStatus.STALLED).name == "stage_stalled"
-    assert stage_event(StageStatus.STOPPED_BUDGET).name == "stage_stopped:budget"
+    assert stage_event(StageStatus.STOPPED_USER).name == "stage_stopped:user"
     assert DEFAULT_NOTIFIED <= EVENT_NAMES
     with pytest.raises(ValueError, match="named by its status"):
         event_name(EventType.STAGE_STATUS_CHANGED)
