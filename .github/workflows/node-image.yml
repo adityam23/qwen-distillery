@@ -1,10 +1,10 @@
-name: node image
+name: node images
 
 on:
   push:
     branches: [main]
     paths:
-      - images/node/**
+      - images/**
       - packages/**
       - pyproject.toml
       - uv.lock
@@ -18,7 +18,25 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: node
+            image: distillery-node
+            setting: node.image
+          - target: engine-axolotl
+            image: distillery-engine-axolotl
+            setting: node.images.train_sft.image
     steps:
+      # The Axolotl base image alone is 9 GB compressed; the runner's preinstalled toolchains
+      # are removed to make room for it.
+      - name: Free disk space
+        if: matrix.target != 'node'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
       # The repository uses SHA-256 object names, which actions/checkout cannot fetch
       # (actions/checkout#1843), so the commit is fetched with plain git.
       - name: Check out
@@ -40,14 +58,15 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: images/node/Dockerfile
+          file: images/Dockerfile
+          target: ${{ matrix.target }}
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/distillery-node:${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/distillery-node:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
       - name: Pin by digest
         run: |
-          echo "Set node.image in the user config to:" >> "$GITHUB_STEP_SUMMARY"
-          echo "ghcr.io/${{ github.repository_owner }}/distillery-node@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Set ${{ matrix.setting }} in the user config to:" >> "$GITHUB_STEP_SUMMARY"
+          echo "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

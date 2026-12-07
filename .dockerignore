@@ -2,7 +2,7 @@
 !pyproject.toml
 !uv.lock
 !packages/
-!images/node/entrypoint.sh
+!images/entrypoint.sh
 **/__pycache__
 **/.pytest_cache
 **/*.egg-info
