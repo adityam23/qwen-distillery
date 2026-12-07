@@ -2,8 +2,7 @@
 
 M1 reads two files: the user config at ``~/.config/distillery/config.yaml``, which says
 which secret provider, store, backend, tracker and notifiers to use and what stage nodes are
-given,
-and a run file that lists the stages of a run. Layering, presets and ``--set`` come in M2.
+given, and a run file that lists the stages of a run. Layering, presets and ``--set`` come in M2.
 """
 
 import json
@@ -21,16 +20,25 @@ from pydantic import (
     SecretStr,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from distillery.core.api.backend import Backend
-from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES
+from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventName
+from distillery.core.api.mesh import MESH_PROXY_ENV
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.secrets import SECRET_SCHEME, SecretError, SecretProvider, SecretRef
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import Tracker
-from distillery.core.node import STORE_ENV, TRACKER_ENV, NodeEnvironment
+from distillery.core.node import (
+    MESH_AUTH_KEY_ENV,
+    MESH_PROXY,
+    RESERVED_ENV,
+    STORE_ENV,
+    TRACKER_ENV,
+    NodeEnvironment,
+)
 from distillery.core.notify import FilteredNotifier
 from distillery.core.plugins import load_plugin
 from distillery.core.run.plan import StageGraph
@@ -53,6 +61,25 @@ class PluginSection(BaseModel):
         return dict(self.model_extra or {})
 
 
+class MeshSection(BaseModel):
+    """How nodes join the tailnet (ADR-0030)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    auth_key: str
+    """A ``secret://`` reference to the key nodes join with."""
+
+    @field_validator("auth_key")
+    @classmethod
+    def _reference(cls, auth_key: str) -> str:
+        SecretRef.parse(auth_key)
+        return auth_key
+
+
+type Overlay = dict[str, JsonValue]
+"""Settings laid over a plugin section: a key set to ``null`` removes it, ``kind`` stays."""
+
+
 class NodeSection(BaseModel):
     """What stage nodes run and are given."""
 
@@ -60,27 +87,45 @@ class NodeSection(BaseModel):
 
     image: str | None = None
     """The image stage nodes run, pinned by digest."""
-    store: PluginSection | None = None
-    """How nodes reach the store, when that differs from the ``store`` section (for example
-    without the laptop's AWS ``profile``)."""
-    tracker: PluginSection | None = None
-    """How nodes reach the tracker, when that differs from the ``tracker`` section (for example
-    through the node's tailnet proxy)."""
+    mesh: MeshSection | None = None
+    """Set to have nodes join the tailnet, where every plugin on the node sends its requests
+    through the node's tailnet proxy. Only backends whose nodes can join are allowed."""
+    store: Overlay | None = None
+    """Changes to the ``store`` section for nodes, for example ``{profile: null}`` to drop the
+    laptop's AWS profile."""
+    tracker: Overlay | None = None
+    """Changes to the ``tracker`` section for nodes, like ``store``."""
     env: dict[str, str] = Field(default_factory=dict[str, str])
-    """Variables every node gets, such as the store credentials and the tailnet key. Secret
-    values must be ``secret://`` references; nodes get them resolved."""
+    """Variables every node gets, such as the store credentials. Secret values must be
+    ``secret://`` references; nodes get them resolved."""
+
+    @field_validator("store", "tracker")
+    @classmethod
+    def _keeps_kind(cls, overlay: Overlay | None) -> Overlay | None:
+        if overlay is not None and "kind" in overlay:
+            raise ValueError("a node overlay cannot change the plugin kind")
+        return overlay
+
+    @field_validator("env")
+    @classmethod
+    def _unreserved(cls, env: dict[str, str]) -> dict[str, str]:
+        if reserved := sorted(RESERVED_ENV & env.keys()):
+            raise ValueError(f"{', '.join(reserved)} are set by distillery itself")
+        return env
 
 
 class NotifierSection(PluginSection):
     """A notifier: ``kind`` picks the plugin, ``events`` the event names it is sent."""
 
-    events: Literal["all"] | frozenset[str] = DEFAULT_NOTIFIED
+    events: Literal["all"] | frozenset[EventName] = DEFAULT_NOTIFIED
     """``all``, or names such as ``run_failed`` and ``stage_stalled`` (``RunEvent.name``). By
     default the run's end and every stage that stopped early (ADR-0021)."""
 
     @field_validator("events")
     @classmethod
-    def _known(cls, events: Literal["all"] | frozenset[str]) -> Literal["all"] | frozenset[str]:
+    def _known(
+        cls, events: Literal["all"] | frozenset[EventName]
+    ) -> Literal["all"] | frozenset[EventName]:
         if events != "all" and (unknown := events - EVENT_NAMES):
             known = ", ".join(sorted(EVENT_NAMES))
             raise ValueError(f"unknown events {sorted(unknown)}; known: {known}")
@@ -100,6 +145,12 @@ class UserConfig(BaseModel):
     notifiers: list[NotifierSection] = Field(default_factory=list[NotifierSection])
     """Where the watcher sends run events (ADR-0021)."""
 
+    @model_validator(mode="after")
+    def _overlays_have_a_section(self) -> Self:
+        if self.node.tracker is not None and self.tracker is None:
+            raise ValueError("node.tracker changes the tracker section, which is not set")
+        return self
+
     @classmethod
     def load(cls, path: Path | None = None) -> Self:
         return _load(cls, path or default_config_path())
@@ -108,57 +159,60 @@ class UserConfig(BaseModel):
         """The secret provider. Its own settings cannot reference secrets."""
         return cast(SecretProvider, _build(PluginGroup.SECRETS, self.secrets, _NoSecrets()))
 
-    def make_store(self, secrets: SecretProvider | None = None) -> ArtifactStore:
-        """The artifact store; ``secrets`` defaults to ``make_secrets()``."""
-        provider = secrets or self.make_secrets()
-        return cast(ArtifactStore, _build(PluginGroup.STORES, self.store, provider))
+    # Every other plugin resolves its ``secret://`` references through the one provider the
+    # caller built with ``make_secrets()``.
 
-    def make_backend(self, secrets: SecretProvider | None = None) -> Backend:
-        """The compute backend; ``secrets`` defaults to ``make_secrets()``."""
-        provider = secrets or self.make_secrets()
-        return cast(Backend, _build(PluginGroup.BACKENDS, self.backend, provider))
+    def make_store(self, secrets: SecretProvider) -> ArtifactStore:
+        return cast(ArtifactStore, _build(PluginGroup.STORES, self.store, secrets))
 
-    def make_tracker(self, secrets: SecretProvider | None = None) -> Tracker | None:
-        """The tracker, if one is configured; ``secrets`` defaults to ``make_secrets()``."""
+    def make_backend(self, secrets: SecretProvider) -> Backend:
+        """The backend; one whose nodes cannot join the tailnet is refused if ``node.mesh`` is
+        set."""
+        backend = cast(Backend, _build(PluginGroup.BACKENDS, self.backend, secrets))
+        if self.node.mesh is not None and not backend.capabilities.joins_mesh:
+            raise ConfigError(
+                f"node.mesh is set, but nodes of the {self.backend.kind!r} backend cannot join "
+                "the tailnet"
+            )
+        return backend
+
+    def make_tracker(self, secrets: SecretProvider) -> Tracker | None:
+        """The tracker, if one is configured."""
         if self.tracker is None:
             return None
-        provider = secrets or self.make_secrets()
-        return cast(Tracker, _build(PluginGroup.TRACKERS, self.tracker, provider))
+        return cast(Tracker, _build(PluginGroup.TRACKERS, self.tracker, secrets))
 
-    def make_notifiers(self, secrets: SecretProvider | None = None) -> list[FilteredNotifier]:
-        """The notifiers with their event filters; ``secrets`` defaults to ``make_secrets()``."""
-        provider = secrets or self.make_secrets()
+    def make_notifiers(self, secrets: SecretProvider) -> list[FilteredNotifier]:
+        """The notifiers with their event filters."""
         return [
             FilteredNotifier(
                 name=section.kind,
-                notifier=cast(Notifier, _build(PluginGroup.NOTIFIERS, section, provider)),
+                notifier=cast(Notifier, _build(PluginGroup.NOTIFIERS, section, secrets)),
                 events=None if section.events == "all" else section.events,
             )
             for section in self.notifiers
         ]
 
-    def node_environment(self, secrets: SecretProvider | None = None) -> NodeEnvironment:
-        """What the watcher passes to every node: the ``node`` section's variables and the
-        node's store and tracker sections, with their ``secret://`` references resolved."""
-        provider = secrets or self.make_secrets()
-        variables: dict[str, JsonValue] = dict(self.node.env)
-        if found := plaintext_secrets(variables, BaseModel):
-            raise ConfigError(
-                f"node env holds secret values in {', '.join(found)}: store each with the "
-                "secret provider and write secret://NAME instead (ADR-0006)"
-            )
+    def node_environment(self, secrets: SecretProvider) -> NodeEnvironment:
+        """What the watcher passes to every node: the ``node`` section's variables, the store
+        and tracker sections with the node's overlays and the tailnet key and proxy, with their
+        ``secret://`` references resolved."""
+        _refuse_plaintext(dict(self.node.env), BaseModel, "node env")
         env: dict[str, str] = {}
         secret_env: dict[str, SecretStr] = {}
         for name, value in self.node.env.items():
             if value.startswith(SECRET_SCHEME):
-                secret_env[name] = _secret(provider, value, f"node env {name}")
+                secret_env[name] = _secret(secrets, value, f"node env {name}")
             else:
                 env[name] = value
-        secret_env[STORE_ENV] = _node_section(
-            PluginGroup.STORES, self.node.store or self.store, provider
-        )
-        if tracker := self.node.tracker or self.tracker:
-            secret_env[TRACKER_ENV] = _node_section(PluginGroup.TRACKERS, tracker, provider)
+        if mesh := self.node.mesh:
+            secret_env[MESH_AUTH_KEY_ENV] = _secret(secrets, mesh.auth_key, "node mesh auth_key")
+            env[MESH_PROXY_ENV] = MESH_PROXY
+        store = _overlaid(self.store, self.node.store)
+        secret_env[STORE_ENV] = _node_section(PluginGroup.STORES, store, secrets)
+        if self.tracker is not None:
+            tracker = _overlaid(self.tracker, self.node.tracker)
+            secret_env[TRACKER_ENV] = _node_section(PluginGroup.TRACKERS, tracker, secrets)
         return NodeEnvironment(env=env, secret_env=secret_env)
 
 
@@ -173,6 +227,18 @@ def store_from_env(environ: Mapping[str, str]) -> ArtifactStore:
 def tracker_from_env(environ: Mapping[str, str]) -> Tracker | None:
     """The tracker a node writes to, from ``TRACKER_ENV``; ``None`` if none is configured."""
     return cast(Tracker | None, _plugin_from_env(environ, PluginGroup.TRACKERS, TRACKER_ENV))
+
+
+def _overlaid(section: PluginSection, overlay: Overlay | None) -> PluginSection:
+    """``section`` with ``overlay`` laid over its settings."""
+    if overlay is None:
+        return section
+    settings = {
+        key: value
+        for key, value in (section.settings | overlay).items()
+        if key not in overlay or value is not None
+    }
+    return PluginSection.model_validate({"kind": section.kind, **settings})
 
 
 def _node_section(group: PluginGroup, section: PluginSection, secrets: SecretProvider) -> SecretStr:
@@ -231,17 +297,22 @@ def _resolved(
 ) -> dict[str, JsonValue]:
     """The settings of ``section`` with their references resolved. Settings that hold a
     secret value instead of a reference are refused."""
-    if found := plaintext_secrets(section.settings, plugin.config_model):
-        raise ConfigError(
-            f"{section.kind!r} settings hold secret values in {', '.join(found)}: store each "
-            "with the secret provider and write secret://NAME instead (ADR-0006)"
-        )
+    _refuse_plaintext(section.settings, plugin.config_model, f"{section.kind!r} settings")
     try:
         settings = resolve_secrets(section.settings, secrets)
     except (SecretError, ValueError) as error:
         raise ConfigError(f"{section.kind!r} settings: {error}") from None
     assert isinstance(settings, dict)
     return settings
+
+
+def _refuse_plaintext(settings: dict[str, JsonValue], model: type[BaseModel], where: str) -> None:
+    """ADR-0006: no config layer holds a secret value, only ``secret://`` references."""
+    if found := plaintext_secrets(settings, model):
+        raise ConfigError(
+            f"{where}: secret values in {', '.join(found)}; store each with the secret "
+            "provider and write secret://NAME instead (ADR-0006)"
+        )
 
 
 def _construct(

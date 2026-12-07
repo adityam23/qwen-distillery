@@ -1,4 +1,4 @@
-"""In-memory Backend with configurable offers and stock."""
+"""In-memory Backend with configurable offers and stock, shaped like the Runpod backend."""
 
 import itertools
 import threading
@@ -15,8 +15,6 @@ from distillery.core.api.backend import (
     ResourceRequirement,
 )
 from distillery.core.api.ids import RunId
-
-_LIVE = frozenset({NodeStatus.PENDING, NodeStatus.RUNNING})
 
 
 class NodeLauncher(Protocol):
@@ -38,11 +36,12 @@ class NullLauncher:
 
 
 class FakeBackend:
-    """Thread-safe in-memory Backend.
+    """Thread-safe in-memory Backend that behaves like the Runpod backend.
 
-    Offers and their stock are added with ``add_offer``. Nodes start ``RUNNING`` at once and
-    never reach their ``deadline``; ``launches`` keeps what each node was started with, by
-    node id. ``preempt`` simulates the provider reclaiming an interruptible node, and
+    Offers and their stock are added with ``add_offer``; like Runpod, they are on-demand GPU
+    offers only. Nodes start ``RUNNING`` at once and never reach their ``deadline``;
+    ``launches`` keeps what each node was started with, by node id. ``terminate`` called behind
+    the watcher's back simulates a lost node, as the live tests do by deleting a pod, and
     ``fail_provision`` a provider that refuses an offer it still lists.
     """
 
@@ -55,12 +54,13 @@ class FakeBackend:
     ) -> None:
         self._name = name
         self._capabilities = capabilities or BackendCapabilities(
-            joins_mesh=True, interruptible=True, privileged=False
+            joins_mesh=True, interruptible=False, privileged=False
         )
         self._launcher = launcher or NullLauncher()
         self._offers: dict[str, Offer] = {}
         self._stock: dict[str, int] = {}
-        self._nodes: dict[str, tuple[NodeHandle, str, NodeStatus]] = {}
+        self._nodes: dict[str, tuple[NodeHandle, str]] = {}
+        """Live nodes and the offer each took its stock from."""
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
         self._provision_errors: dict[str, Exception] = {}
@@ -78,6 +78,8 @@ class FakeBackend:
         """Make ``offer`` available with ``stock`` nodes."""
         if offer.backend != self._name:
             raise ValueError(f"offer is for backend {offer.backend!r}, not {self._name!r}")
+        if offer.gpu_count == 0 or offer.interruptible:
+            raise ValueError("like Runpod, the fake backend offers on-demand GPU nodes only")
         with self._lock:
             self._offers[offer.offer_id] = offer
             self._stock[offer.offer_id] = stock
@@ -112,43 +114,32 @@ class FakeBackend:
             handle = NodeHandle(
                 backend=self._name, node_id=f"{self._name}-{next(self._ids)}", tags=launch.tags
             )
-            self._nodes[handle.node_id] = (handle, offer.offer_id, NodeStatus.RUNNING)
+            self._nodes[handle.node_id] = (handle, offer.offer_id)
             self.launches[handle.node_id] = launch
         self._launcher.start(handle, launch)
         return handle
 
     def status(self, node: NodeHandle) -> NodeStatus:
         with self._lock:
-            entry = self._nodes.get(node.node_id)
-        return NodeStatus.TERMINATED if entry is None else entry[2]
+            live = node.node_id in self._nodes
+        return NodeStatus.RUNNING if live else NodeStatus.TERMINATED
 
     def terminate(self, node: NodeHandle) -> None:
-        self._end(node, NodeStatus.TERMINATED)
-
-    def preempt(self, node: NodeHandle) -> None:
-        """Simulate the provider reclaiming the node: its workload stops without warning."""
-        self._end(node, NodeStatus.PREEMPTED)
+        """Ends the node; its workload stops without warning."""
+        with self._lock:
+            entry = self._nodes.pop(node.node_id, None)
+            if entry is not None:
+                self._stock[entry[1]] += 1
+        if entry is not None:
+            self._launcher.stop(entry[0])
 
     def nodes(self, run_id: RunId | None = None) -> list[NodeHandle]:
         with self._lock:
             return [
                 handle
-                for handle, _, status in self._nodes.values()
-                if status is not NodeStatus.TERMINATED
-                and (run_id is None or handle.tags.run_id == run_id)
+                for handle, _ in self._nodes.values()
+                if run_id is None or handle.tags.run_id == run_id
             ]
-
-    def _end(self, node: NodeHandle, new_status: NodeStatus) -> None:
-        with self._lock:
-            entry = self._nodes.get(node.node_id)
-            if entry is None or entry[2] is NodeStatus.TERMINATED:
-                return
-            handle, offer_id, status = entry
-            self._nodes[node.node_id] = (handle, offer_id, new_status)
-            if status in _LIVE:
-                self._stock[offer_id] += 1
-        if status in _LIVE:
-            self._launcher.stop(handle)
 
 
 def _satisfies(offer: Offer, req: ResourceRequirement) -> bool:

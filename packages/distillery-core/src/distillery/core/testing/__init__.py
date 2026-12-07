@@ -8,11 +8,30 @@ from distillery.core.testing.backend import FakeBackend, NodeLauncher, NullLaunc
 from distillery.core.testing.clock import ManualClock
 from distillery.core.testing.launcher import InProcessLauncher
 from distillery.core.testing.notify import RecordingNotifier
+from distillery.core.testing.plugins import node_environment
+from distillery.core.testing.samples import (
+    FIRST,
+    ONE_GPU,
+    RUN_ID,
+    SECOND,
+    T0,
+    every_event,
+    gpu_offer,
+    noop_graph,
+    run_event,
+    stage_event,
+    stage_run_info,
+)
 from distillery.core.testing.secrets import InMemorySecrets
 from distillery.core.testing.store import InMemoryStore
 from distillery.core.testing.tracker import RecordedStage, RecordingTracker
 
 __all__ = [
+    "FIRST",
+    "ONE_GPU",
+    "RUN_ID",
+    "SECOND",
+    "T0",
     "FakeBackend",
     "InMemorySecrets",
     "InMemoryStore",
@@ -23,4 +42,11 @@ __all__ = [
     "RecordedStage",
     "RecordingNotifier",
     "RecordingTracker",
+    "every_event",
+    "gpu_offer",
+    "node_environment",
+    "noop_graph",
+    "run_event",
+    "stage_event",
+    "stage_run_info",
 ]

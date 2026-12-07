@@ -1,7 +1,7 @@
 """Stage programs: the child processes a supervisor runs, and how it talks to them."""
 
 from distillery.core.stages.noop import NoopParams, NoopProgram
-from distillery.core.stages.program import StageProgram, default_programs
+from distillery.core.stages.program import StageProgram, StagePrograms, builtin_programs
 from distillery.core.stages.protocol import (
     EXIT_RESUMABLE,
     CheckpointSaved,
@@ -24,6 +24,7 @@ __all__ = [
     "StageContext",
     "StageMessage",
     "StageProgram",
-    "default_programs",
+    "StagePrograms",
+    "builtin_programs",
     "parse_message",
 ]

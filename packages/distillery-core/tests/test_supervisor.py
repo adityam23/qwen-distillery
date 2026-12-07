@@ -1,9 +1,10 @@
 import asyncio
+import gc
+import os
 import sys
 import time
-from collections.abc import Callable, Mapping
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -13,13 +14,14 @@ from distillery.core.api import (
     AttemptId,
     EventType,
     NodeTags,
-    Offer,
     RunId,
     StageKey,
     StageKind,
     StageName,
     StageStatus,
 )
+from distillery.core.config import store_from_env
+from distillery.core.node import STORE_ENV
 from distillery.core.planner import make_plan
 from distillery.core.run import (
     ArtifactCache,
@@ -28,40 +30,40 @@ from distillery.core.run import (
     Plan,
     RunRepository,
     RunState,
-    StageGraph,
-    StageSpec,
     StageState,
     StaleAttemptError,
 )
-from distillery.core.stages import StageProgram
+from distillery.core.stages import StagePrograms, builtin_programs
 from distillery.core.supervisor import Supervisor, SupervisorSettings, main
-from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock, RecordingTracker
+from distillery.core.testing import (
+    FIRST,
+    SECOND,
+    T0,
+    FakeBackend,
+    InMemoryStore,
+    ManualClock,
+    RecordingTracker,
+    gpu_offer,
+    node_environment,
+    noop_graph,
+)
 
-RUN, FIRST, SECOND = RunId("r1"), StageName("first"), StageName("second")
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
+RUN = RunId("r1")
 FAST = SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20), max_crash_retries=1)
 
 
 def _plan(**first_params: float) -> Plan:
     backend = FakeBackend()
-    backend.add_offer(
-        Offer(
-            backend="fake",
-            offer_id="cpu",
-            gpu_type=None,
-            gpu_count=0,
-            gpu_memory_gb=0,
-            price_per_hour=Decimal("0.10"),
-            interruptible=True,
-        )
+    backend.add_offer(gpu_offer())
+    graph = noop_graph({"steps": 3, **first_params}, {"steps": 2})
+    return make_plan(
+        graph,
+        run_id=RUN,
+        image="img",
+        backend=backend,
+        programs=builtin_programs(),
+        clock=ManualClock(T0),
     )
-    graph = StageGraph(
-        stages=(
-            StageSpec(name=FIRST, kind=StageKind.NOOP, params={"steps": 3, **first_params}),
-            StageSpec(name=SECOND, kind=StageKind.NOOP, params={"steps": 2}, needs=(FIRST,)),
-        )
-    )
-    return make_plan(graph, run_id=RUN, image="img", backend=backend, clock=ManualClock(T0))
 
 
 def _provisioning(
@@ -86,12 +88,17 @@ def _supervisor(
     tmp_path: Path,
     stage: StageName = FIRST,
     attempt: str = "a1",
-    programs: dict[StageKind, StageProgram] | None = None,
+    programs: StagePrograms | None = None,
     tracker: RecordingTracker | None = None,
 ) -> Supervisor:
     tags = NodeTags(run_id=RUN, stage=stage, attempt_id=AttemptId(attempt))
     return Supervisor(
-        store, tags, tmp_path / attempt, programs=programs, settings=FAST, tracker=tracker
+        store,
+        tags,
+        tmp_path / attempt,
+        programs=programs or builtin_programs(),
+        settings=FAST,
+        tracker=tracker,
     )
 
 
@@ -112,7 +119,7 @@ async def _until_running(repo: RunRepository) -> None:
 
 
 def _statuses(repo: RunRepository, stage: StageName) -> list[StageStatus | None]:
-    return [e.status for e in repo.events.read() if e.stage == stage]
+    return [e.status for e in repo.events() if e.stage == stage]
 
 
 def test_successful_attempt_commits_outputs_and_records_each_status(
@@ -129,12 +136,13 @@ def test_successful_attempt_commits_outputs_and_records_each_status(
     assert attempt.outcome is StageStatus.SUCCEEDED
     assert attempt.ended_at is not None
     assert _statuses(repo, FIRST) == [
+        StageStatus.PROVISIONING,
         StageStatus.BOOTSTRAPPING,
         StageStatus.RUNNING,
         StageStatus.FINALIZING,
         StageStatus.SUCCEEDED,
     ]
-    assert all(e.type is EventType.STAGE_STATUS_CHANGED for e in repo.events.read())
+    assert [e.type for e in repo.events() if e.stage is None] == [EventType.RUN_STARTED]
     assert repo.read_lease(FIRST, AttemptId("a1")) is not None
     manifest = ArtifactCache(store).get(StageKey("k1"))
     assert manifest is not None
@@ -291,7 +299,11 @@ def test_missing_input_or_key_fails_without_running(
     repo.create(_plan())
     repo.update(_provisioning(stage, "a1", key))
     assert asyncio.run(_supervisor(store, tmp_path, stage).run()) is StageStatus.FAILED
-    assert _statuses(repo, stage) == [StageStatus.BOOTSTRAPPING, StageStatus.FAILED]
+    assert _statuses(repo, stage) == [
+        StageStatus.PROVISIONING,
+        StageStatus.BOOTSTRAPPING,
+        StageStatus.FAILED,
+    ]
 
 
 def test_superseded_attempt_gives_up(
@@ -316,7 +328,7 @@ def test_an_attempt_superseded_while_running_stops_writing_to_the_stage(
         await _until_running(repo)
         repo.update(
             lambda s: s.requeue_lost(
-                FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=T0
+                FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=T0, reason="lost"
             )
         )
         repo.update(_provisioning(FIRST, "a2", "k1"))
@@ -347,11 +359,14 @@ def test_cancelling_the_supervisor_kills_the_stage_like_a_preemption(
     assert repo.state().stage(FIRST).status is StageStatus.RUNNING
 
 
-def _main(store: InMemoryStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
-    def store_from_env(environ: Mapping[str, str]) -> InMemoryStore:  # noqa: ARG001
-        return store
-
-    monkeypatch.setattr("distillery.core.supervisor.store_from_env", store_from_env)
+def _main(
+    store: InMemoryStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tracker: RecordingTracker | None = None,
+) -> int:
+    for name, value in node_environment(store, tracker).secret_env.items():
+        monkeypatch.setenv(name, value.get_secret_value())
     args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
     return main(args)
 
@@ -361,8 +376,10 @@ def test_the_node_command_supervises_its_attempt(
 ) -> None:
     repo.create(_plan(step_seconds=0))
     repo.update(_provisioning(FIRST, "a1", "k1"))
-    assert _main(store, tmp_path, monkeypatch) == 0
+    tracker = RecordingTracker()
+    assert _main(store, tmp_path, monkeypatch, tracker) == 0
     assert repo.state().stage(FIRST).status is StageStatus.SUCCEEDED
+    assert [s.ended for s in tracker.stages] == [StageStatus.SUCCEEDED]
 
 
 def test_the_node_command_gives_up_an_attempt_that_is_not_current(
@@ -375,7 +392,15 @@ def test_the_node_command_gives_up_an_attempt_that_is_not_current(
 def test_the_node_command_needs_its_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.delenv("DISTILLERY_STORE", raising=False)
+    monkeypatch.delenv(STORE_ENV, raising=False)
     args = ["--run", RUN, "--stage", FIRST, "--attempt", "a1", "--workdir", str(tmp_path)]
     assert main(args) == 1
     assert "DISTILLERY_STORE is not set" in caplog.text
+
+
+def test_a_node_cannot_reach_a_store_that_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    section = node_environment(InMemoryStore()).secret_env[STORE_ENV].get_secret_value()
+    gc.collect()  # the store above is no longer referenced
+    monkeypatch.setenv(STORE_ENV, section)
+    with pytest.raises(LookupError, match="no InMemoryStore"):
+        store_from_env(os.environ)

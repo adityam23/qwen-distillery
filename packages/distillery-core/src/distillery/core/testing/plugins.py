@@ -1,0 +1,62 @@
+"""The ``memory`` store and ``recording`` tracker plugins, so in-process nodes start like real ones.
+
+A real node rebuilds its store and tracker from the sections the watcher puts in its
+environment. ``node_environment`` gives an in-process node sections that name objects of this
+process, so the node builds them through the same entry points and sees the test's own store
+and tracker. The registry holds them weakly: an object lives only as long as its test.
+"""
+
+import json
+import uuid
+import weakref
+from typing import Final
+
+from pydantic import BaseModel, ConfigDict, SecretStr
+
+from distillery.core.api.plugin import Plugin
+from distillery.core.node import STORE_ENV, TRACKER_ENV, NodeEnvironment
+from distillery.core.testing.store import InMemoryStore
+from distillery.core.testing.tracker import RecordingTracker
+
+MEMORY: Final = "memory"
+RECORDING: Final = "recording"
+
+_instances: weakref.WeakValueDictionary[str, object] = weakref.WeakValueDictionary()
+
+
+class SharedInstance(BaseModel):
+    """The section of a ``memory`` store or ``recording`` tracker: which object it names."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    instance: str
+
+
+def _shared[T](kind: type[T]) -> Plugin[SharedInstance, T]:
+    def create(section: SharedInstance) -> T:
+        found = _instances.get(section.instance)
+        if not isinstance(found, kind):
+            raise LookupError(f"no {kind.__name__} {section.instance!r} in this process")
+        return found
+
+    return Plugin(SharedInstance, create)
+
+
+MEMORY_STORE: Final = _shared(InMemoryStore)
+RECORDING_TRACKER: Final = _shared(RecordingTracker)
+
+
+def node_environment(
+    store: InMemoryStore, tracker: RecordingTracker | None = None
+) -> NodeEnvironment:
+    """What a watcher gives in-process nodes so they work against ``store`` and ``tracker``."""
+    secret_env = {STORE_ENV: _section(MEMORY, store)}
+    if tracker is not None:
+        secret_env[TRACKER_ENV] = _section(RECORDING, tracker)
+    return NodeEnvironment(secret_env=secret_env)
+
+
+def _section(kind: str, instance: InMemoryStore | RecordingTracker) -> SecretStr:
+    name = uuid.uuid4().hex
+    _instances[name] = instance
+    return SecretStr(json.dumps({"kind": kind, "instance": name}))

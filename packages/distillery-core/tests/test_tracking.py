@@ -1,32 +1,30 @@
 import asyncio
 import threading
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 
-from distillery.core.api import (
-    AttemptId,
-    RunId,
-    RunOutcome,
-    StageKey,
-    StageKind,
-    StageName,
-    StageRunInfo,
-    StageStatus,
-)
-from distillery.core.testing import RecordedStage, RecordingTracker
+from distillery.core.api import RunId, RunOutcome, StageStatus, Tracker
+from distillery.core.testing import T0, RecordedStage, RecordingTracker, stage_run_info
+from distillery.core.testing.contracts import TrackerContract, TrackerView
 from distillery.core.tracking import StageTracking, end_run
 
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
-INFO = StageRunInfo(
-    run_id=RunId("r1"),
-    stage=StageName("first"),
-    attempt_id=AttemptId("a1"),
-    kind=StageKind.NOOP,
-    stage_key=StageKey("k1"),
-    image="img",
-)
+INFO = stage_run_info()
+
+
+class TestRecordingTracker(TrackerContract):
+    @pytest.fixture
+    def recording(self) -> RecordingTracker:
+        return RecordingTracker()
+
+    @pytest.fixture
+    def tracker(self, recording: RecordingTracker) -> Tracker:
+        return recording
+
+    @pytest.fixture
+    def view(self, recording: RecordingTracker) -> TrackerView:
+        return recording
 
 
 def test_metrics_are_sent_in_order_before_the_run_ends() -> None:

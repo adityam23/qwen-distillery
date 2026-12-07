@@ -21,8 +21,10 @@ imports:
 test:
 	uv run pytest --cov --cov-report=term-missing
 
-# Tests against live services. Starts a throwaway RustFS container unless
-# DISTILLERY_S3_TEST_ENDPOINT and DISTILLERY_S3_TEST_BUCKET name another S3 server.
+# Tests against live services. Starts throwaway RustFS, ntfy and MLflow containers unless
+# DISTILLERY_S3_TEST_ENDPOINT and DISTILLERY_S3_TEST_BUCKET, DISTILLERY_NTFY_TEST_URL or
+# DISTILLERY_MLFLOW_TEST_URL name other servers. Uses the OS keyring, and provisions Runpod
+# pods (billed) when the keyring holds RUNPOD_API_KEY.
 test-integration:
 	uv run pytest -m integration
 

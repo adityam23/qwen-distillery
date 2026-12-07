@@ -3,8 +3,7 @@ from pydantic import ValidationError
 
 from distillery.core.api import StageKind, StageName
 from distillery.core.run import Plan, StageGraph, StageSpec
-
-FIRST, SECOND = StageName("first"), StageName("second")
+from distillery.core.testing import FIRST, SECOND
 
 
 def _spec(name: str, *needs: str) -> StageSpec:

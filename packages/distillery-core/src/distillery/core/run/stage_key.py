@@ -36,16 +36,14 @@ def stage_key(
     params: BaseModel,
     input_hashes: Iterable[str],
     implementation_version: str,
-    image_digest: str,
 ) -> StageKey:
-    """``sha256(kind, canonical(params), sorted(input hashes), implementation version, image
-    digest)``, as in ADR-0004."""
+    """``sha256(kind, canonical(params), sorted(input hashes), implementation version)``, as in
+    ADR-0004. The node image is left out, so upgrading a plugin keeps the cache."""
     payload = {
         "kind": kind.value,
         "params": semantic_params(params),
         "inputs": sorted(input_hashes),
         "implementation_version": implementation_version,
-        "image_digest": image_digest,
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return StageKey(hashlib.sha256(canonical.encode()).hexdigest())

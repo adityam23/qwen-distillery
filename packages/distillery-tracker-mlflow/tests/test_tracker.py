@@ -1,44 +1,49 @@
 import json
-from datetime import UTC, datetime
 
 import httpx
 import pytest
+from pydantic import JsonValue
 
 from distillery.core.api import (
-    AttemptId,
     PluginGroup,
-    RunId,
     RunOutcome,
-    StageKey,
-    StageKind,
     StageName,
     StageRunInfo,
     StageStatus,
+    Tracker,
 )
 from distillery.core.plugins import load_plugin
+from distillery.core.testing import FIRST, RUN_ID, SECOND, T0, stage_run_info
+from distillery.core.testing.contracts import TrackerContract, TrackerView
 from distillery.trackers.mlflow import PLUGIN, MlflowError, MlflowTracker
-from distillery.trackers.mlflow.testing import FakeMlflow
+from distillery.trackers.mlflow.testing import FakeMlflow, MlflowView
 from distillery.trackers.mlflow.tracker import flatten
 
-T0 = datetime(2026, 12, 5, tzinfo=UTC)
-RUN = RunId("r1")
+RUN = RUN_ID
 
 
-def _info(stage: str = "first", attempt: str = "a1") -> StageRunInfo:
-    return StageRunInfo(
-        run_id=RUN,
-        stage=StageName(stage),
-        attempt_id=AttemptId(attempt),
-        kind=StageKind.NOOP,
-        stage_key=StageKey("k1"),
-        image="img@sha256:abc",
-        params={"steps": 3, "schedule": {"warmup": 0.1, "kind": "wsd"}, "note": "it's"},
-    )
+def _info(stage: StageName = FIRST, attempt: str = "a1") -> StageRunInfo:
+    params: dict[str, JsonValue] = {
+        "steps": 3,
+        "schedule": {"warmup": 0.1, "kind": "wsd"},
+        "note": "it's",
+    }
+    return stage_run_info(RUN, stage, attempt, params)
 
 
 @pytest.fixture
 def mlflow() -> FakeMlflow:
     return FakeMlflow()
+
+
+class TestMlflowContract(TrackerContract):
+    @pytest.fixture
+    def tracker(self, mlflow: FakeMlflow) -> Tracker:
+        return mlflow.tracker()
+
+    @pytest.fixture
+    def view(self, mlflow: FakeMlflow) -> TrackerView:
+        return MlflowView(mlflow.api())
 
 
 def test_a_stage_run_nests_under_its_pipeline_run(mlflow: FakeMlflow) -> None:
@@ -75,7 +80,7 @@ def test_a_restarted_stage_continues_its_run(mlflow: FakeMlflow) -> None:
     first.log_metrics({"loss": 1.0}, step=1, time=T0)
     again = mlflow.tracker().start_stage(_info(attempt="a2"))
     again.log_metrics({"loss": 0.5}, step=2, time=T0)
-    second = mlflow.tracker().start_stage(_info("second"))
+    second = mlflow.tracker().start_stage(_info(SECOND))
 
     assert len(mlflow.runs_tagged(**{"distillery.level": "pipeline"})) == 1
     [run] = mlflow.runs_tagged(**{"distillery.stage": "first"})
@@ -116,16 +121,11 @@ def test_ending_a_run_closes_it_and_its_open_stage_runs(
 ) -> None:
     tracker = mlflow.tracker()
     tracker.start_stage(_info()).end(StageStatus.SUCCEEDED)
-    tracker.start_stage(_info("second"))  # its node was lost for good
+    tracker.start_stage(_info(SECOND))  # its node was lost for good
     tracker.end_run(RUN, outcome)
 
     statuses = {r["info"]["run_name"]: r["info"]["status"] for r in mlflow.runs.values()}
     assert statuses == {RUN: expected, "first": "FINISHED", "second": expected}
-
-
-def test_ending_a_run_never_tracked_does_nothing(mlflow: FakeMlflow) -> None:
-    mlflow.tracker().end_run(RUN, RunOutcome.SUCCEEDED)
-    assert mlflow.runs == {}
 
 
 class _RacingMlflow(FakeMlflow):
@@ -175,5 +175,5 @@ def test_params_are_flattened_and_truncated() -> None:
 def test_the_mlflow_entry_point_builds_a_tracker() -> None:
     plugin = load_plugin(PluginGroup.TRACKERS, "mlflow")
     assert plugin is PLUGIN
-    tracker = plugin.build({"url": "http://mlflow.test:5000", "proxy_url": "http://localhost:1055"})
+    tracker = plugin.build({"url": "http://mlflow.test:5000"})
     assert isinstance(tracker, MlflowTracker)

@@ -12,6 +12,7 @@ from typing import Annotated, cast
 import typer
 
 from distillery.cli.render import plan_table, status_table
+from distillery.cli.selftest import run_local, selftest_graph
 from distillery.cli.wiring import Services, ServicesFactory, from_config
 from distillery.core import __version__
 from distillery.core.api.ids import RunId
@@ -22,7 +23,6 @@ from distillery.core.plugins import UnknownPluginError
 from distillery.core.run import NothingToResumeError
 from distillery.core.run.plan import Plan, StageGraph
 from distillery.core.run.repository import RunNotFoundError
-from distillery.core.selftest import run_local, selftest_graph
 from distillery.core.service import AnotherRunActiveError, RunView
 
 app = typer.Typer(
@@ -136,7 +136,7 @@ def selftest(
         bool,
         typer.Option(
             "--local",
-            help="Run in this process on fakes, with one simulated preemption. Needs no config.",
+            help="Run in this process on fakes, with one node lost mid-stage. Needs no config.",
         ),
     ] = False,
     step_seconds: Annotated[
@@ -153,7 +153,7 @@ def selftest(
     with _user_errors():
         if local:
             view = run_local(
-                preempt=True,
+                lose_node=True,
                 step_seconds=0.05 if step_seconds is None else step_seconds,
                 on_change=_echo_change,
             )

@@ -30,17 +30,16 @@ from pydantic import ValidationError
 
 from distillery.core.api.backend import NodeTags
 from distillery.core.api.ids import AttemptId, RunId, StageName
-from distillery.core.api.stage import StageKind, StageStatus
+from distillery.core.api.stage import StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import StageRunInfo, Tracker
 from distillery.core.clock import Clock, system_clock
 from distillery.core.config import ConfigError, store_from_env, tracker_from_env
-from distillery.core.run.artifacts import ArtifactCache
+from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, InputMissingError
 from distillery.core.run.checkpoints import Checkpoints
-from distillery.core.run.plan import StageSpec
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState, StaleAttemptError
-from distillery.core.stages.program import StageProgram, default_programs
+from distillery.core.stages.program import StageProgram, StagePrograms, builtin_programs
 from distillery.core.stages.protocol import (
     CheckpointSaved,
     Command,
@@ -99,11 +98,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id=RunId(args.run), stage=StageName(args.stage), attempt_id=AttemptId(args.attempt)
     )
     try:
-        store = store_from_env(os.environ)
-        supervisor = Supervisor(
-            store, tags, args.workdir / tags.attempt_id, tracker=tracker_from_env(os.environ)
+        status = asyncio.run(
+            run_node(tags, args.workdir / tags.attempt_id, os.environ, programs=builtin_programs())
         )
-        status = asyncio.run(supervisor.run())
     except ConfigError as error:
         _log.error("%s", error)
         return 1
@@ -114,8 +111,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-class _InputMissingError(Exception):
-    pass
+async def run_node(
+    tags: NodeTags,
+    workdir: Path,
+    environ: Mapping[str, str],
+    *,
+    programs: StagePrograms,
+    settings: SupervisorSettings | None = None,
+    clock: Clock = system_clock,
+) -> StageStatus:
+    """Supervise the attempt ``tags`` names against the store and tracker the watcher put in
+    ``environ``, and return the status it ended in. What every node runs, real or in-process.
+
+    Raises ``ConfigError`` if ``environ`` names no usable store, and ``StaleAttemptError`` if the
+    attempt is not, or stops being, the stage's current one.
+    """
+    supervisor = Supervisor(
+        store_from_env(environ),
+        tags,
+        workdir,
+        programs=programs,
+        settings=settings,
+        tracker=tracker_from_env(environ),
+        clock=clock,
+    )
+    return await supervisor.run()
 
 
 class Supervisor:
@@ -125,14 +145,14 @@ class Supervisor:
         tags: NodeTags,
         workdir: Path,
         *,
-        programs: Mapping[StageKind, StageProgram] | None = None,
+        programs: StagePrograms,
         settings: SupervisorSettings | None = None,
         tracker: Tracker | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._tags = tags
         self._workdir = workdir
-        self._programs = programs if programs is not None else default_programs()
+        self._programs = programs
         self._settings = settings or SupervisorSettings()
         self._tracker = tracker
         self._tracking = StageTracking()
@@ -199,10 +219,12 @@ class Supervisor:
             ),
         )
         try:
-            inputs, input_hashes = await asyncio.to_thread(self._download_inputs, spec, state)
-        except _InputMissingError as error:
+            manifests = await asyncio.to_thread(self._cache.inputs, spec, state)
+        except InputMissingError as error:
             _log.error("cannot start %s: %s", spec.name, error)
             return await self._end(StageStatus.FAILED)
+        inputs = await asyncio.to_thread(self._download_inputs, manifests)
+        input_hashes = [manifest.content_hash for manifest in manifests.values()]
         resume_dir = self._workdir / "resume"
         if await asyncio.to_thread(self._checkpoints.download_latest, resume_dir) is not None:
             self._latest_checkpoint = resume_dir
@@ -243,20 +265,12 @@ class Supervisor:
             raise StaleAttemptError(f"{spec.name}/{self._tags.attempt_id} was superseded")
         return await self._end(self._exit_reason)
 
-    def _download_inputs(
-        self, spec: StageSpec, state: RunState
-    ) -> tuple[dict[str, Path], list[str]]:
+    def _download_inputs(self, manifests: Mapping[StageName, ArtifactManifest]) -> dict[str, Path]:
         inputs: dict[str, Path] = {}
-        hashes: list[str] = []
-        for need in spec.needs:
-            key = state.stage(need).stage_key
-            manifest = self._cache.get(key) if key is not None else None
-            if manifest is None:
-                raise _InputMissingError(f"no committed output for input {need!r}")
+        for need, manifest in manifests.items():
             inputs[need] = self._workdir / "inputs" / need
             self._cache.download(manifest, inputs[need])
-            hashes.append(manifest.content_hash)
-        return inputs, hashes
+        return inputs
 
     async def _run_child(self, program: StageProgram, context: StageContext) -> int:
         context_file = self._workdir / "context.json"
@@ -363,7 +377,6 @@ class Supervisor:
                 tags.stage, attempt_id=tags.attempt_id, expected=expected, to=to, now=now
             ),
         )
-        await asyncio.to_thread(self._repo.record_status, tags.stage, tags.attempt_id, to)
 
 
 def _empty_dir(path: Path) -> None:

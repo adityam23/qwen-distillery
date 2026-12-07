@@ -1,0 +1,113 @@
+"""Sample offers, stage graphs, events and tracked stages shaped like what the platform sees.
+
+Every test that needs an offer, a pipeline, an event or a stage's tracking labels builds it
+here, so a change to what a real backend offers is made once.
+"""
+
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Final
+
+from pydantic import JsonValue
+
+from distillery.core.api.backend import Offer, ResourceRequirement
+from distillery.core.api.events import EventType, RunEvent
+from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
+from distillery.core.api.stage import StageKind, StageStatus
+from distillery.core.api.tracker import StageRunInfo
+from distillery.core.run.plan import StageGraph, StageSpec
+
+FIRST: Final = StageName("first")
+SECOND: Final = StageName("second")
+RUN_ID: Final = RunId("r1")
+ONE_GPU: Final = ResourceRequirement(gpu_count=1)
+
+
+def gpu_offer(
+    offer_id: str = "gpu",
+    price: str = "0.10",
+    *,
+    gpu_type: str = "FAKE",
+    gpu_count: int = 1,
+    gpu_memory_gb: int = 24,
+    backend: str = "fake",
+) -> Offer:
+    """An on-demand GPU offer, the only kind Runpod makes."""
+    return Offer(
+        backend=backend,
+        offer_id=offer_id,
+        gpu_type=gpu_type,
+        gpu_count=gpu_count,
+        gpu_memory_gb=gpu_memory_gb,
+        price_per_hour=Decimal(price),
+        interruptible=False,
+    )
+
+
+def noop_graph(
+    first: dict[str, JsonValue] | None = None, second: dict[str, JsonValue] | None = None
+) -> StageGraph:
+    """``FIRST`` then ``SECOND``, two noop stages on one GPU each, with the given params."""
+    return StageGraph(
+        stages=(
+            StageSpec(name=FIRST, kind=StageKind.NOOP, params=first or {}, resources=ONE_GPU),
+            StageSpec(
+                name=SECOND,
+                kind=StageKind.NOOP,
+                params=second or {},
+                needs=(FIRST,),
+                resources=ONE_GPU,
+            ),
+        )
+    )
+
+
+def stage_run_info(
+    run_id: RunId = RUN_ID,
+    stage: StageName = FIRST,
+    attempt: str = "a1",
+    params: Mapping[str, JsonValue] | None = None,
+) -> StageRunInfo:
+    """The labels of a noop stage's tracked run, as a supervisor sends them."""
+    return StageRunInfo(
+        run_id=run_id,
+        stage=stage,
+        attempt_id=AttemptId(attempt),
+        kind=StageKind.NOOP,
+        stage_key=StageKey("k1"),
+        image="img@sha256:abc",
+        params=params or {},
+    )
+
+
+T0: Final = datetime(2026, 1, 1, tzinfo=UTC)
+"""When sample events happen, and where a ``ManualClock`` starts."""
+
+
+def run_event(event_type: EventType, run_id: RunId = RUN_ID, message: str = "") -> RunEvent:
+    """An event of the whole run, such as ``run_failed``."""
+    return RunEvent(time=T0, type=event_type, run_id=run_id, message=message)
+
+
+def stage_event(status: StageStatus, run_id: RunId = RUN_ID, message: str = "") -> RunEvent:
+    """``FIRST`` changing to ``status``."""
+    return RunEvent(
+        time=T0,
+        type=EventType.STAGE_STATUS_CHANGED,
+        run_id=run_id,
+        stage=FIRST,
+        status=status,
+        message=message,
+    )
+
+
+def every_event(run_id: RunId = RUN_ID) -> list[RunEvent]:
+    """One event of each name a notifier can be sent."""
+    run_wide = [
+        run_event(t, run_id)
+        for t in EventType
+        if t not in {EventType.STAGE_STATUS_CHANGED, EventType.STAGE_SHORTENED}
+    ]
+    shortened = RunEvent(time=T0, type=EventType.STAGE_SHORTENED, run_id=run_id, stage=FIRST)
+    return [*run_wide, shortened, *(stage_event(s, run_id) for s in StageStatus)]

@@ -1,9 +1,16 @@
 import pytest
 from pydantic import BaseModel, JsonValue, SecretStr
 
-from distillery.core.api import SecretNotFoundError, SecretRef
+from distillery.core.api import SecretProvider, SecretRef
 from distillery.core.secrets import plaintext_secrets, resolve_secrets
 from distillery.core.testing import InMemorySecrets
+from distillery.core.testing.contracts import SecretProviderContract
+
+
+class TestInMemorySecrets(SecretProviderContract):
+    @pytest.fixture
+    def secrets(self) -> SecretProvider:
+        return InMemorySecrets()
 
 
 @pytest.mark.parametrize("name", ["RUNPOD_API_KEY", "hf-token", "r2.access_key", "9"])
@@ -29,15 +36,6 @@ def test_resolve_replaces_refs_anywhere_in_settings() -> None:
         "nested": {"list": ["plain", "2"]},
         "n": 3,
     }
-
-
-def test_in_memory_secrets_store_and_raise_for_unknown_refs() -> None:
-    secrets = InMemorySecrets()
-    ref = SecretRef(name="NOPE")
-    with pytest.raises(SecretNotFoundError):
-        secrets.get(ref)
-    secrets.put(ref, SecretStr("now"))
-    assert secrets.get(ref).get_secret_value() == "now"
 
 
 def test_secret_values_do_not_show_in_reprs() -> None:

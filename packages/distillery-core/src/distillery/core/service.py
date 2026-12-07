@@ -2,13 +2,11 @@
 
 import secrets
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from distillery.core.api.backend import Backend, NodeHandle
-from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import RunId
-from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore
 from distillery.core.clock import Clock, system_clock
 from distillery.core.planner import PlannerSettings, make_plan
@@ -17,7 +15,7 @@ from distillery.core.run.orphans import terminate_orphans
 from distillery.core.run.plan import Plan, StageGraph
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState
-from distillery.core.stages.program import StageProgram
+from distillery.core.stages.program import StagePrograms
 
 
 class AnotherRunActiveError(Exception):
@@ -37,7 +35,7 @@ class RunService:
         store: ArtifactStore,
         backend: Backend,
         *,
-        programs: Mapping[StageKind, StageProgram] | None = None,
+        programs: StagePrograms,
         planner: PlannerSettings | None = None,
         clock: Clock = system_clock,
     ) -> None:
@@ -64,11 +62,7 @@ class RunService:
     def start(self, plan: Plan) -> None:
         """Create the run. The watcher starts its first stages."""
         self._refuse_other_active(plan.run_id)
-        repo = self._repo(plan.run_id)
-        repo.create(plan)
-        repo.events.append(
-            RunEvent(time=self._clock(), type=EventType.RUN_STARTED, run_id=plan.run_id)
-        )
+        self._repo(plan.run_id).create(plan)
 
     def stop(self, run_id: RunId) -> None:
         """Ask the run to stop: running stages checkpoint and exit, nothing new starts."""
@@ -95,8 +89,13 @@ class RunService:
         *,
         poll: float = 5,
         on_change: Callable[[RunView], None] = lambda _: None,
+        on_poll: Callable[[RunView], None] = lambda _: None,
     ) -> RunView:
-        """Poll the run until the watcher settles it, reporting every change of its state."""
+        """Poll the run until the watcher settles it, reporting every change of its state.
+
+        ``on_poll`` sees the view of every poll that leaves the run going; ``selftest --local``
+        drives its in-process watcher with it.
+        """
         last: RunState | None = None
         while True:
             view = self.view(run_id)
@@ -105,6 +104,7 @@ class RunService:
                 last = view.state
             if not view.active:
                 return view
+            on_poll(view)
             time.sleep(poll)
 
     def active_run(self) -> RunId | None:

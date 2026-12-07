@@ -8,9 +8,12 @@ import boto3
 import pytest
 from botocore.stub import ANY, Stubber
 
+from distillery.core.api.mesh import MESH_PROXY_ENV
 from distillery.core.api.store import ETag, ObjectNotFoundError, PreconditionFailedError
 from distillery.stores.s3 import S3Settings, S3Store
 from distillery.stores.s3.store import make_client
+
+PROXY = "http://localhost:1055"
 
 SETTINGS = S3Settings(bucket="bucket", prefix="p/", multipart_threshold_mb=5)
 PART = 5 * 1024 * 1024
@@ -109,17 +112,13 @@ def test_conditions_are_exclusive(store: S3Store) -> None:
 
 
 @pytest.mark.parametrize(
-    ("proxy_url", "proxies"),
-    [
-        (None, None),
-        (
-            "http://localhost:1055",
-            {"http": "http://localhost:1055", "https": "http://localhost:1055"},
-        ),
-    ],
+    ("proxy", "proxies"),
+    [(None, None), (PROXY, {"http": PROXY, "https": PROXY})],
 )
-def test_the_client_uses_the_store_proxy_only(
-    proxy_url: str | None, proxies: dict[str, str] | None
+def test_the_client_goes_through_the_mesh_proxy_on_mesh_nodes(
+    monkeypatch: pytest.MonkeyPatch, proxy: str | None, proxies: dict[str, str] | None
 ) -> None:
-    client = make_client(S3Settings(bucket="bucket", proxy_url=proxy_url))
+    if proxy is not None:
+        monkeypatch.setenv(MESH_PROXY_ENV, proxy)
+    client = make_client(S3Settings(bucket="bucket"))
     assert vars(client.meta.config)["proxies"] == proxies  # not in the botocore stubs

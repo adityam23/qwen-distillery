@@ -14,6 +14,7 @@ from pathlib import Path
 
 from distillery.core.config import ConfigError, UserConfig
 from distillery.core.plugins import UnknownPluginError
+from distillery.core.stages import builtin_programs
 from distillery.core.watch import RunWatcher, WatcherSettings
 from distillery.watcher.loop import watch
 
@@ -31,6 +32,7 @@ def build(config: UserConfig, settings: WatcherSettings | None = None) -> RunWat
         node_environment=config.node_environment(secrets),
         notifiers=config.make_notifiers(secrets),
         tracker=config.make_tracker(secrets),
+        programs=builtin_programs(),
     )
 
 

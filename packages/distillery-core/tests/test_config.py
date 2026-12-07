@@ -5,9 +5,16 @@ from importlib.metadata import EntryPoint, EntryPoints
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel, ConfigDict, SecretStr
+from pydantic import BaseModel, ConfigDict, JsonValue, SecretStr
 
-from distillery.core.api import DEFAULT_NOTIFIED, Plugin, PluginGroup, StageKind, StageName
+from distillery.core.api import (
+    DEFAULT_NOTIFIED,
+    MESH_PROXY_ENV,
+    BackendCapabilities,
+    Plugin,
+    PluginGroup,
+    StageKind,
+)
 from distillery.core.config import (
     ConfigError,
     UserConfig,
@@ -16,9 +23,16 @@ from distillery.core.config import (
     store_from_env,
     tracker_from_env,
 )
-from distillery.core.node import STORE_ENV, TRACKER_ENV
+from distillery.core.node import (
+    MESH_AUTH_KEY_ENV,
+    MESH_PROXY,
+    STORE_ENV,
+    TRACKER_ENV,
+    NodeEnvironment,
+)
 from distillery.core.plugins import UnknownPluginError, load_plugin
 from distillery.core.testing import (
+    FIRST,
     FakeBackend,
     InMemorySecrets,
     InMemoryStore,
@@ -40,12 +54,20 @@ class _FakeConfig(BaseModel):
 
     name: str
     token: SecretStr | None = None
+    joins_mesh: bool = True
 
 
 class _SecretsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: dict[str, str] = {}
+
+
+def _fake_backend(config: _FakeConfig) -> FakeBackend:
+    capabilities = BackendCapabilities(
+        joins_mesh=config.joins_mesh, interruptible=False, privileged=False
+    )
+    return FakeBackend(name=config.name, capabilities=capabilities)
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +78,7 @@ def fake_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     module.__dict__.update(
         SECRETS=Plugin(_SecretsConfig, lambda c: InMemorySecrets(c.values)),
         STORE=Plugin(_MemoryConfig, lambda _: InMemoryStore()),
-        BACKEND=Plugin(_FakeConfig, lambda c: FakeBackend(name=c.name)),
+        BACKEND=Plugin(_FakeConfig, _fake_backend),
         NOTIFIER=Plugin(_MemoryConfig, lambda _: RecordingNotifier()),
         TRACKER=Plugin(_MemoryConfig, lambda _: RecordingTracker()),
         BROKEN=object(),
@@ -90,8 +112,8 @@ def test_config_builds_plugins_from_their_sections(tmp_path: Path) -> None:
     )
     config = UserConfig.load(path)
     assert config.node.image == "img@sha256:1"
-    assert isinstance(config.make_store(), InMemoryStore)
-    backend = config.make_backend()
+    assert isinstance(config.make_store(config.make_secrets()), InMemoryStore)
+    backend = config.make_backend(config.make_secrets())
     assert isinstance(backend, FakeBackend)
     assert backend.name == "lab"
 
@@ -99,7 +121,7 @@ def test_config_builds_plugins_from_their_sections(tmp_path: Path) -> None:
 def test_plugin_settings_are_checked_by_the_plugin(tmp_path: Path) -> None:
     config = UserConfig.load(_write(tmp_path, "store: {kind: memory}\nbackend: {kind: fake}\n"))
     with pytest.raises(ConfigError, match="invalid 'fake' settings"):
-        config.make_backend()
+        config.make_backend(config.make_secrets())
 
 
 def test_secret_refs_are_resolved_through_the_configured_provider(tmp_path: Path) -> None:
@@ -110,7 +132,7 @@ def test_secret_refs_are_resolved_through_the_configured_provider(tmp_path: Path
             "store: {kind: memory}\nbackend: {kind: fake, name: secret://LAB}\n",
         )
     )
-    assert config.make_backend().name == "resolved"
+    assert config.make_backend(config.make_secrets()).name == "resolved"
     assert config.make_backend(InMemorySecrets({"secret://LAB": "given"})).name == "given"
 
 
@@ -145,7 +167,7 @@ def test_unresolvable_secret_refs_raise_config_error(
         _write(tmp_path, f"store: {{kind: memory}}\nbackend: {{kind: fake, name: '{value}'}}\n")
     )
     with pytest.raises(ConfigError, match=message):
-        config.make_backend()
+        config.make_backend(config.make_secrets())
 
 
 @pytest.mark.parametrize(
@@ -157,8 +179,8 @@ def test_unresolvable_secret_refs_raise_config_error(
 )
 def test_plaintext_secrets_are_refused(tmp_path: Path, backend: str, where: str) -> None:
     config = UserConfig.load(_write(tmp_path, f"store: {{kind: memory}}\nbackend: {backend}\n"))
-    with pytest.raises(ConfigError, match=rf"hold secret values in {where}: .*secret://NAME"):
-        config.make_backend()
+    with pytest.raises(ConfigError, match=rf"secret values in {where}; .*secret://NAME"):
+        config.make_backend(config.make_secrets())
 
 
 def test_unknown_plugin_names_the_installed_ones() -> None:
@@ -220,7 +242,7 @@ stages:
     first, second = graph.stages
     assert first.kind is StageKind.NOOP
     assert first.resources.gpu_count == 1
-    assert second.needs == (StageName("first"),)
+    assert second.needs == (FIRST,)
     assert first.params == {"steps": 3}
 
 
@@ -244,22 +266,63 @@ def test_node_environment_resolves_secrets_into_secret_env(tmp_path: Path) -> No
     assert secret_env == {"AWS_SECRET_ACCESS_KEY": "s3-secret", "TS": "ts-secret"}
 
 
-def test_node_store_section_replaces_the_store_for_nodes(tmp_path: Path) -> None:
+BASE = "store: {kind: memory}\nbackend: {kind: fake, name: lab}\n"
+
+
+def _node_section(environment: NodeEnvironment, variable: str) -> JsonValue:
+    return json.loads(environment.secret_env[variable].get_secret_value())
+
+
+def test_node_overlays_change_the_store_and_tracker_for_nodes(tmp_path: Path) -> None:
     config = UserConfig.load(
         _write(
             tmp_path,
             "store: {kind: memory, token: secret://TOKEN}\nbackend: {kind: fake, name: lab}\n"
-            "node: {store: {kind: memory}}\n",
+            "tracker: {kind: record}\n"
+            "node: {store: {token: null}, tracker: {token: secret://TOKEN}}\n",
         )
     )
-    store = config.node_environment(NODE_SECRETS).secret_env[STORE_ENV]
-    assert json.loads(store.get_secret_value()) == {"kind": "memory"}
+    environment = config.node_environment(NODE_SECRETS)
+    assert _node_section(environment, STORE_ENV) == {"kind": "memory"}
+    assert _node_section(environment, TRACKER_ENV) == {"kind": "record", "token": "t"}
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        ("{store: {kind: other}}", "cannot change the plugin kind"),
+        ("{tracker: {token: secret://TOKEN}}", "tracker section, which is not set"),
+        ("{env: {TS_AUTHKEY: secret://TS}}", "TS_AUTHKEY are set by distillery itself"),
+        ("{mesh: {auth_key: tskey-auth-0123}}", "not a secret reference"),
+    ],
+)
+def test_invalid_node_sections_are_refused(tmp_path: Path, node: str, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        UserConfig.load(_write(tmp_path, f"{BASE}node: {node}\n"))
+
+
+def test_mesh_nodes_get_the_auth_key_and_the_proxy(tmp_path: Path) -> None:
+    config = UserConfig.load(_write(tmp_path, f"{BASE}node: {{mesh: {{auth_key: secret://TS}}}}\n"))
+    environment = config.node_environment(NODE_SECRETS)
+    assert environment.env == {MESH_PROXY_ENV: MESH_PROXY}
+    assert environment.secret_env[MESH_AUTH_KEY_ENV].get_secret_value() == "ts-secret"
+    assert config.make_backend(NODE_SECRETS).capabilities.joins_mesh
+
+
+def test_a_mesh_needs_a_backend_whose_nodes_join_it(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "store: {kind: memory}\nbackend: {kind: fake, name: lab, joins_mesh: false}\n"
+        "node: {mesh: {auth_key: secret://TS}}\n",
+    )
+    with pytest.raises(ConfigError, match="nodes of the 'fake' backend cannot join"):
+        UserConfig.load(path).make_backend(NODE_SECRETS)
 
 
 @pytest.mark.parametrize(
     ("env", "message"),
     [
-        ("{TS: tskey-auth-0123456789abcdefghij}", "node env holds secret values in TS"),
+        ("{TS: tskey-auth-0123456789abcdefghij}", "node env: secret values in TS"),
         ("{TS: secret://MISSING}", "node env TS: secret://MISSING"),
     ],
 )
@@ -334,16 +397,13 @@ def test_the_tracker_is_optional(tmp_path: Path) -> None:
     assert tracker_from_env({}) is None
 
 
-def test_nodes_get_the_tracker_or_their_own_tracker_section(tmp_path: Path) -> None:
-    base = "store: {kind: memory}\nbackend: {kind: fake, name: lab}\ntracker: {kind: record, token: secret://TOKEN}\n"
-    config = UserConfig.load(_write(tmp_path, base))
+def test_nodes_get_the_tracker(tmp_path: Path) -> None:
+    config = UserConfig.load(
+        _write(tmp_path, f"{BASE}tracker: {{kind: record, token: secret://TOKEN}}\n")
+    )
     assert isinstance(config.make_tracker(NODE_SECRETS), RecordingTracker)
     tracker = config.node_environment(NODE_SECRETS).secret_env[TRACKER_ENV]
     assert json.loads(tracker.get_secret_value()) == {"kind": "record", "token": "t"}
-
-    config = UserConfig.load(_write(tmp_path, base + "node: {tracker: {kind: record}}\n"))
-    tracker = config.node_environment(NODE_SECRETS).secret_env[TRACKER_ENV]
-    assert json.loads(tracker.get_secret_value()) == {"kind": "record"}
     assert isinstance(tracker_from_env({TRACKER_ENV: tracker.get_secret_value()}), RecordingTracker)
 
 

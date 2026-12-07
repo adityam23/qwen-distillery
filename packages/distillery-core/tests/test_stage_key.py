@@ -20,7 +20,7 @@ class Params(BaseModel):
 
 
 def _key(params: Params, inputs: tuple[str, ...] = ("h1", "h2")) -> str:
-    return stage_key(StageKind.NOOP, params, inputs, "1", "sha256:abc")
+    return stage_key(StageKind.NOOP, params, inputs, "1")
 
 
 def test_non_semantic_fields_are_dropped_at_any_depth() -> None:
@@ -45,6 +45,5 @@ def test_key_changes_with_anything_semantic() -> None:
     assert _key(Params(steps=4)) != base
     assert _key(Params(steps=3, inner=Inner(seed=1))) != base
     assert _key(Params(steps=3), ("h1",)) != base
-    assert stage_key(StageKind.EVAL, Params(steps=3), ("h1", "h2"), "1", "sha256:abc") != base
-    assert stage_key(StageKind.NOOP, Params(steps=3), ("h1", "h2"), "2", "sha256:abc") != base
-    assert stage_key(StageKind.NOOP, Params(steps=3), ("h1", "h2"), "1", "sha256:def") != base
+    assert stage_key(StageKind.EVAL, Params(steps=3), ("h1", "h2"), "1") != base
+    assert stage_key(StageKind.NOOP, Params(steps=3), ("h1", "h2"), "2") != base

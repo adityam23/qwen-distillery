@@ -3,16 +3,15 @@
 import asyncio
 import contextlib
 import threading
-from collections.abc import Mapping
+from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from distillery.core.api.backend import NodeHandle, NodeLaunch
-from distillery.core.api.stage import StageKind, StageStatus
-from distillery.core.api.store import ArtifactStore
+from distillery.core.api.stage import StageStatus
 from distillery.core.clock import Clock, system_clock
-from distillery.core.stages.program import StageProgram
-from distillery.core.supervisor import Supervisor, SupervisorSettings
+from distillery.core.stages.program import StagePrograms
+from distillery.core.supervisor import SupervisorSettings, run_node
 
 
 @dataclass
@@ -25,22 +24,22 @@ class _Node:
 
 
 class InProcessLauncher:
-    """A ``NodeLauncher`` that runs the supervisor of each node in a thread of this process.
+    """A ``NodeLauncher`` that runs each node in a thread of this process.
 
-    The supervisor gets the store object directly. Stopping a node cancels its supervisor at
-    once, which kills the stage process: a preemption without warning.
+    A node runs ``run_node`` with its launch's environment, as a real node does, so it finds its
+    store and tracker through the sections the watcher sent; ``testing.plugins.node_environment``
+    makes those name the test's own objects. Stopping a node cancels its supervisor at once,
+    which kills the stage process: a node lost without warning.
     """
 
     def __init__(
         self,
-        store: ArtifactStore,
         workdir: Path,
         *,
-        programs: Mapping[StageKind, StageProgram] | None = None,
+        programs: StagePrograms,
         settings: SupervisorSettings | None = None,
         clock: Clock = system_clock,
     ) -> None:
-        self._store = store
         self._workdir = workdir
         self._programs = programs
         self._settings = settings
@@ -50,16 +49,20 @@ class InProcessLauncher:
 
     def start(self, node: NodeHandle, launch: NodeLaunch) -> None:
         state = _Node()
-        supervisor = Supervisor(
-            self._store,
+        environ = {
+            **launch.env,
+            **{name: value.get_secret_value() for name, value in launch.secret_env.items()},
+        }
+        running = run_node(
             launch.tags,
             self._workdir / node.node_id,
+            environ,
             programs=self._programs,
             settings=self._settings,
             clock=self._clock,
         )
         state.thread = threading.Thread(
-            target=self._run, args=(state, supervisor), name=node.node_id, daemon=True
+            target=self._run, args=(state, running), name=node.node_id, daemon=True
         )
         with self._lock:
             self._nodes[node.node_id] = state
@@ -90,14 +93,14 @@ class InProcessLauncher:
             return self._nodes[node.node_id]
 
     @staticmethod
-    def _run(state: _Node, supervisor: Supervisor) -> None:
+    def _run(state: _Node, running: Coroutine[None, None, StageStatus]) -> None:
         async def main() -> StageStatus:
             state.loop = asyncio.get_running_loop()
             task = asyncio.current_task()
             assert task is not None
             state.task = task
             state.started.set()
-            return await supervisor.run()
+            return await running
 
         try:
             state.result = asyncio.run(main())

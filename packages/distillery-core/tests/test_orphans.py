@@ -1,29 +1,24 @@
-from decimal import Decimal
-
 from distillery.core.api import (
     AttemptId,
     NodeHandle,
     NodeLaunch,
     NodeTags,
-    Offer,
     RunId,
     StageKey,
     StageName,
     StageStatus,
 )
 from distillery.core.run import Plan, RunRepository, find_orphans, terminate_orphans
-from distillery.core.testing import FakeBackend, InMemoryStore, ManualClock
-
-FIRST, SECOND = StageName("first"), StageName("second")
-OFFER = Offer(
-    backend="fake",
-    offer_id="cpu",
-    gpu_type=None,
-    gpu_count=0,
-    gpu_memory_gb=0,
-    price_per_hour=Decimal("0.1"),
-    interruptible=True,
+from distillery.core.testing import (
+    FIRST,
+    SECOND,
+    FakeBackend,
+    InMemoryStore,
+    ManualClock,
+    gpu_offer,
 )
+
+OFFER = gpu_offer()
 
 
 def _node(backend: FakeBackend, run: str, stage: StageName, attempt: str) -> NodeHandle:
@@ -61,7 +56,7 @@ def test_only_nodes_of_live_attempts_are_kept(plan: Plan) -> None:
 
     repo.update(
         lambda s: s.requeue_lost(
-            FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=now
+            FIRST, attempt_id=AttemptId("a1"), outcome=StageStatus.FAILED, now=now, reason="lost"
         )
     )
     orphans = terminate_orphans(store, backend)

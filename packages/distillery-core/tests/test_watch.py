@@ -1,6 +1,5 @@
 import time
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,6 @@ from distillery.core.api import (
     NoCapacityError,
     NodeHandle,
     NodeStatus,
-    Offer,
     RunId,
     RunOutcome,
     StageKey,
@@ -23,8 +21,12 @@ from distillery.core.api import (
 from distillery.core.node import NodeEnvironment
 from distillery.core.notify import FilteredNotifier
 from distillery.core.run import ActiveRuns, Checkpoints, Plan, RunRepository
+from distillery.core.stages import builtin_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing import (
+    FIRST,
+    SECOND,
+    T0,
     FakeBackend,
     InMemoryStore,
     InProcessLauncher,
@@ -32,24 +34,12 @@ from distillery.core.testing import (
     NullLauncher,
     RecordingNotifier,
     RecordingTracker,
+    gpu_offer,
+    node_environment,
 )
 from distillery.core.watch import RunWatcher, WatcherSettings
 
-FIRST, SECOND = StageName("first"), StageName("second")
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
 SETTINGS = WatcherSettings(max_capacity_wait=timedelta(minutes=5))
-
-
-def _offer(offer_id: str = "cpu", price: str = "0.10") -> Offer:
-    return Offer(
-        backend="fake",
-        offer_id=offer_id,
-        gpu_type=None,
-        gpu_count=0,
-        gpu_memory_gb=0,
-        price_per_hour=Decimal(price),
-        interruptible=True,
-    )
 
 
 class _Env:
@@ -59,18 +49,24 @@ class _Env:
         self.clock = ManualClock(T0)
         self.store = InMemoryStore(self.clock)
         self.launcher = InProcessLauncher(
-            self.store,
             tmp_path,
+            programs=builtin_programs(),
             settings=SupervisorSettings(heartbeat_interval=timedelta(milliseconds=20)),
         )
         self.backend = FakeBackend(launcher=self.launcher if nodes_run else NullLauncher())
         if stock:
-            self.backend.add_offer(_offer(), stock=stock)
+            self.backend.add_offer(gpu_offer(), stock=stock)
         self.repo = RunRepository(self.store, plan.run_id)
         self.repo.create(plan)
         self.tracker = RecordingTracker()
         self.watcher = RunWatcher(
-            self.store, self.backend, SETTINGS, tracker=self.tracker, clock=self.clock
+            self.store,
+            self.backend,
+            SETTINGS,
+            tracker=self.tracker,
+            node_environment=node_environment(self.store),
+            programs=builtin_programs(),
+            clock=self.clock,
         )
 
     def node(self, stage: StageName) -> NodeHandle:
@@ -84,11 +80,11 @@ class _Env:
         assert self.launcher.wait(self.node(stage)) is StageStatus.SUCCEEDED
 
     def stage_messages(self, stage: StageName) -> list[str]:
-        return [e.message for e in self.repo.events.read() if e.stage == stage]
+        return [e.message for e in self.repo.events() if e.stage == stage]
 
     def run_events(self, run_id: RunId | None = None) -> list[EventType]:
         repo = self.repo if run_id is None else RunRepository(self.store, run_id)
-        return [e.type for e in repo.events.read() if e.stage is None]
+        return [e.type for e in repo.events() if e.stage is None]
 
 
 def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
@@ -105,7 +101,7 @@ def test_relays_a_two_stage_run_to_the_end(tmp_path: Path, plan: Plan) -> None:
     assert all(s.status is StageStatus.SUCCEEDED for s in state.stages.values())
     assert all(a.node_released for s in state.stages.values() for a in s.attempts)
     assert env.backend.nodes() == []
-    assert env.run_events() == [EventType.RUN_SUCCEEDED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_SUCCEEDED]
     assert ActiveRuns(env.store).list() == []
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.SUCCEEDED)]
 
@@ -121,25 +117,27 @@ def test_a_run_is_announced_ended_once_when_settling_is_repeated(
 
     env.watcher.check_once()
     assert env.repo.state().outcome is RunOutcome.SUCCEEDED
-    assert env.run_events() == [EventType.RUN_SUCCEEDED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_SUCCEEDED]
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.SUCCEEDED)]
     assert ActiveRuns(env.store).list() == []
 
 
-def test_a_second_run_of_the_same_plan_comes_from_the_cache(tmp_path: Path, plan: Plan) -> None:
+def test_a_second_run_of_the_same_plan_comes_from_the_cache_on_any_image(
+    tmp_path: Path, plan: Plan
+) -> None:
     env = _Env(tmp_path, plan)
     env.run_stage(FIRST)
     env.run_stage(SECOND)
     env.watcher.check_once()
 
-    again = plan.model_copy(update={"run_id": RunId("r2")})
+    again = plan.model_copy(update={"run_id": RunId("r2"), "image": "img@sha256:new"})
     RunRepository(env.store, again.run_id).create(again)
     env.watcher.check_once()
 
     state = RunRepository(env.store, again.run_id).state()
     assert all(s.status is StageStatus.SUCCEEDED and not s.attempts for s in state.stages.values())
     assert state.stage(SECOND).stage_key == env.repo.state().stage(SECOND).stage_key
-    assert env.run_events(again.run_id) == [EventType.RUN_SUCCEEDED]
+    assert env.run_events(again.run_id) == [EventType.RUN_STARTED, EventType.RUN_SUCCEEDED]
 
 
 def test_no_capacity_waits_then_stalls(tmp_path: Path, plan: Plan) -> None:
@@ -152,7 +150,7 @@ def test_no_capacity_waits_then_stalls(tmp_path: Path, plan: Plan) -> None:
     env.clock.advance(SETTINGS.max_capacity_wait)
     env.watcher.check_once()
     assert env.repo.state().stage(FIRST).status is StageStatus.STALLED
-    assert env.run_events() == [EventType.RUN_STOPPED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_STOPPED]
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.STOPPED)]
     assert ActiveRuns(env.store).list() == []
 
@@ -161,7 +159,12 @@ def test_nodes_get_the_node_environment_and_a_deadline(tmp_path: Path, plan: Pla
     env = _Env(tmp_path, plan, nodes_run=False)
     environment = NodeEnvironment(env={"REGION": "eu"}, secret_env={"KEY": SecretStr("k")})
     env.watcher = RunWatcher(
-        env.store, env.backend, SETTINGS, node_environment=environment, clock=env.clock
+        env.store,
+        env.backend,
+        SETTINGS,
+        node_environment=environment,
+        programs=builtin_programs(),
+        clock=env.clock,
     )
 
     env.watcher.check_once()
@@ -174,8 +177,8 @@ def test_nodes_get_the_node_environment_and_a_deadline(tmp_path: Path, plan: Pla
 
 def test_an_offer_gone_out_of_stock_falls_back_to_the_next(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan, stock=0)
-    env.backend.add_offer(_offer("cheap", "0.05"))
-    env.backend.add_offer(_offer("dear", "0.20"))
+    env.backend.add_offer(gpu_offer("cheap", "0.05"))
+    env.backend.add_offer(gpu_offer("dear", "0.20"))
     env.backend.fail_provision("cheap", NoCapacityError("cheap is gone"))
 
     env.run_stage(FIRST)
@@ -184,19 +187,19 @@ def test_an_offer_gone_out_of_stock_falls_back_to_the_next(tmp_path: Path, plan:
 
 def test_when_every_offer_is_gone_the_attempt_is_retracted(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan)
-    env.backend.fail_provision("cpu", NoCapacityError("cpu is gone"))
+    env.backend.fail_provision("gpu", NoCapacityError("gpu is gone"))
 
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)
     assert (first.status, first.waiting_since) == (StageStatus.PENDING, T0)
     assert first.attempts[0].outcome is StageStatus.STALLED
-    assert "no offer could be placed; the last said: cpu is gone" in env.stage_messages(FIRST)
+    assert "no offer could be placed; the last said: gpu is gone" in env.stage_messages(FIRST)
 
 
 def test_a_rejected_launch_stalls_the_stage_at_once(tmp_path: Path, plan: Plan) -> None:
     env = _Env(tmp_path, plan)
-    env.backend.add_offer(_offer("dear", "0.20"))
-    env.backend.fail_provision("cpu", LaunchRejectedError("402 balance too low"))
+    env.backend.add_offer(gpu_offer("dear", "0.20"))
+    env.backend.fail_provision("gpu", LaunchRejectedError("402 balance too low"))
 
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)
@@ -210,14 +213,14 @@ def test_a_provisioning_error_is_retried_without_counting_a_loss(
     tmp_path: Path, plan: Plan
 ) -> None:
     env = _Env(tmp_path, plan)
-    env.backend.fail_provision("cpu", TimeoutError("read timed out"))
+    env.backend.fail_provision("gpu", TimeoutError("read timed out"))
 
     env.watcher.check_once()
     first = env.repo.state().stage(FIRST)
     assert (first.status, first.waiting_since) == (StageStatus.PENDING, T0)
     assert "provisioning failed: read timed out" in env.stage_messages(FIRST)
 
-    env.backend.fail_provision("cpu", None)
+    env.backend.fail_provision("gpu", None)
     env.run_stage(FIRST)
     outcomes = [a.outcome for a in env.repo.state().stage(FIRST).attempts]
     assert outcomes == [StageStatus.STALLED, StageStatus.SUCCEEDED]
@@ -233,7 +236,7 @@ def test_a_failed_stage_fails_the_run(tmp_path: Path, plan: Plan) -> None:
 
     env.watcher.check_once()
     assert env.repo.state().stage(SECOND).status is StageStatus.PENDING
-    assert env.run_events() == [EventType.RUN_FAILED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_FAILED]
     assert env.tracker.ended_runs == [(plan.run_id, RunOutcome.FAILED)]
 
 
@@ -243,7 +246,7 @@ def test_a_stop_request_starts_nothing(tmp_path: Path, plan: Plan) -> None:
 
     env.watcher.check_once()
     assert env.backend.nodes() == []
-    assert env.run_events() == [EventType.RUN_STOPPED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_STOPPED]
 
 
 def test_one_broken_run_does_not_stop_the_others(
@@ -265,7 +268,9 @@ def _wait_for_checkpoint(store: InMemoryStore, run_id: RunId, stage: StageName) 
     return latest
 
 
-def test_a_preempted_stage_restarts_from_its_checkpoint(tmp_path: Path, plan: Plan) -> None:
+def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
+    tmp_path: Path, plan: Plan
+) -> None:
     slow = plan.model_copy(
         update={
             "graph": plan.graph.model_copy(
@@ -291,13 +296,13 @@ def test_a_preempted_stage_restarts_from_its_checkpoint(tmp_path: Path, plan: Pl
     lost = env.node(FIRST)
     _wait_for_checkpoint(env.store, slow.run_id, FIRST)
 
-    env.backend.preempt(lost)
+    env.backend.terminate(lost)
     assert isinstance(env.launcher.wait(lost), BaseException)
     env.clock.advance(SETTINGS.lost_after + timedelta(seconds=1))
     env.watcher.check_once()
 
     first = env.repo.state().stage(FIRST)
-    assert [a.outcome for a in first.attempts] == [StageStatus.PREEMPTED, None]
+    assert [a.outcome for a in first.attempts] == [StageStatus.FAILED, None]
     assert first.attempts[0].node_released
     assert env.backend.status(lost) is NodeStatus.TERMINATED
     retry = env.node(FIRST)
@@ -317,7 +322,7 @@ def test_a_silent_node_is_retried_then_fails_the_stage(tmp_path: Path, plan: Pla
     assert len(first.attempts) == SETTINGS.max_lost_retries + 1
     env.watcher.check_once()
     assert env.backend.nodes() == []
-    assert env.run_events() == [EventType.RUN_FAILED]
+    assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_FAILED]
 
 
 def test_a_live_lease_keeps_the_attempt(tmp_path: Path, plan: Plan) -> None:
@@ -371,6 +376,7 @@ def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
         env.backend,
         SETTINGS,
         notifiers=[FilteredNotifier("all", notifier, None)],
+        programs=builtin_programs(),
         clock=env.clock,
     )
     watcher.check_once()
@@ -378,11 +384,10 @@ def test_notifiers_hear_each_event_once_with_why_a_node_was_lost(
     watcher.check_once()
     watcher.check_once()
 
-    # The manual clock stands still within a pass, so events of one pass share a time and
-    # their order in the log is arbitrary.
-    assert sorted((e.name, e.message) for e in notifier.sent) == [
+    assert [(e.name, e.message) for e in notifier.sent] == [
+        ("run_started", ""),
+        ("stage_provisioning", ""),
         ("stage_failed", "node lost: silent for 0:20:01, node running"),
         ("stage_pending", "restarting from the last checkpoint"),
-        ("stage_provisioning", ""),
         ("stage_provisioning", ""),
     ]

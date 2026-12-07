@@ -17,8 +17,16 @@ from distillery.core.api.backend import (
     Offer,
     ResourceRequirement,
 )
-from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventType, RunEvent
+from distillery.core.api.events import (
+    DEFAULT_NOTIFIED,
+    EVENT_NAMES,
+    EventName,
+    EventType,
+    RunEvent,
+    event_name,
+)
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
+from distillery.core.api.mesh import MESH_PROXY_ENV, mesh_proxy
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.secrets import (
@@ -43,6 +51,7 @@ from distillery.core.api.tracker import RunOutcome, StageRunInfo, TrackedStage, 
 __all__ = [
     "DEFAULT_NOTIFIED",
     "EVENT_NAMES",
+    "MESH_PROXY_ENV",
     "NAME_PATTERN",
     "SECRET_NAME_PATTERN",
     "SECRET_SCHEME",
@@ -52,6 +61,7 @@ __all__ = [
     "BackendCapabilities",
     "BackendError",
     "ETag",
+    "EventName",
     "EventType",
     "LaunchRejectedError",
     "NoCapacityError",
@@ -83,4 +93,6 @@ __all__ = [
     "StoreError",
     "TrackedStage",
     "Tracker",
+    "event_name",
+    "mesh_proxy",
 ]

@@ -10,23 +10,37 @@ from typing import Final
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from distillery.core.api import RunEvent, StageStatus
+from distillery.core.api import (
+    EventName,
+    EventType,
+    RunEvent,
+    StageStatus,
+    event_name,
+    mesh_proxy,
+)
 
 _HIGH: Final = 4
 _DEFAULT: Final = 3
 _LOW: Final = 2
 
 _URGENT: Final = frozenset(
-    {
-        "run_failed",
-        f"stage_{StageStatus.FAILED}",
-        f"stage_{StageStatus.STALLED}",
-        f"stage_{StageStatus.STOPPED_BUDGET}",
-        f"stage_{StageStatus.STOPPED_DEGRADED}",
-    }
+    event_name(of)
+    for of in (
+        EventType.RUN_FAILED,
+        StageStatus.FAILED,
+        StageStatus.STALLED,
+        StageStatus.STOPPED_BUDGET,
+        StageStatus.STOPPED_DEGRADED,
+    )
 )
 _NOTABLE: Final = frozenset(
-    {"run_succeeded", "run_stopped", "stage_shortened", f"stage_{StageStatus.PREEMPTED}"}
+    event_name(of)
+    for of in (
+        EventType.RUN_SUCCEEDED,
+        EventType.RUN_STOPPED,
+        EventType.STAGE_SHORTENED,
+        StageStatus.PREEMPTED,
+    )
 )
 
 
@@ -38,8 +52,6 @@ class NtfySettings(BaseModel):
     url: str = Field(min_length=1)
     """The ntfy server, such as ``https://ntfy.sh``."""
     topic: str = Field(min_length=1)
-    proxy_url: str | None = None
-    """An HTTP proxy for this notifier's requests only (ADR-0030)."""
     timeout_seconds: float = Field(default=10, gt=0)
 
 
@@ -47,7 +59,7 @@ class NtfyNotifier:
     def __init__(self, settings: NtfySettings, client: httpx.Client | None = None) -> None:
         self._topic = settings.topic
         self._client = client or httpx.Client(
-            base_url=settings.url, proxy=settings.proxy_url, timeout=settings.timeout_seconds
+            base_url=settings.url, proxy=mesh_proxy(), timeout=settings.timeout_seconds
         )
 
     def notify(self, event: RunEvent) -> None:
@@ -67,7 +79,7 @@ def message(topic: str, event: RunEvent) -> dict[str, object]:
     }
 
 
-def _priority(name: str) -> int:
+def _priority(name: EventName) -> int:
     if name in _URGENT:
         return _HIGH
     if name in _NOTABLE:

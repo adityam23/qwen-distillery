@@ -6,6 +6,7 @@ from pathlib import Path
 
 from distillery.core.config import ConfigError, UserConfig
 from distillery.core.service import RunService
+from distillery.core.stages import builtin_programs
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +31,11 @@ def from_config(path: Path | None) -> ServicesFactory:
     def build() -> Services:
         config = UserConfig.load(path)
         secrets = config.make_secrets()
-        runs = RunService(config.make_store(secrets), config.make_backend(secrets))
+        runs = RunService(
+            config.make_store(secrets),
+            config.make_backend(secrets),
+            programs=builtin_programs(),
+        )
         return Services(runs=runs, node_image=config.node.image)
 
     return build

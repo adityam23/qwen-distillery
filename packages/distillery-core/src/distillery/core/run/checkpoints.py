@@ -1,8 +1,9 @@
 """A stage's checkpoints in the store (ADR-0012).
 
-Each checkpoint is uploaded to ``runs/<run>/stages/<stage>/checkpoints/<step>/``, then
-``latest.json`` is pointed at it, then the previous checkpoint is deleted. A new attempt of the
-stage continues from ``latest.json``. Keeping the best checkpoint by eval score comes with eval.
+Each checkpoint is uploaded to its own prefix (``RunLayout.checkpoint``), then the stage's
+latest-checkpoint pointer is moved to it, then the previous checkpoint is deleted. A new attempt
+of the stage continues from the pointer. Keeping the best checkpoint by eval score comes with
+eval.
 """
 
 from io import BytesIO
@@ -14,6 +15,7 @@ from distillery.core.api._model import ApiModel
 from distillery.core.api.ids import RunId, StageName
 from distillery.core.api.store import ArtifactStore, ObjectNotFoundError
 from distillery.core.run.files import delete_tree, download_tree, upload_tree
+from distillery.core.run.layout import RunLayout
 
 
 class CheckpointPointer(ApiModel):
@@ -23,12 +25,13 @@ class CheckpointPointer(ApiModel):
 class Checkpoints:
     def __init__(self, store: ArtifactStore, run_id: RunId, stage: StageName) -> None:
         self._store = store
-        self._root = f"runs/{run_id}/stages/{stage}/checkpoints/"
+        self._layout = RunLayout(run_id)
+        self._stage = stage
 
     def latest(self) -> int | None:
         """The step of the latest checkpoint, or ``None`` if there is none."""
         try:
-            body, _ = self._store.get(f"{self._root}latest.json")
+            body, _ = self._store.get(self._layout.latest_checkpoint(self._stage))
         except ObjectNotFoundError:
             return None
         return CheckpointPointer.model_validate_json(body.read()).step
@@ -38,7 +41,10 @@ class Checkpoints:
         previous = self.latest()
         upload_tree(self._store, local, self._prefix(step))
         pointer = CheckpointPointer(step=step)
-        self._store.put(f"{self._root}latest.json", BytesIO(pointer.model_dump_json().encode()))
+        self._store.put(
+            self._layout.latest_checkpoint(self._stage),
+            BytesIO(pointer.model_dump_json().encode()),
+        )
         if previous is not None and previous != step:
             delete_tree(self._store, self._prefix(previous))
 
@@ -50,4 +56,4 @@ class Checkpoints:
         return step
 
     def _prefix(self, step: int) -> str:
-        return f"{self._root}{step:012d}/"
+        return self._layout.checkpoint(self._stage, step)

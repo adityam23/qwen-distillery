@@ -9,7 +9,6 @@ notifiers:
   - kind: ntfy
     url: https://ntfy.example.com   # the ntfy server
     topic: distillery
-    proxy_url: null                 # optional; an HTTP proxy for ntfy requests only
     timeout_seconds: 10             # optional
     events: all                     # optional; "all", or a list of event names
 ```

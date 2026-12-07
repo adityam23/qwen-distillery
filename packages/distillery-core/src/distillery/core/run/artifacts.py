@@ -1,7 +1,7 @@
 """Stage outputs and the cache index (ADR-0004).
 
-A stage's outputs are uploaded to ``artifacts/<stage_key>/files/``, then committed by writing
-``cache/<stage_key>.json`` with if-none-match. That manifest is the commit point: outputs
+A stage's outputs are uploaded to ``layout.artifact_files``, then committed by writing their
+manifest at ``layout.manifest`` with if-none-match. That manifest is the commit point: outputs
 without one are an unfinished upload, and a later stage with the same key reuses them.
 """
 
@@ -16,7 +16,10 @@ from distillery.core.api.ids import RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore, ObjectNotFoundError, PreconditionFailedError
 from distillery.core.clock import Clock, system_clock
+from distillery.core.run import layout
 from distillery.core.run.files import FileEntry, download_tree, upload_tree
+from distillery.core.run.plan import StageSpec
+from distillery.core.run.state import RunState
 
 
 class ArtifactManifest(ApiModel):
@@ -33,6 +36,10 @@ class ArtifactManifest(ApiModel):
     created_at: datetime
 
 
+class InputMissingError(Exception):
+    """A stage needs another stage's outputs, and they are not committed."""
+
+
 class ArtifactCache:
     def __init__(self, store: ArtifactStore, clock: Clock = system_clock) -> None:
         self._store = store
@@ -41,10 +48,24 @@ class ArtifactCache:
     def get(self, stage_key: StageKey) -> ArtifactManifest | None:
         """The committed outputs of ``stage_key``, or ``None`` on a cache miss."""
         try:
-            body, _ = self._store.get(_manifest_key(stage_key))
+            body, _ = self._store.get(layout.manifest(stage_key))
         except ObjectNotFoundError:
             return None
         return ArtifactManifest.model_validate_json(body.read())
+
+    def inputs(self, spec: StageSpec, state: RunState) -> dict[StageName, ArtifactManifest]:
+        """The committed outputs of each stage ``spec`` needs, in the order of its needs.
+
+        Raises ``InputMissingError`` if one is not committed.
+        """
+        inputs: dict[StageName, ArtifactManifest] = {}
+        for need in spec.needs:
+            key = state.stage(need).stage_key
+            manifest = self.get(key) if key is not None else None
+            if manifest is None:
+                raise InputMissingError(f"no committed output for input {need!r}")
+            inputs[need] = manifest
+        return inputs
 
     def commit(
         self,
@@ -61,7 +82,7 @@ class ArtifactCache:
         If another attempt committed the same key first, its manifest is returned: equal keys
         mean equal work, so either result is valid.
         """
-        files = upload_tree(self._store, local, _files_prefix(stage_key))
+        files = upload_tree(self._store, local, layout.artifact_files(stage_key))
         manifest = ArtifactManifest(
             stage_key=stage_key,
             kind=kind,
@@ -74,7 +95,7 @@ class ArtifactCache:
         )
         try:
             self._store.put(
-                _manifest_key(stage_key),
+                layout.manifest(stage_key),
                 BytesIO(manifest.model_dump_json(indent=2).encode()),
                 if_none_match=True,
             )
@@ -86,15 +107,7 @@ class ArtifactCache:
         return manifest
 
     def download(self, manifest: ArtifactManifest, local: Path) -> None:
-        download_tree(self._store, _files_prefix(manifest.stage_key), local)
-
-
-def _manifest_key(stage_key: StageKey) -> str:
-    return f"cache/{stage_key}.json"
-
-
-def _files_prefix(stage_key: StageKey) -> str:
-    return f"artifacts/{stage_key}/files/"
+        download_tree(self._store, layout.artifact_files(manifest.stage_key), local)
 
 
 def _content_hash(files: Iterable[FileEntry]) -> str:

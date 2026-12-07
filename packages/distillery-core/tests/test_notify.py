@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from collections.abc import Callable
 
 import pytest
 
@@ -6,30 +6,39 @@ from distillery.core.api import (
     DEFAULT_NOTIFIED,
     EVENT_NAMES,
     EventType,
-    RunEvent,
-    RunId,
-    StageName,
+    Notifier,
+    RunOutcome,
     StageStatus,
+    event_name,
 )
 from distillery.core.notify import EventRelay, FilteredNotifier
 from distillery.core.run import Plan, RunRepository
-from distillery.core.testing import InMemoryStore, RecordingNotifier
-
-T0 = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def _stage(status: StageStatus) -> RunEvent:
-    return RunEvent(
-        time=T0,
-        type=EventType.STAGE_STATUS_CHANGED,
-        run_id=RunId("r1"),
-        stage=StageName("first"),
-        status=status,
-    )
+from distillery.core.testing import (
+    FIRST,
+    InMemoryStore,
+    RecordingNotifier,
+    run_event,
+    stage_event,
+)
+from distillery.core.testing.contracts import NotifierContract
 
 
-def _run(event_type: EventType) -> RunEvent:
-    return RunEvent(time=T0, type=event_type, run_id=RunId("r1"))
+class TestRecordingNotifier(NotifierContract):
+    @pytest.fixture
+    def recording(self) -> RecordingNotifier:
+        return RecordingNotifier()
+
+    @pytest.fixture
+    def notifier(self, recording: RecordingNotifier) -> Notifier:
+        return recording
+
+    @pytest.fixture
+    def delivered(self, recording: RecordingNotifier) -> Callable[[], int]:
+        return lambda: len(recording.sent)
+
+    @pytest.fixture
+    def unreachable(self) -> Notifier:
+        return RecordingNotifier(failing=True)
 
 
 @pytest.fixture
@@ -40,10 +49,12 @@ def repo(plan: Plan) -> RunRepository:
 
 
 def test_event_names_are_the_type_or_the_stage_status() -> None:
-    assert _run(EventType.RUN_FAILED).name == "run_failed"
-    assert _stage(StageStatus.STALLED).name == "stage_stalled"
-    assert _stage(StageStatus.STOPPED_BUDGET).name == "stage_stopped:budget"
+    assert run_event(EventType.RUN_FAILED).name == "run_failed"
+    assert stage_event(StageStatus.STALLED).name == "stage_stalled"
+    assert stage_event(StageStatus.STOPPED_BUDGET).name == "stage_stopped:budget"
     assert DEFAULT_NOTIFIED <= EVENT_NAMES
+    with pytest.raises(ValueError, match="named by its status"):
+        event_name(EventType.STAGE_STATUS_CHANGED)
     assert "stage_status_changed" not in EVENT_NAMES
 
 
@@ -52,19 +63,18 @@ def test_each_event_is_sent_once_to_the_notifiers_that_want_it(repo: RunReposito
     relay = EventRelay(
         [
             FilteredNotifier("all", everything, None),
-            FilteredNotifier("failures", failures, frozenset({"run_failed"})),
+            FilteredNotifier("failures", failures, frozenset({event_name(EventType.RUN_FAILED)})),
         ]
     )
-    repo.events.append(_run(EventType.RUN_STARTED))
-    repo.events.append(_stage(StageStatus.RUNNING))
+    repo.update(lambda s: s.stall(FIRST, reason="no offer"))
     relay.relay(repo)
-    repo.events.append(_run(EventType.RUN_FAILED))
+    repo.update(lambda s: s.settle(RunOutcome.FAILED))
     relay.relay(repo)
     relay.relay(repo)
 
-    assert [e.name for e in everything.sent] == ["run_started", "stage_running", "run_failed"]
+    assert [e.name for e in everything.sent] == ["run_started", "stage_stalled", "run_failed"]
     assert [e.name for e in failures.sent] == ["run_failed"]
-    assert repo.notified() == frozenset(repo.events.list_keys())
+    assert repo.notified() == 3
 
 
 def test_a_failing_notifier_is_logged_and_does_not_hold_up_the_others(
@@ -77,7 +87,6 @@ def test_a_failing_notifier_is_logged_and_does_not_hold_up_the_others(
             FilteredNotifier("up", working, None),
         ]
     )
-    repo.events.append(_run(EventType.RUN_STARTED))
     relay.relay(repo)
     relay.relay(repo)
 
@@ -86,6 +95,5 @@ def test_a_failing_notifier_is_logged_and_does_not_hold_up_the_others(
 
 
 def test_without_notifiers_nothing_is_recorded(repo: RunRepository) -> None:
-    repo.events.append(_run(EventType.RUN_STARTED))
     EventRelay([]).relay(repo)
-    assert repo.notified() == frozenset()
+    assert repo.notified() == 0

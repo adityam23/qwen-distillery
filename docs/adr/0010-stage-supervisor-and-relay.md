@@ -46,7 +46,7 @@ Responsibilities:
 When an attempt reaches `relaying`:
 
 1. Read `plan.json` and `state.json`. Find successor stages whose inputs are all `succeeded`.
-2. For each successor, check the cache (`cache/<stage_key>`). On a hit, mark it `succeeded` from the cache and continue down the graph.
+2. For each successor, check the cache (`cache/<stage_key>.json`). On a hit, mark it `succeeded` from the cache and continue down the graph.
 3. If the successor shares this node's placement group, start its supervisor in-process on this node. Done.
 4. Otherwise, write the successor's status to `provisioning` with a new attempt id by conditional write. If the write fails, another actor already owns it; stop.
 5. Request a fresh offer from the Backend for the successor's placement (live price and stock), check it against the budget allocation, and provision with a node launch that carries only the bootstrap run identity.

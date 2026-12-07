@@ -22,9 +22,11 @@ A run is made of steps with very different needs: teacher generation is API-boun
 
 ### Stage keys and caching
 
-`stage_key = sha256(kind, canonical(params), sorted(input artifact hashes), stage implementation version, image digest)`.
+`stage_key = sha256(kind, canonical(params), sorted(input artifact hashes), stage implementation version)`.
 
-Before provisioning a stage, the runner or relay looks up `cache/<stage_key>` in the ArtifactStore. A hit skips the stage and reuses its outputs. Cache entries are write-once; concurrent writers are prevented by conditional writes (ADR-0020). This is what makes generated datasets reusable across runs, and the calculator prices cached stages at zero.
+The stage implementation version is the version of the stage's runtime: the stage program declares it and changes it whenever its results could change, including when the engine or libraries it runs change. The node image digest is not part of the key. The image also carries the store, backend and tracker plugins, so keying on it would throw away every cached output whenever any plugin is upgraded. The run's plan still records the image, so a replay uses the same one.
+
+Before provisioning a stage, the runner or relay looks up the manifest `cache/<stage_key>.json` in the ArtifactStore. A hit skips the stage and reuses its outputs, which live under `artifacts/<stage_key>/files/`. Cache entries are write-once; concurrent writers are prevented by conditional writes (ADR-0020). This is what makes generated datasets reusable across runs, and the calculator prices cached stages at zero.
 
 Parameters that should not invalidate the cache (e.g. logging verbosity) are marked as non-semantic in the stage's parameter model and excluded from the key.
 
@@ -35,7 +37,12 @@ The **ArtifactStore is the authoritative store of run state**; MLflow mirrors it
 - `plan.json`: the confirmed plan, including the stage graph.
 - `state.json`: per-stage status, attempt ids, node handles, the `stop_requested` flag. Updated only by conditional write (compare-and-swap on the object ETag), so two nodes cannot both claim a stage.
 - `ledger/`: append-only cost entries (ADR-0011).
-- `events/`: append-only lifecycle events (used for notifications and `distillery logs`).
+- `events/<n>.json`: the run's lifecycle events, numbered in the order they happened (used for notifications and `distillery logs`). They are a projection of `state.json`: each write of the state derives its events from the change it makes, records them in the state, then writes them create-only. Every writer first writes the events of the state it replaces, so a crash between the two writes loses no event.
+- `notified.json`: how many events the watcher has sent to the notifiers, so the relay reads only the new ones.
+- `leases/<stage>/<attempt_id>`: the heartbeat lease of one attempt, judged by the object's last-modified time.
+- `stages/<stage>/checkpoints/`: one folder per checkpoint step, plus `latest.json` pointing at the newest.
+
+A marker `active/<run_id>` lists each run the watcher looks after. Every store key is built in one module, `distillery.core.run.layout`, so the layout changes only there.
 
 Stage statuses: `pending → provisioning → running → (checkpointing) → finalizing → succeeded`, with terminal alternatives `failed`, `stopped:budget`, `stopped:degraded`, `stopped:user`, and the non-terminal `preempted` and `stalled`, which are resumable.
 
