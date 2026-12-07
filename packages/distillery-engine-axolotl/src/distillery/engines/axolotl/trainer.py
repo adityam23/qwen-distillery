@@ -52,4 +52,4 @@ def train_with_axolotl(config_file: Path) -> None:
     installed = version("axolotl")
     if installed != AXOLOTL_VERSION:
         raise RuntimeError(f"the image has Axolotl {installed}; this stage needs {AXOLOTL_VERSION}")
-    do_train(load_cfg(config_file), TrainerCliArgs())
+    do_train(load_cfg(str(config_file)), TrainerCliArgs())
