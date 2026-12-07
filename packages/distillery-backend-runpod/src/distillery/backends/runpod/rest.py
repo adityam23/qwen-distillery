@@ -116,7 +116,7 @@ class PodHost(FrozenModel):
     min_vcpus_per_gpu: int
     min_ram_gb_per_gpu: int
     min_cuda_version: str | None = None
-    """The lowest CUDA version, as ``major.minor``, the host's driver must support."""
+    """The lowest CUDA UMD version, as ``major.minor``, the host must have."""
 
     def gpu_fields(self) -> dict[str, str | int]:
         """The floors as the catalog's query and the create body's ``gpu`` object name them."""

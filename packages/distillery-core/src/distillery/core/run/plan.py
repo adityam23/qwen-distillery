@@ -18,14 +18,14 @@ from distillery.core.api.stage import StageKind
 
 
 class NodeImage(ApiModel):
-    """An image stage nodes run, and the CUDA version its GPU code needs from the node's
-    driver."""
+    """An image stage nodes run, and the CUDA UMD version its GPU code needs of the node's
+    host."""
 
     image: str = Field(min_length=1)
     """The image, pinned by digest."""
     min_cuda_version: str | None = Field(default=None, pattern=CUDA_VERSION_PATTERN)
-    """The CUDA version, as ``major.minor``, the image was built for. Nodes whose driver supports
-    an older one cannot run it. ``None`` for an image that does not use the GPU."""
+    """The CUDA version, as ``major.minor``, the image was built for. A node whose host has an
+    older CUDA UMD version cannot run it. ``None`` for an image that does not use the GPU."""
 
 
 type NodeImageOf = Callable[[StageKind], NodeImage | None]
