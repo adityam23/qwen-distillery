@@ -16,7 +16,7 @@ from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.tracker import StageRunInfo
-from distillery.core.run.plan import StageGraph, StageSpec
+from distillery.core.run.plan import NodeImage, NodeImageOf, StageGraph, StageSpec
 
 FIRST: Final = StageName("first")
 SECOND: Final = StageName("second")
@@ -63,6 +63,21 @@ def noop_graph(
     )
 
 
+IMAGE: Final = "img@sha256:abc"
+"""The node image of sample plans and tracked runs."""
+
+
+def node_images(image: str = IMAGE, min_cuda_version: str | None = None) -> NodeImageOf:
+    """The same node image for every stage kind."""
+    node_image = NodeImage(image=image, min_cuda_version=min_cuda_version)
+    return lambda _kind: node_image
+
+
+def no_node_images(_kind: StageKind) -> NodeImage | None:
+    """A config that sets no node image for any stage kind."""
+    return None
+
+
 def stage_run_info(
     run_id: RunId = RUN_ID,
     stage: StageName = FIRST,
@@ -76,7 +91,7 @@ def stage_run_info(
         attempt_id=AttemptId(attempt),
         kind=StageKind.NOOP,
         stage_key=StageKey("k1"),
-        image="img@sha256:abc",
+        image=IMAGE,
         params=params or {},
     )
 

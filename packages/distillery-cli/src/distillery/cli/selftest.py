@@ -16,7 +16,7 @@ from distillery.core.api.ids import StageName
 from distillery.core.api.stage import StageStatus
 from distillery.core.run.plan import StageGraph
 from distillery.core.service import RunService, RunView
-from distillery.core.testing.samples import FIRST, gpu_offer, noop_graph
+from distillery.core.testing.samples import FIRST, gpu_offer, node_images, noop_graph
 from distillery.core.testing.site import InProcessSite
 from distillery.core.watch import WatcherSettings
 
@@ -67,7 +67,7 @@ def _drive(
     on_change: Callable[[RunView], None],
     timeout: float,
 ) -> RunView:
-    plan = service.plan(selftest_graph(step_seconds=step_seconds), image=LOCAL_IMAGE)
+    plan = service.plan(selftest_graph(step_seconds=step_seconds), images=node_images(LOCAL_IMAGE))
     service.start(plan)
     deadline = time.monotonic() + timeout
     pending_loss = lose_node

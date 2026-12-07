@@ -4,22 +4,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from distillery.core.config import ConfigError, UserConfig
+from distillery.core.config import UserConfig
+from distillery.core.plugins import load_programs
+from distillery.core.run.plan import NodeImageOf
 from distillery.core.service import RunService
-from distillery.core.stages import builtin_programs
 
 
 @dataclass(frozen=True, slots=True)
 class Services:
     runs: RunService
-    node_image: str | None
+    images: NodeImageOf
+    """The node image of each stage kind, from the config's ``node`` section."""
     poll_interval: float = 5
     """Seconds between reads of a run's state while waiting for it."""
-
-    def image(self) -> str:
-        if self.node_image is None:
-            raise ConfigError("set node.image in the config to the stage image, pinned by digest")
-        return self.node_image
 
 
 type ServicesFactory = Callable[[], Services]
@@ -34,8 +31,8 @@ def from_config(path: Path | None) -> ServicesFactory:
         runs = RunService(
             config.make_store(secrets),
             config.make_backend(secrets),
-            programs=builtin_programs(),
+            programs=load_programs(),
         )
-        return Services(runs=runs, node_image=config.node.image)
+        return Services(runs=runs, images=config.node.image_for)
 
     return build

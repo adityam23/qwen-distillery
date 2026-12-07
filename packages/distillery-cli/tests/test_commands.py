@@ -16,6 +16,8 @@ from distillery.core.testing import (
     FakeBackend,
     InProcessSite,
     gpu_offer,
+    no_node_images,
+    node_images,
     node_launch,
 )
 from distillery.core.watch import RunWatcher
@@ -49,7 +51,7 @@ def test_plan_prints_prices_and_total(invoke: Invoke, run_file: Path) -> None:
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     assert lines[0].startswith("run ")
-    assert lines[0].endswith("image img@sha256:1")
+    assert lines[0].endswith("image img@sha256:1 for first, second")
     assert lines[1].split() == [
         "stage",
         "node",
@@ -77,10 +79,10 @@ def test_plan_prints_prices_and_total(invoke: Invoke, run_file: Path) -> None:
 
 def test_plan_needs_a_node_image(services: Services, run_file: Path) -> None:
     result = CliRunner().invoke(
-        app, ["plan", str(run_file)], obj=lambda: replace(services, node_image=None)
+        app, ["plan", str(run_file)], obj=lambda: replace(services, images=no_node_images)
     )
     assert result.exit_code == 1
-    assert "set node.image" in result.output
+    assert "set node.image or node.images.noop" in result.output
 
 
 def test_missing_config_is_reported(tmp_path: Path, run_file: Path) -> None:
@@ -155,7 +157,7 @@ def test_selftest_runs_through_the_watcher(tmp_path: Path) -> None:
     site.backend.add_offer(gpu_offer(price="0.20"), stock=2)
     services = Services(
         runs=RunService(site.store, site.backend, programs=site.programs),
-        node_image="img",
+        images=node_images(),
         poll_interval=0.01,
     )
     with _watching(site.watcher):

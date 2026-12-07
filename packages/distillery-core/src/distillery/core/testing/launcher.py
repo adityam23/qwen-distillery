@@ -9,8 +9,8 @@ from pathlib import Path
 
 from distillery.core.api.backend import NodeHandle, NodeLaunch
 from distillery.core.api.clock import Clock, system_clock
+from distillery.core.api.program import StagePrograms
 from distillery.core.api.stage import StageStatus
-from distillery.core.stages.program import StagePrograms
 from distillery.core.supervisor import SupervisorSettings, run_node
 
 

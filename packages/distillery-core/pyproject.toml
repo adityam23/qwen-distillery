@@ -23,6 +23,9 @@ packages = ["src/distillery"]
 [project.scripts]
 distillery-supervisor = "distillery.core.supervisor:main"
 
+[project.entry-points."distillery.stages"]
+noop = "distillery.core.stages.noop:PROGRAM"
+
 # In-process stand-ins that name objects of the running process (distillery.core.testing.plugins).
 [project.entry-points."distillery.stores"]
 memory = "distillery.core.testing.plugins:MEMORY_STORE"

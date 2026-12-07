@@ -19,9 +19,11 @@ from distillery.core.api import (
     StageName,
     StageStatus,
 )
+from distillery.core.api.program import StagePrograms
 from distillery.core.config import store_from_env
 from distillery.core.node import STORE_ENV, supervisor_command
 from distillery.core.planner import make_plan
+from distillery.core.plugins import load_programs
 from distillery.core.run import (
     ArtifactCache,
     Attempt,
@@ -30,10 +32,10 @@ from distillery.core.run import (
     RunState,
     StaleAttemptError,
 )
-from distillery.core.stages import StagePrograms, builtin_programs
 from distillery.core.supervisor import Supervisor, SupervisorSettings, main
 from distillery.core.testing import (
     FIRST,
+    IMAGE,
     SECOND,
     T0,
     FakeBackend,
@@ -43,6 +45,7 @@ from distillery.core.testing import (
     gpu_offer,
     lose_attempt,
     node_environment,
+    node_images,
     node_tags,
     noop_graph,
 )
@@ -58,9 +61,9 @@ def _plan(**first_params: float) -> Plan:
     return make_plan(
         graph,
         run_id=RUN,
-        image="img",
+        images=node_images(),
         backend=backend,
-        programs=builtin_programs(),
+        programs=load_programs(),
         clock=ManualClock(T0),
     )
 
@@ -98,7 +101,7 @@ def _supervisor(
         store,
         node_tags(RUN, stage, attempt),
         tmp_path / attempt,
-        programs=programs or builtin_programs(),
+        programs=programs or load_programs(),
         settings=FAST,
         tracker=tracker,
     )
@@ -164,7 +167,7 @@ def test_the_stage_run_is_tracked_with_its_metrics_and_outcome(
     assert (stage.info.kind, stage.info.stage_key, stage.info.image) == (
         StageKind.NOOP,
         "k1",
-        "img",
+        IMAGE,
     )
     assert stage.info.params == {"steps": 3, "step_seconds": 0}
     assert [step for step, _ in stage.metrics] == [1, 2, 3]

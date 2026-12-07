@@ -30,6 +30,7 @@ from distillery.core.api.mesh import MESH_PROXY_ENV
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import Plugin, PluginGroup
 from distillery.core.api.secrets import SECRET_SCHEME, SecretError, SecretProvider, SecretRef
+from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import Tracker
 from distillery.core.node import (
@@ -42,7 +43,7 @@ from distillery.core.node import (
 )
 from distillery.core.notify import FilteredNotifier
 from distillery.core.plugins import UnknownPluginError, load_plugin
-from distillery.core.run.plan import StageGraph
+from distillery.core.run.plan import NodeImage, StageGraph
 from distillery.core.secrets import plaintext_secrets, resolve_secrets
 
 
@@ -83,7 +84,11 @@ class NodeSection(FrozenModel):
     """What stage nodes run and are given."""
 
     image: str | None = None
-    """The image stage nodes run, pinned by digest."""
+    """The image, pinned by digest, that nodes run for stage kinds ``images`` names none for. It
+    asks no CUDA UMD version of the node's host."""
+    images: dict[StageKind, NodeImage] = Field(default_factory=dict[StageKind, NodeImage])
+    """The image of each stage kind that needs its own, such as one built on an engine, with the
+    CUDA version it needs (ADR-0037)."""
     mesh: MeshSection | None = None
     """Set to have nodes join the tailnet, where every plugin on the node sends its requests
     through the node's tailnet proxy. Only backends whose nodes can join are allowed."""
@@ -95,6 +100,12 @@ class NodeSection(FrozenModel):
     env: dict[str, str] = Field(default_factory=dict[str, str])
     """Variables every node gets, such as the store credentials. Secret values must be
     ``secret://`` references; nodes get them resolved."""
+
+    def image_for(self, kind: StageKind) -> NodeImage | None:
+        """The image stages of ``kind`` run, or ``None`` if the config sets none."""
+        if kind in self.images:
+            return self.images[kind]
+        return None if self.image is None else NodeImage(image=self.image)
 
     @field_validator("store", "tracker")
     @classmethod

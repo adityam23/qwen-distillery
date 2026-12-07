@@ -5,9 +5,9 @@ from typer.testing import CliRunner, Result
 
 from distillery.cli.app import app
 from distillery.cli.wiring import Services
+from distillery.core.plugins import load_programs
 from distillery.core.service import RunService
-from distillery.core.stages import builtin_programs
-from distillery.core.testing import FakeBackend, InMemoryStore, gpu_offer
+from distillery.core.testing import FakeBackend, InMemoryStore, gpu_offer, node_images
 
 
 @pytest.fixture
@@ -25,8 +25,8 @@ def backend() -> FakeBackend:
 @pytest.fixture
 def services(store: InMemoryStore, backend: FakeBackend) -> Services:
     return Services(
-        runs=RunService(store, backend, programs=builtin_programs()),
-        node_image="img@sha256:1",
+        runs=RunService(store, backend, programs=load_programs()),
+        images=node_images("img@sha256:1"),
         poll_interval=0.01,
     )
 

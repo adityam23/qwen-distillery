@@ -15,6 +15,10 @@ class PluginGroup(StrEnum):
     SECRETS = "distillery.secrets"
     NOTIFIERS = "distillery.notifiers"
     TRACKERS = "distillery.trackers"
+    STAGES = "distillery.stages"
+    """Stage programs, each named after the stage kind it runs. Unlike the other groups, an
+    entry point here names a ``StageProgram``, not a ``Plugin``: a program has no config section
+    (ADR-0037)."""
 
 
 @dataclass(frozen=True, slots=True)

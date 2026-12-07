@@ -7,7 +7,7 @@ from pathlib import Path
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.node import NodeEnvironment
 from distillery.core.notify import FilteredNotifier
-from distillery.core.stages.program import builtin_programs
+from distillery.core.plugins import load_programs
 from distillery.core.supervisor import SupervisorSettings
 from distillery.core.testing.backend import FakeBackend
 from distillery.core.testing.launcher import InProcessLauncher
@@ -38,7 +38,7 @@ class InProcessSite:
         nodes_run: bool = True,
         environment: NodeEnvironment | None = None,
     ) -> None:
-        self.programs = builtin_programs()
+        self.programs = load_programs()
         self.store = InMemoryStore(clock)
         self.launcher = InProcessLauncher(
             workdir,

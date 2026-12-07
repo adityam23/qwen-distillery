@@ -2,7 +2,9 @@
 
 Runpod has retired spot pods, so every offer is an on-demand GPU pod on Community or Secure
 Cloud at its list price; the plan's price cap bounds what a run spends. An offer's id is the
-``PodShape`` its pod is created with. Pod names carry the run, stage and attempt (``naming``).
+``PodShape`` its pod is created with, so the create asks for the same host floors, the CUDA
+version included, that the catalog was read with. Pod names carry the run, stage and attempt
+(``naming``).
 """
 
 import math
@@ -17,6 +19,7 @@ from distillery.backends.runpod.rest import (
     Availability,
     Cloud,
     GpuType,
+    PodHost,
     PodShape,
     PodSpec,
     PodStatus,
@@ -70,27 +73,24 @@ class RunpodBackend:
         count = requirement.gpu_count
         if count == 0:
             return []
-        vcpus = math.ceil(requirement.min_vcpus / count)
-        ram_gb = math.ceil(requirement.min_memory_gb / count)
-
-        def stock(cloud: Cloud) -> list[GpuType]:
-            return self._rest.gpu_types(cloud, count, vcpus, ram_gb)
-
-        with ThreadPoolExecutor(max_workers=len(_CLOUDS)) as pool:
-            catalogs = list(pool.map(stock, _CLOUDS))
+        hosts = [
+            PodHost(
+                cloud=cloud,
+                gpu_count=count,
+                min_vcpus_per_gpu=math.ceil(requirement.min_vcpus / count),
+                min_ram_gb_per_gpu=math.ceil(requirement.min_memory_gb / count),
+                min_cuda_version=requirement.min_cuda_version,
+            )
+            for cloud in _CLOUDS
+        ]
+        with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
+            catalogs = list(pool.map(self._rest.gpu_types, hosts))
         ranked: list[tuple[Offer, Availability]] = []
-        for cloud, catalog in zip(_CLOUDS, catalogs, strict=True):
+        for host, catalog in zip(hosts, catalogs, strict=True):
             for gpu in catalog:
-                if not (gpu.deployable(cloud, count) and _fits(gpu, requirement)):
+                if not (gpu.deployable(host.cloud, count) and _fits(gpu, requirement)):
                     continue
-                shape = PodShape(
-                    cloud=cloud,
-                    gpu_type=gpu.id,
-                    gpu_count=count,
-                    min_vcpus_per_gpu=vcpus,
-                    min_ram_gb_per_gpu=ram_gb,
-                    disk_gb=requirement.disk_gb,
-                )
+                shape = PodShape(host=host, gpu_type=gpu.id, disk_gb=requirement.disk_gb)
                 ranked.append((_offer(shape, gpu), gpu.availability))
         ranked.sort(key=lambda r: (r[0].price_per_hour, -r[1].rank))
         return [offer for offer, _ in ranked]
@@ -150,9 +150,9 @@ def _offer(shape: PodShape, gpu: GpuType) -> Offer:
         backend=NAME,
         offer_id=shape.model_dump_json(),
         gpu_type=gpu.id,
-        gpu_count=shape.gpu_count,
+        gpu_count=shape.host.gpu_count,
         gpu_memory_gb=gpu.memory_gb,
-        price_per_hour=gpu.price.of(shape.cloud) * shape.gpu_count,
+        price_per_hour=gpu.price.of(shape.host.cloud) * shape.host.gpu_count,
         interruptible=False,
     )
 

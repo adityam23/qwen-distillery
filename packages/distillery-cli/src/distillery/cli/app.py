@@ -184,7 +184,7 @@ def _services(ctx: typer.Context) -> Services:
 
 
 def _plan(services: Services, graph: StageGraph) -> Plan:
-    return services.runs.plan(graph, image=services.image())
+    return services.runs.plan(graph, images=services.images)
 
 
 def _start(services: Services, plan: Plan, *, yes: bool) -> Plan:

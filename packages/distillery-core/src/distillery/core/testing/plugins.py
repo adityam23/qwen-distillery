@@ -16,8 +16,10 @@ from pydantic import BaseModel, SecretStr
 
 from distillery.core.api import FrozenModel
 from distillery.core.api.plugin import Plugin, PluginGroup
+from distillery.core.api.program import StageProgram
+from distillery.core.api.stage import StageKind
 from distillery.core.node import STORE_ENV, TRACKER_ENV, NodeEnvironment
-from distillery.core.plugins import load_plugin
+from distillery.core.plugins import load_plugin, load_programs
 from distillery.core.testing.store import InMemoryStore
 from distillery.core.testing.tracker import RecordingTracker
 
@@ -70,3 +72,8 @@ def check_entry_point[C: BaseModel, T](
     ``settings``, as the core loads it from a user config."""
     assert load_plugin(group, kind) is plugin
     plugin.build(settings)
+
+
+def check_stage_entry_point(kind: StageKind, program: StageProgram) -> None:
+    """Check that the installed stage program of ``kind`` is ``program``."""
+    assert load_programs()[kind] is program

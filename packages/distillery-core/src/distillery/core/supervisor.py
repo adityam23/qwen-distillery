@@ -30,22 +30,24 @@ from pydantic import ValidationError
 from distillery.core.api.backend import NodeTags
 from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.ids import AttemptId, RunId, StageName
-from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
-from distillery.core.api.store import ArtifactStore
-from distillery.core.api.tracker import StageRunInfo, Tracker
-from distillery.core.config import ConfigError, store_from_env, tracker_from_env
-from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, InputMissingError
-from distillery.core.run.checkpoints import Checkpoints
-from distillery.core.run.repository import RunRepository
-from distillery.core.run.state import RunState, StaleAttemptError
-from distillery.core.stages.program import StageProgram, StagePrograms, builtin_programs
-from distillery.core.stages.protocol import (
+from distillery.core.api.program import (
     CheckpointSaved,
     Command,
     CommandName,
     StageContext,
+    StageProgram,
+    StagePrograms,
     parse_message,
 )
+from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
+from distillery.core.api.store import ArtifactStore
+from distillery.core.api.tracker import StageRunInfo, Tracker
+from distillery.core.config import ConfigError, store_from_env, tracker_from_env
+from distillery.core.plugins import load_programs
+from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, InputMissingError
+from distillery.core.run.checkpoints import Checkpoints
+from distillery.core.run.repository import RunRepository
+from distillery.core.run.state import RunState, StaleAttemptError
 from distillery.core.tracking import StageTracking
 
 _log = logging.getLogger(__name__)
@@ -82,7 +84,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     try:
         status = asyncio.run(
-            run_node(tags, args.workdir / tags.attempt_id, os.environ, programs=builtin_programs())
+            run_node(tags, args.workdir / tags.attempt_id, os.environ, programs=load_programs())
         )
     except ConfigError as error:
         _log.error("%s", error)
@@ -202,7 +204,7 @@ class Supervisor:
                 attempt_id=self._tags.attempt_id,
                 kind=spec.kind,
                 stage_key=stage_key,
-                image=plan.image,
+                image=plan.placements[spec.name].image,
                 params=spec.params,
             ),
         )
