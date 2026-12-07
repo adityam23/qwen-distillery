@@ -8,7 +8,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0002](0002-product-scope.md) | Product scope | Accepted |
 | [0003](0003-system-architecture-and-package-layout.md) | System architecture and package layout | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md)) |
 | [0004](0004-run-and-stage-domain-model.md) | Run and stage domain model | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md) and [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
-| [0005](0005-plugin-interfaces.md) | Plugin interfaces | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
+| [0005](0005-plugin-interfaces.md) | Plugin interfaces | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md), [0041](0041-synchronous-sandbox-interface.md)) |
 | [0006](0006-configuration-system.md) | Configuration system | Accepted (amended by [0033](0033-user-config-and-node-secrets-in-m1.md)) |
 | [0007](0007-training-engines.md) | Training engines | Accepted (amended by [0030](0030-m1-spike-results.md) and [0038](0038-axolotl-train-sft-stage.md)) |
 | [0008](0008-compute-backends.md) | Compute backends | Accepted (SkyPilot-for-Runpod superseded by [0027](0027-runpod-backend.md); amended by [0031](0031-runpod-on-demand-pods.md)) |
@@ -18,7 +18,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted |
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted |
 | [0014](0014-data-pipeline-decontamination-and-licensing.md) | Data pipeline, decontamination and licensing | Accepted |
-| [0015](0015-sandbox.md) | Sandbox | Accepted (amended by [0029](0029-local-sandbox-isolation-on-runpod.md)) |
+| [0015](0015-sandbox.md) | Sandbox | Accepted (amended by [0029](0029-local-sandbox-isolation-on-runpod.md), [0041](0041-synchronous-sandbox-interface.md)) |
 | [0016](0016-coding-domain-pack.md) | Coding domain pack | Accepted (amended by [0040](0040-slice-1-student-and-data.md)) |
 | [0017](0017-evaluation.md) | Evaluation | Accepted |
 | [0018](0018-observability.md) | Observability | Accepted (amended by [0034](0034-tracking-and-notifications-in-m1.md)) |
@@ -44,3 +44,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted |
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
 | [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
+| [0041](0041-synchronous-sandbox-interface.md) | The sandbox interface is synchronous | Accepted |

@@ -1,6 +1,6 @@
 # ADR-0005: Plugin interfaces
 
-- **Status:** Accepted
+- **Status:** Accepted; the `SandboxPool` protocol amended by [ADR-0041](0041-synchronous-sandbox-interface.md)
 - **Date:** 2026-12-02
 
 ## Context
