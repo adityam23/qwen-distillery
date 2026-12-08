@@ -1,0 +1,112 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      # The repository uses SHA-256 object names, which actions/checkout cannot fetch
+      # (actions/checkout#1843), so the commit is fetched with plain git.
+      - &checkout
+        name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: astral-sh/setup-uv@v10.4.2
+      # The coding domain's tests convert statements with pandoc and compile validators with
+      # g++, which the runner already has.
+      - name: Install pandoc
+        run: |
+          uv run --no-project python tools/install_pandoc.py "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: make sync
+      - run: make check
+
+  # Pushes that change nothing an image holds do not rebuild the images.
+  changes:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.diff.outputs.images }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ -z "${BEFORE//0/}" ]; then
+            echo images=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --paginate --jq '.files[].filename')
+          if grep -qE '^(images/|packages/|tools/install_pandoc\.py$|pyproject\.toml$|uv\.lock$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            echo images=true >> "$GITHUB_OUTPUT"
+          else
+            echo images=false >> "$GITHUB_OUTPUT"
+          fi
+
+  images:
+    needs: [checks, changes]
+    if: needs.changes.outputs.images == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: node
+            image: distillery-node
+            setting: node.image
+          - target: engine-axolotl
+            image: distillery-engine-axolotl
+            setting: node.images.train_sft.image
+          - target: coding-builder
+            image: distillery-coding-builder
+            setting: node.images.collect.image, node.images.filter.image and node.images.publish.image
+    steps:
+      # The Axolotl base image alone is 9 GB compressed; the runner's preinstalled toolchains
+      # are removed to make room for it.
+      - name: Free disk space
+        if: matrix.target != 'node'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+      - *checkout
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: images/Dockerfile
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+      - name: Pin by digest
+        run: |
+          echo "Set ${{ matrix.setting }} in the user config to:" >> "$GITHUB_STEP_SUMMARY"
+          echo "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

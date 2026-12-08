@@ -5,19 +5,26 @@ Every test that needs an offer, a pipeline, an event, a stage's tracking labels 
 process's context builds it here, so a change to what a real backend offers is made once.
 """
 
+import io
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Final
+from typing import Final, TextIO
 
 from pydantic import JsonValue
 
 from distillery.core.api.backend import NodeLaunch, NodeTags, Offer, ResourceRequirement
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
-from distillery.core.api.program import CheckpointSaved, Progress, StageContext, parse_message
+from distillery.core.api.program import (
+    CheckpointSaved,
+    Progress,
+    StageChannel,
+    StageContext,
+    parse_message,
+)
 from distillery.core.api.sandbox import ExecLimits, ExecRequest
 from distillery.core.api.stage import StageKind, StageStatus
 from distillery.core.api.tracker import StageRunInfo
@@ -113,6 +120,17 @@ def stage_context(
         checkpoint_dir=directory / "ckpt",
         resume_from=resume_from,
     )
+
+
+class StoppingChannel(StageChannel):
+    """A stage process's channel whose supervisor asks it to checkpoint and exit at every turn,
+    for testing how a stage stops without racing the channel's reader."""
+
+    def __init__(self, stdout: TextIO) -> None:
+        super().__init__(io.StringIO(), stdout)
+
+    def stop_requested(self) -> bool:
+        return True
 
 
 def stage_messages(stdout: str) -> list[Progress | CheckpointSaved]:

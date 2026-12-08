@@ -1,6 +1,6 @@
 # ADR-0043: The eval set is built by a pipeline of stages on a CPU pod
 
-- **Status:** Accepted
+- **Status:** Accepted; the stages as built amended by [ADR-0049](0049-coding-eval-set-builder-as-built.md)
 - **Date:** 2026-12-07
 - **Amends:** ADR-0031 (CPU-only pods).
 

@@ -2,7 +2,7 @@
 
 qwen-distillery distils open-weight teacher models into Qwen students for specific domains (coding first), on a budget. It is an orchestration layer: it plans, budgets, launches, supervises, evaluates and exports training runs on top of existing engines (Axolotl, verl), on cheap or free compute (Runpod first), with full observability in MLflow.
 
-**Status:** pre-alpha. The design is recorded in [docs/adr/](docs/adr/README.md). Milestone M1, the core platform with no-op stages on Runpod, is done ([ADR-0035](docs/adr/0035-m1-as-delivered-and-roadmap.md)); M2, coding SFT end to end, is next.
+**Status:** pre-alpha. The design is recorded in [docs/adr/](docs/adr/README.md). The core platform runs pipelines on Runpod end to end, and LoRA supervised fine-tuning with Axolotl works as a stage. Building a post-release coding eval set and evaluating students on it are in progress ([ADR-0042](docs/adr/0042-post-release-coding-eval-set.md)).
 
 ## Development
 

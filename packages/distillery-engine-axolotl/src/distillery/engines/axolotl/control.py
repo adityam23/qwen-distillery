@@ -9,7 +9,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from distillery.core.api import CheckpointSaved, CommandName, Progress, StageChannel
+from distillery.core.api import CheckpointSaved, Progress, StageChannel
 
 
 class TrainingControl:
@@ -37,7 +37,7 @@ class TrainingControl:
     def step_ended(self) -> bool:
         """Whether the trainer should save a checkpoint and stop after the step that just
         ended, because the supervisor asked it to."""
-        if self._channel.command() is CommandName.CHECKPOINT_AND_EXIT:
+        if self._channel.stop_requested():
             self._stop_requested = True
         return self._stop_requested
 

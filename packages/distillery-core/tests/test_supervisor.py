@@ -516,4 +516,4 @@ def test_an_attempt_that_started_over_keeps_the_newer_stored_checkpoint(
     assert repo.state().stage(FIRST).checkpoint == StageCheckpoint(
         attempt_id=AttemptId("a0"), step=50
     )
-    assert "step 1 is no newer than it" in caplog.text
+    assert "is no newer than it" in caplog.text

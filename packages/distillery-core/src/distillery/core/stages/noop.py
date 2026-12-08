@@ -10,27 +10,23 @@ import json
 import sys
 import time
 from datetime import timedelta
-from pathlib import Path
 from typing import Annotated, Final, TextIO
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from distillery.core.api import FrozenModel
 from distillery.core.api.program import (
     EXIT_RESUMABLE,
     CheckpointSaved,
-    CommandName,
+    ModuleProgram,
     Progress,
     StageChannel,
     StageContext,
-    params_as,
-    python_module_command,
     read_context,
 )
 from distillery.core.api.stage import NonSemantic
 
 _STATE_FILE: Final = "state.json"
-_MODULE: Final = "distillery.core.stages.noop"
 
 
 class NoopParams(FrozenModel):
@@ -40,24 +36,12 @@ class NoopParams(FrozenModel):
     """How long each step takes. Lets a test or a selftest keep a node busy for a while."""
 
 
-class NoopProgram:
-    @property
-    def implementation_version(self) -> str:
-        return "1"
-
-    @property
-    def params_model(self) -> type[BaseModel]:
-        return NoopParams
-
-    def estimate_duration(self, params: BaseModel) -> timedelta:
-        noop = params_as(params, NoopParams)
-        return timedelta(seconds=noop.steps * noop.step_seconds)
-
-    def command(self, context_file: Path) -> list[str]:
-        return python_module_command(_MODULE, context_file)
-
-
-PROGRAM: Final = NoopProgram()
+PROGRAM: Final = ModuleProgram(
+    module="distillery.core.stages.noop",
+    implementation_version="1",
+    params_model=NoopParams,
+    estimate=lambda params: timedelta(seconds=params.steps * params.step_seconds),
+)
 """What the ``noop`` entry point names."""
 
 
@@ -78,7 +62,7 @@ def run(context: StageContext, stdin: TextIO, stdout: TextIO) -> int:
         time.sleep(params.step_seconds)
         step += 1
         channel.report(Progress(step=step, metrics={"loss": 1 / step}))
-        if channel.command() is CommandName.CHECKPOINT_AND_EXIT:
+        if channel.stop_requested():
             _checkpoint(channel, context, step)
             return EXIT_RESUMABLE
         if step % params.checkpoint_every == 0 and step < params.steps:

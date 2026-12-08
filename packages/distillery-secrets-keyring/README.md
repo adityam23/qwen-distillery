@@ -19,4 +19,4 @@ keyring set distillery RUNPOD_API_KEY
 
 On Linux the `keyring` library uses the Secret Service (GNOME Keyring, KWallet, oo7), so `secret-tool store --label=RUNPOD_API_KEY service distillery username RUNPOD_API_KEY` stores the same item.
 
-Nodes never read this provider. In M1 the watcher resolves the secrets a node needs with it and passes them in the node's environment; the Infisical run identity of ADR-0019 replaces that in M2 (ADR-0033).
+Nodes never read this provider. The watcher resolves the secrets a node needs with it and passes them in the node's environment (ADR-0033); the Infisical run identity of ADR-0019 is planned to replace that.

@@ -32,4 +32,5 @@ def fake_entry_points(
     def entry_points(group: str) -> EntryPoints:
         return EntryPoints(entry for entry in found if entry.group == group)
 
-    monkeypatch.setattr("distillery.core.plugins.entry_points", entry_points)
+    for module in ("distillery.core.plugins", "distillery.core.api.plugin"):
+        monkeypatch.setattr(f"{module}.entry_points", entry_points)

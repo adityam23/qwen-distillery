@@ -12,6 +12,7 @@ from distillery.core.api import (
     PluginGroup,
     StageKind,
 )
+from distillery.core.api.plugin import load_plugin
 from distillery.core.config import (
     ConfigError,
     NodeSection,
@@ -28,7 +29,6 @@ from distillery.core.node import (
     TRACKER_ENV,
     NodeEnvironment,
 )
-from distillery.core.plugins import load_plugin
 from distillery.core.run import NodeImage
 from distillery.core.testing import (
     FIRST,
