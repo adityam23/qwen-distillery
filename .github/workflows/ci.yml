@@ -77,7 +77,7 @@ jobs:
             setting: node.images.train_sft.image
           - target: coding-builder
             image: distillery-coding-builder
-            setting: node.images.collect.image, node.images.filter.image and node.images.publish.image
+            setting: node.images.collect.image, node.images.generate.image, node.images.filter.image and node.images.publish.image
     steps:
       # The Axolotl base image alone is 9 GB compressed; the runner's preinstalled toolchains
       # are removed to make room for it.

@@ -1,6 +1,6 @@
 # ADR-0052: Codeforces as a source of the coding eval set
 
-- **Status:** Accepted
+- **Status:** Accepted; the tests of a Codeforces candidate amended by [ADR-0054](0054-generate-stage.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0042 (Codeforces's licence, difficulty and fetching) and ADR-0049 (the kinds of source `collect` reads).
 
@@ -44,7 +44,7 @@ Codeforces's `robots.txt` does not allow crawled pages to train models. Each Cod
 
 ### Tests
 
-A Codeforces candidate holds its samples as tests and no references, and says its tests are `generated`. The tests that make it judgeable come from the `generate` stage of ADR-0042, which a later change adds. Until it does, `filter` keeps such a problem unchecked with only its samples, so a set meant for eval must not be built from a Codeforces source yet.
+A Codeforces candidate holds its samples as tests and no references, and says its tests are `generated`. The tests that make it judgeable come from what the `generate` stage of ADR-0054 has teachers write, which `filter` does not run yet. Until it does, `filter` keeps such a problem unchecked with only its samples, so a set meant for eval must not be built from a Codeforces source yet.
 
 ## Consequences
 

@@ -1,7 +1,9 @@
+import gzip
 import io
 import json
 from collections.abc import Mapping, Sequence
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -11,25 +13,42 @@ from pydantic import JsonValue, ValidationError
 from distillery.core.api import (
     EXIT_RESUMABLE,
     CheckpointSaved,
+    GenerationResult,
     Progress,
     StageChannel,
     StageKind,
     StageMessage,
     StageProgram,
+    TeacherCost,
+    TeacherError,
+    TeacherRejectedError,
 )
 from distillery.core.testing import (
+    REPLY_COST,
+    EchoTeacher,
     StoppingChannel,
     SubprocessPool,
     check_stage_entry_point,
     stage_context,
     stage_messages,
 )
+from distillery.core.testing.teacher import Reply
 from distillery.domains.coding.codeforces import REQUEST_SECONDS
+from distillery.domains.coding.generation import kit_prompt, solution_prompt
 from distillery.domains.coding.layout import SetFiles
-from distillery.domains.coding.records import Candidate, Exclusion, Problem, ValidatorJudge
-from distillery.domains.coding.stages import collect, input_set, publish
+from distillery.domains.coding.records import (
+    Candidate,
+    Exclusion,
+    Generation,
+    Language,
+    Problem,
+    Solution,
+    ValidatorJudge,
+)
+from distillery.domains.coding.stages import collect, generate, input_set, publish
 from distillery.domains.coding.stages import filter as filter_stage
 from distillery.domains.coding.stages.filter import FilterParams, Judged, decide
+from distillery.domains.coding.stages.generate import BUDGET_SPENT, OUTSIDE_SAMPLE
 from distillery.domains.coding.stages.publish import (
     Published,
     PublishParams,
@@ -38,17 +57,24 @@ from distillery.domains.coding.stages.publish import (
 )
 from distillery.domains.coding.testing import (
     CODEFORCES_ROBOTS,
+    GENERATOR,
+    INPUT_VALIDATOR,
     RELEASED_AFTER,
     SAMPLE,
     SOLUTION,
+    SOLUTIONS,
     TESTS,
+    VALIDATOR,
     WRONG_SOLUTION,
     CodeforcesProblem,
     Package,
     codeforces_site,
     contest_archive,
+    generated_candidate,
+    kit_answer,
     sample_candidate,
     sample_problem,
+    solution_answer,
     web_client,
 )
 
@@ -63,6 +89,7 @@ def _channel(stdout: io.StringIO, *, stopping: bool) -> StageChannel:
     ("kind", "program"),
     [
         (StageKind.COLLECT, collect.PROGRAM),
+        (StageKind.GENERATE, generate.PROGRAM),
         (StageKind.FILTER, filter_stage.PROGRAM),
         (StageKind.PUBLISH, publish.PROGRAM),
     ],
@@ -177,6 +204,219 @@ def test_each_source_is_a_different_one(source: dict[str, JsonValue]) -> None:
         collect.CollectParams.model_validate(
             {"sources": [source, source], "released_after": RELEASED_AFTER}
         )
+
+
+KIT_MODEL = "teacher/kit"
+SOLVERS = ("teacher/a", "teacher/b")
+
+
+def _generated(problem_id: str, **changes: Any) -> Candidate:
+    statement = f"# {problem_id}\n\nAdd two integers.\n"
+    return generated_candidate(problem_id, statement=statement, **changes)
+
+
+def _script(
+    candidate: Candidate,
+    kit: Reply | None = None,
+    solutions: Mapping[tuple[str, Language], Reply] | None = None,
+) -> dict[tuple[str, str], Reply]:
+    """What the teachers answer for ``candidate``: ``kit`` and ``solutions`` replace the
+    default answers, a unique-answer kit and a correct solution from each solver in each
+    language."""
+    replies: dict[tuple[str, str], Reply] = {
+        (KIT_MODEL, kit_prompt(candidate)): kit_answer() if kit is None else kit
+    }
+    for model in SOLVERS:
+        for language in Language:
+            answer = (solutions or {}).get((model, language), solution_answer(language))
+            replies[model, solution_prompt(candidate, language)] = answer
+    return replies
+
+
+def _generate_input(tmp_path: Path, candidates: Sequence[Candidate]) -> Path:
+    given = SetFiles(tmp_path / "collected")
+    given.write_problems(sorted(candidates, key=lambda candidate: candidate.id))
+    for candidate in candidates:
+        given.write_tests(candidate.id, [SAMPLE])
+    given.write_excluded([Exclusion(id="codeforces-2290-z", reason="interactive problem")])
+    return given.root
+
+
+def _generate(
+    tmp_path: Path,
+    given: Path,
+    teacher: EchoTeacher,
+    resume_from: Path | None = None,
+    *,
+    stopping: bool = False,
+    **params: JsonValue,
+) -> tuple[int, SetFiles, list[StageMessage]]:
+    stdout = io.StringIO()
+    defaults: dict[str, JsonValue] = {
+        "teacher": {"kind": "openai_compatible"},
+        "kit_model": KIT_MODEL,
+        "solvers": list(SOLVERS),
+        "budget_usd": "10",
+        "seed": 5,
+    }
+    context = stage_context(
+        tmp_path, {**defaults, **params}, inputs={"collect": given}, resume_from=resume_from
+    )
+    code = generate.run(context, _channel(stdout, stopping=stopping), teacher)
+    return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
+
+
+def _costs(messages: Sequence[StageMessage]) -> dict[str, Decimal]:
+    costs: dict[str, Decimal] = {}
+    for message in messages:
+        if isinstance(message, TeacherCost):
+            costs[message.source] = costs.get(message.source, Decimal()) + message.amount_usd
+    return costs
+
+
+def test_generates_what_makes_the_tests_of_problems_without_official_ones(
+    tmp_path: Path,
+) -> None:
+    cut_short = GenerationResult(
+        text="", reasoning="", truncated=True, input_tokens=1, output_tokens=9, cost=REPLY_COST
+    )
+    official = sample_candidate("icpc-fpc2026-addition")
+    unique = _generated("codeforces-2290-a")
+    any_answer = _generated("codeforces-2290-b")
+    no_kit = _generated("codeforces-2290-c")
+    unreadable = _generated("codeforces-2290-d")
+    few = _generated("codeforces-2290-e")
+    failing: dict[tuple[str, Language], Reply] = {
+        (SOLVERS[0], Language.PYTHON): cut_short,
+        (SOLVERS[0], Language.CPP): TeacherError("provider down"),
+        (SOLVERS[1], Language.CPP): "I cannot solve this.",
+    }
+    teacher = EchoTeacher(
+        {
+            **_script(unique),
+            **_script(any_answer, kit=kit_answer(any_answer=True)),
+            **_script(no_kit, kit=TeacherError("provider down")),
+            **_script(unreadable, kit="No idea."),
+            **_script(few, solutions=failing),
+        }
+    )
+    candidates = [official, unique, any_answer, no_kit, unreadable, few]
+    code, files, messages = _generate(tmp_path, _generate_input(tmp_path, candidates), teacher)
+    assert code == 0
+    kept = {candidate.id: candidate for candidate in files.read_problems(Candidate)}
+    assert kept[official.id] == official
+    generation = Generation(
+        generator=GENERATOR,
+        input_validator=INPUT_VALIDATOR,
+        solutions=tuple(
+            Solution(model=model, language=language, source=SOLUTIONS[language])
+            for model in SOLVERS
+            for language in Language
+        ),
+    )
+    assert kept[unique.id] == unique.model_copy(update={"generation": generation})
+    assert kept[any_answer.id].judge == ValidatorJudge(sources={"checker.cpp": VALIDATOR})
+    assert list(kept) == [unique.id, any_answer.id, official.id]
+    assert tuple(files.read_tests(unique.id)) == (SAMPLE,)
+    excluded = {exclusion.id: exclusion.reason for exclusion in files.read_excluded()}
+    assert excluded == {
+        "codeforces-2290-c": "no test kit: provider down",
+        "codeforces-2290-d": "test kit unreadable: no ANSWERS line",
+        "codeforces-2290-e": "fewer than 2 solutions written: "
+        "teacher/a python: cut short at max_tokens; teacher/a cpp: provider down; "
+        "teacher/b cpp: no cpp code block",
+        "codeforces-2290-z": "interactive problem",
+    }
+    assert len(teacher.requests) == 5 * 3 + 2
+    assert _costs(messages) == {
+        f"openai_compatible {KIT_MODEL}": 4 * REPLY_COST,
+        f"openai_compatible {SOLVERS[0]}": 5 * REPLY_COST,
+        f"openai_compatible {SOLVERS[1]}": 6 * REPLY_COST,
+    }
+
+
+def test_generates_for_a_balanced_sample_only(tmp_path: Path) -> None:
+    candidates = [
+        *(_generated(f"codeforces-2290-{n}") for n in "abc"),
+        *(_generated(f"codeforces-2291-{n}", difficulty="hard") for n in "abc"),
+    ]
+    teacher = EchoTeacher({key: reply for c in candidates for key, reply in _script(c).items()})
+    given = _generate_input(tmp_path, candidates)
+    code, files, _ = _generate(tmp_path, given, teacher, sample=2)
+    assert code == 0
+    kept = [candidate.difficulty for candidate in files.read_problems(Candidate)]
+    assert sorted(kept) == ["easy", "hard"]
+    reasons = [exclusion.reason for exclusion in files.read_excluded()]
+    assert reasons.count(OUTSIDE_SAMPLE) == 4
+
+
+def test_starts_no_completion_once_the_budget_is_spent(tmp_path: Path) -> None:
+    candidates = [_generated(f"codeforces-2290-{n}") for n in "ab"]
+    teacher = EchoTeacher({key: reply for c in candidates for key, reply in _script(c).items()})
+    given = _generate_input(tmp_path, candidates)
+    code, files, messages = _generate(
+        tmp_path, given, teacher, budget_usd=str(7 * REPLY_COST), concurrency=1
+    )
+    assert code == 0
+    assert len(teacher.requests) == 7
+    assert len(list(files.read_problems(Candidate))) == 1
+    assert [exclusion.reason for exclusion in files.read_excluded()] == [
+        BUDGET_SPENT,
+        "interactive problem",
+    ]
+    assert sum(_costs(messages).values()) == 7 * REPLY_COST
+
+
+def test_generate_resumes_from_the_completions_it_received(tmp_path: Path) -> None:
+    candidates = [_generated(f"codeforces-2290-{n}") for n in "ab"]
+    teacher = EchoTeacher({key: reply for c in candidates for key, reply in _script(c).items()})
+    given = _generate_input(tmp_path, candidates)
+    code, _, messages = _generate(tmp_path / "first", given, teacher, stopping=True, concurrency=1)
+    assert code == EXIT_RESUMABLE
+    assert messages[0] == Progress(step=1)
+    assert messages[1] == TeacherCost(
+        amount_usd=REPLY_COST, source=f"openai_compatible {KIT_MODEL}"
+    )
+    saved = messages[-1]
+    assert isinstance(saved, CheckpointSaved)
+    assert saved.step == 1
+    [completions] = saved.path.iterdir()
+    assert b"Thinking" not in gzip.decompress(completions.read_bytes())
+    code, files, messages = _generate(
+        tmp_path / "second", given, teacher, resume_from=saved.path, checkpoint_every=4
+    )
+    assert code == 0
+    assert len(teacher.requests) == 10
+    assert len(list(files.read_problems(Candidate))) == 2
+    assert [m.step for m in messages if isinstance(m, CheckpointSaved)] == [4, 8]
+    assert sum(_costs(messages).values()) == 9 * REPLY_COST
+
+
+def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
+    tmp_path: Path,
+) -> None:
+    candidates = [_generated(f"codeforces-2290-{n}") for n in "ab"]
+    rejected = TeacherRejectedError("credit spent")
+    teacher = EchoTeacher({**_script(candidates[0]), **_script(candidates[1], kit=rejected)})
+    stdout = io.StringIO()
+    given = _generate_input(tmp_path, candidates)
+    context = stage_context(
+        tmp_path,
+        {
+            "teacher": {"kind": "openai_compatible"},
+            "kit_model": KIT_MODEL,
+            "solvers": list(SOLVERS),
+            "budget_usd": "10",
+            "seed": 5,
+            "concurrency": 1,
+        },
+        inputs={"collect": given},
+    )
+    with pytest.raises(TeacherRejectedError, match="credit spent"):
+        generate.run(context, _channel(stdout, stopping=False), teacher)
+    saved = stage_messages(stdout.getvalue())[-1]
+    assert isinstance(saved, CheckpointSaved)
+    assert saved.step == 5
 
 
 def _judged(problem_id: str, seconds: float, passed: bool = True, number: int = 0) -> Judged:

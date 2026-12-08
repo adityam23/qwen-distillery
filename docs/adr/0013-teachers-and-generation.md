@@ -1,6 +1,6 @@
 # ADR-0013: Teachers and generation
 
-- **Status:** Accepted
+- **Status:** Accepted; how the `generate` stage persists its completions amended by [ADR-0054](0054-generate-stage.md)
 - **Date:** 2026-12-02
 
 ## Context

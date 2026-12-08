@@ -1,23 +1,38 @@
-"""The stages that build the coding eval set: ``collect``, ``filter`` and ``publish`` (ADR-0043,
-ADR-0049), and what they share.
+"""The stages that build the coding eval set: ``collect``, ``generate``, ``filter`` and
+``publish`` (ADR-0043, ADR-0049, ADR-0054), and what they share.
 
 ``collect`` reads the sources; the others read the set their one input holds. Each writes its
 own set in its output directory, in the layout of ``distillery.domains.coding.layout``.
-``filter`` checkpoints what it has judged when asked to stop; ``collect`` and ``publish`` start
-over.
+``generate`` and ``filter`` checkpoint the work they have done, as ``Done`` records, and do
+only the rest when they resume; ``collect`` and ``publish`` start over.
 """
 
+import os
+import random
+import shutil
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
-from typing import Annotated, Final
+from itertools import chain, zip_longest
+from pathlib import Path
+from typing import Annotated, Final, cast
 
 from pydantic import Field
 
-from distillery.core.api import FrozenModel, ModuleProgram, StageContext
+from distillery.core.api import (
+    CheckpointSaved,
+    EnvironmentSecrets,
+    FrozenModel,
+    ModuleProgram,
+    PluginGroup,
+    PluginSection,
+    StageContext,
+    build_plugin,
+)
 from distillery.core.api.program import StageChannel, read_context
 from distillery.core.api.stage import NonSemantic
-from distillery.domains.coding.layout import SetFiles
+from distillery.domains.coding.layout import SetFiles, read_records, write_records
+from distillery.domains.coding.records import Exclusion, ProblemBase
 
 
 class BuilderParams(FrozenModel):
@@ -29,8 +44,10 @@ class BuilderParams(FrozenModel):
     """How long the stage is expected to run, for planning its cost."""
 
 
-IMPLEMENTATION_VERSION: Final = "1"
+IMPLEMENTATION_VERSION: Final = "2"
 """The revision of the builder stages; changes whenever a stage's output could change."""
+
+_DONE_FILE: Final = "done.jsonl.gz"
 
 
 def builder_program[P: BuilderParams](module: str, params_model: type[P]) -> ModuleProgram[P]:
@@ -48,6 +65,66 @@ def input_set(context: StageContext) -> SetFiles:
     if len(context.inputs) != 1:
         raise ValueError(f"expected one input stage, got {sorted(context.inputs)}")
     return SetFiles(next(iter(context.inputs.values())))
+
+
+def node_plugin[T](
+    protocol: type[T],  # noqa: ARG001
+    group: PluginGroup,
+    section: PluginSection,
+) -> T:
+    """The plugin ``section`` names, built with secrets from the node's environment
+    (ADR-0051), as the ``protocol`` it implements in ``group``."""
+    return cast(T, build_plugin(group, section, EnvironmentSecrets(os.environ)))
+
+
+class Done(FrozenModel):
+    """A piece of work a stage checkpoints, such as a judged reference: ``id`` is unique among
+    the stage's work."""
+
+    id: str
+
+
+def resumed[D: Done](context: StageContext, model: type[D]) -> dict[str, D]:
+    """The work done before the checkpoint the stage resumes from, by id."""
+    if context.resume_from is None:
+        return {}
+    return {done.id: done for done in read_records(context.resume_from / _DONE_FILE, model)}
+
+
+def checkpoint(context: StageContext, channel: StageChannel, done: Mapping[str, Done]) -> None:
+    """Save the work done in a checkpoint, whose step is how much there is, and report it."""
+    directory = context.checkpoint_dir / f"{len(done):012d}"
+    write_records(directory / _DONE_FILE, [done[key] for key in sorted(done)])
+    channel.report(CheckpointSaved(step=len(done), path=directory))
+
+
+def balanced_order(problems: Iterable[ProblemBase], seed: int) -> list[str]:
+    """The ids of ``problems``, taken in turn from each source and difficulty, each in a seeded
+    order, so that any prefix is as balanced as it can be."""
+    shuffle = random.Random(seed)
+    strata: dict[tuple[str, str], list[str]] = {}
+    for problem in sorted(problems, key=lambda problem: problem.id):
+        strata.setdefault((problem.source, problem.difficulty), []).append(problem.id)
+    for ids in strata.values():
+        shuffle.shuffle(ids)
+    turns = zip_longest(*(strata[key] for key in sorted(strata)))
+    return [problem for problem in chain.from_iterable(turns) if problem is not None]
+
+
+def write_set(
+    given: SetFiles,
+    output_dir: Path,
+    problems: Sequence[ProblemBase],
+    excluded: Iterable[Exclusion],
+) -> None:
+    """Write ``problems``, in id order, with their tests from ``given``, and the problems
+    ``given`` excluded together with ``excluded``."""
+    output = SetFiles(output_dir)
+    output.write_problems(problems)
+    for problem in problems:
+        output.tests_file(problem.id).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(given.tests_file(problem.id), output.tests_file(problem.id))
+    output.write_excluded(sorted([*given.read_excluded(), *excluded], key=lambda e: e.id))
 
 
 type Run = Callable[[StageContext, StageChannel], int]

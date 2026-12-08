@@ -8,12 +8,10 @@ problems, so it is balanced the same way. The stage's output holds the set as up
 token comes from ``HF_TOKEN`` in the environment.
 """
 
-import random
 import shutil
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
-from itertools import chain, zip_longest
 from pathlib import Path
 from typing import Final, Self
 
@@ -24,6 +22,7 @@ from distillery.domains.coding.layout import SetFiles, Subsets
 from distillery.domains.coding.records import Exclusion, Problem
 from distillery.domains.coding.stages import (
     BuilderParams,
+    balanced_order,
     builder_program,
     input_set,
     main,
@@ -98,15 +97,7 @@ def choose_subsets(
 ) -> Subsets:
     """The fixed subset, taken in turn from each source and difficulty in a seeded order, and
     the intermediate subset, its first problems."""
-    shuffle = random.Random(seed)
-    strata: dict[tuple[str, str], list[str]] = {}
-    for problem in sorted(problems, key=lambda problem: problem.id):
-        strata.setdefault((problem.source, problem.difficulty), []).append(problem.id)
-    for ids in strata.values():
-        shuffle.shuffle(ids)
-    turns = zip_longest(*(strata[key] for key in sorted(strata)))
-    order = [problem for problem in chain.from_iterable(turns) if problem is not None]
-    chosen = tuple(order[:fixed])
+    chosen = tuple(balanced_order(problems, seed)[:fixed])
     return Subsets(seed=seed, fixed=chosen, intermediate=chosen[:intermediate])
 
 

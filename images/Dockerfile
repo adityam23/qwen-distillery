@@ -53,7 +53,8 @@ RUN install-packages $NODE_PLUGINS
 
 FROM packages AS coding-builder-build
 ARG NODE_PLUGINS
-RUN install-packages $NODE_PLUGINS --package distillery-sandbox --package distillery-domain-coding
+RUN install-packages $NODE_PLUGINS --package distillery-sandbox --package distillery-domain-coding \
+    --package distillery-teacher-openai
 
 # What the images without a GPU stack share; each adds its environment in /opt/distillery.
 FROM docker.io/library/python:3.12-slim-bookworm AS node-base
@@ -72,8 +73,9 @@ FROM docker.io/library/python:3.12-slim-bookworm AS pandoc
 RUN --mount=type=bind,source=tools/install_pandoc.py,target=/tmp/install_pandoc.py \
     python /tmp/install_pandoc.py /out
 
-# The coding eval set builder image, for collect, filter and publish (ADR-0049): pandoc to
-# convert statements, git to fetch sources, g++ to compile output validators in the sandbox.
+# The coding eval set builder image, for collect, generate, filter and publish (ADR-0049,
+# ADR-0054): pandoc to convert statements, git to fetch sources, g++ to compile output
+# validators in the sandbox, and the openai_compatible teacher that generate asks.
 FROM node-base AS coding-builder
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates g++ git \
