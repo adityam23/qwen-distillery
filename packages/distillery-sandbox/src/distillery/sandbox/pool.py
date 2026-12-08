@@ -7,8 +7,9 @@ import queue
 import signal
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -70,9 +71,7 @@ class LocalSandbox:
         self._capabilities = SandboxCapabilities(
             isolation=Isolation.REDUCED, concurrency=concurrency
         )
-        self._uids: queue.SimpleQueue[int] = queue.SimpleQueue()
-        for slot in range(concurrency):
-            self._uids.put(FIRST_UID + slot)
+        self._slots = Slots(FIRST_UID + slot for slot in range(concurrency))
 
     @property
     def capabilities(self) -> SandboxCapabilities:
@@ -82,15 +81,56 @@ class LocalSandbox:
         return run_concurrently(requests, self._capabilities.concurrency, self._execute)
 
     def _execute(self, request: ExecRequest) -> ExecResult:
-        uid = self._uids.get()
+        uid = self._slots.take()
         launcher = (sys.executable, "-I", jail.__file__, str(uid), request.limits.model_dump_json())
         with tempfile.TemporaryDirectory(prefix="sandbox-") as scratch:
             try:
-                result = execute(request, Path(scratch), launcher)
+                return execute(request, Path(scratch), launcher)
             finally:
-                _clear(uid)
-        self._uids.put(uid)
-        return result
+                self._free(uid)
+
+    def _free(self, uid: int) -> None:
+        """Give the slot of ``uid`` back once its processes are gone, or retire it."""
+        try:
+            _clear(uid)
+        except SandboxUnavailableError:
+            self._slots.retire()
+            raise
+        self._slots.give_back(uid)
+
+
+class Slots:
+    """The users of the pool's execution slots, each lent to one execution at a time.
+
+    A slot whose processes could not be ended is retired for good. Once every slot is retired,
+    taking one raises ``SandboxUnavailableError`` instead of waiting for a slot that never
+    comes back."""
+
+    def __init__(self, uids: Iterable[int]) -> None:
+        self._free: queue.SimpleQueue[int | None] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._live = 0
+        for uid in uids:
+            self._free.put(uid)
+            self._live += 1
+
+    def take(self) -> int:
+        """A free slot's user, waiting for one if all are lent."""
+        uid = self._free.get()
+        if uid is None:
+            self._free.put(None)
+            raise SandboxUnavailableError("every execution slot was retired")
+        return uid
+
+    def give_back(self, uid: int) -> None:
+        self._free.put(uid)
+
+    def retire(self) -> None:
+        """Retire a lent slot. The last one to go wakes every execution waiting for a slot."""
+        with self._lock:
+            self._live -= 1
+            if self._live == 0:
+                self._free.put(None)
 
 
 def _clear(uid: int) -> None:

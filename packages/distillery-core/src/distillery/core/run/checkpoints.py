@@ -30,23 +30,25 @@ class Checkpoints:
         """The stage's latest checkpoint, or ``None`` if it has none."""
         return self._repo.state().stage(self._stage).checkpoint
 
-    def save(self, attempt_id: AttemptId, step: int, local: Path) -> None:
-        """Upload the checkpoint in ``local`` and make it the stage's latest.
+    def save(self, attempt_id: AttemptId, step: int, local: Path) -> bool:
+        """Upload the checkpoint in ``local``, make it the stage's latest and return ``True``.
 
-        A checkpoint no newer than the latest is not uploaded, so an attempt never writes over
-        the files of the checkpoint a new attempt may be restoring. Raises
-        ``StaleAttemptError`` if ``attempt_id`` is not the stage's live attempt, before the
-        upload, or after it, once the upload is deleted, if it stopped being live meanwhile.
+        A checkpoint no newer than the latest, whichever attempt made it, is not uploaded and
+        ``False`` is returned: an attempt never writes over the files of the checkpoint a new
+        attempt may be restoring, and one that started over instead of resuming never replaces
+        the newer checkpoint. Raises ``StaleAttemptError`` if ``attempt_id`` is not the stage's
+        live attempt, before the upload, or after it, once the upload is deleted, if it stopped
+        being live meanwhile.
 
-        Only the live attempt records checkpoints, so when the latest checkpoint is this
-        attempt's own, it is still the one this upload replaces.
+        Only the live attempt records checkpoints, so the latest checkpoint read before the
+        upload is still the one this upload replaces.
         """
         state = self._repo.state()
         if not state.is_live_attempt(self._stage, attempt_id):
             raise StaleAttemptError(f"{self._stage}/{attempt_id} is not an active attempt")
+        if not state.is_newer_checkpoint(self._stage, step):
+            return False
         previous = state.stage(self._stage).checkpoint
-        if previous is not None and previous.attempt_id == attempt_id and step <= previous.step:
-            return
         prefix = self._layout.checkpoint(self._stage, attempt_id, step)
         upload_tree(self._store, local, prefix)
         try:
@@ -58,6 +60,7 @@ class Checkpoints:
             raise
         if previous is not None:
             delete_tree(self._store, self._prefix(previous))
+        return True
 
     def download_latest(self, local: Path) -> int | None:
         """Download the latest checkpoint into ``local`` and return its step."""

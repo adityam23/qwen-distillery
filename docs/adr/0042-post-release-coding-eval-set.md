@@ -1,6 +1,6 @@
 # ADR-0042: A post-release coding eval set
 
-- **Status:** Accepted
+- **Status:** Accepted; the intermediate subset amended by [ADR-0048](0048-intermediate-eval-subset.md)
 - **Date:** 2026-12-07
 - **Amends:** ADR-0016 (its evaluation suites) and ADR-0017 (the size of the fixed subset).
 

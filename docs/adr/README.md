@@ -51,3 +51,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0045](0045-local-sandbox-as-built.md) | The local sandbox as built | Accepted |
 | [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted |
 | [0047](0047-one-run-claim.md) | One run at a time, enforced by a run claim | Accepted |
+| [0048](0048-intermediate-eval-subset.md) | The intermediate-eval subset and what degradation compares | Accepted |

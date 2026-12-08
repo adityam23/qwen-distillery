@@ -29,6 +29,10 @@ class StaleAttemptError(Exception):
     status the change expected. Another actor changed the stage first."""
 
 
+class OlderCheckpointError(ValueError):
+    """The checkpoint is no newer than the stage's latest, which it must never replace."""
+
+
 class AttemptNode(ApiModel):
     """The node an attempt runs on and the hourly price of the offer it was placed on."""
 
@@ -156,6 +160,11 @@ class RunState(ApiModel):
             return False
         return True
 
+    def is_newer_checkpoint(self, stage: StageName, step: int) -> bool:
+        """Whether a checkpoint of ``step`` is newer than the stage's latest, if it has one."""
+        latest = self.stage(stage).checkpoint
+        return latest is None or step > latest.step
+
     def start_attempt(
         self, stage: StageName, *, attempt_id: AttemptId, stage_key: StageKey, now: datetime
     ) -> "RunState":
@@ -265,9 +274,15 @@ class RunState(ApiModel):
         """Make the checkpoint that ``attempt_id`` uploaded for ``step`` the stage's latest.
 
         Only the stage's live attempt may, so a node that outlived its attempt can never move
-        the stage back to an older checkpoint.
+        the stage back to an older checkpoint. Raises ``OlderCheckpointError`` if ``step`` is
+        no newer than the latest, whichever attempt made it, so an attempt that started over
+        instead of resuming cannot replace the checkpoint it should have continued from.
         """
         current = self._current_attempt(stage, attempt_id, ACTIVE_STATUSES, "an active attempt")
+        if not self.is_newer_checkpoint(stage, step):
+            raise OlderCheckpointError(
+                f"{stage} step {step} is not newer than its latest checkpoint"
+            )
         checkpoint = StageCheckpoint(attempt_id=attempt_id, step=step)
         return self.with_stage(stage, current.model_copy(update={"checkpoint": checkpoint}))
 

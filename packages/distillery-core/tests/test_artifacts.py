@@ -10,6 +10,7 @@ from distillery.core.run import (
     ArtifactCache,
     ArtifactManifest,
     Checkpoints,
+    OlderCheckpointError,
     Plan,
     RunRepository,
     RunState,
@@ -146,6 +147,25 @@ def test_a_new_attempt_replaces_the_checkpoint_it_continued_from(
     checkpoints.save(a2, 6, _tree(tmp_path / "c6", {"state.json": "6"}))
     assert checkpoints.latest() == StageCheckpoint(attempt_id=a2, step=6)
     assert _stored(repo) == [_key(repo, "a2", 6)]
+
+
+def test_an_attempt_that_started_over_never_replaces_the_newer_checkpoint(
+    repo: RunRepository, tmp_path: Path
+) -> None:
+    """A new attempt that trained from scratch instead of resuming reports lower steps than the
+    stored checkpoint; deleting that checkpoint for them would throw the trained weights away."""
+    checkpoints = _checkpoints(repo)
+    checkpoints.save(start_attempt(repo, FIRST, "a1"), 6, _tree(tmp_path / "c6", {"s": "6"}))
+    lose_attempt(repo, FIRST, "a1")
+    a2 = start_attempt(repo, FIRST, "a2")
+    for step in (2, 6):
+        assert not checkpoints.save(a2, step, _tree(tmp_path / f"a2-{step}", {"s": "x"}))
+    assert checkpoints.latest() == StageCheckpoint(attempt_id=AttemptId("a1"), step=6)
+    assert _stored(repo) == [f"{RunLayout(repo.run_id).checkpoint(FIRST, AttemptId('a1'), 6)}s"]
+    with pytest.raises(OlderCheckpointError):
+        repo.update(lambda s: s.record_checkpoint(FIRST, attempt_id=a2, step=6))
+    assert checkpoints.save(a2, 7, _tree(tmp_path / "a2-7", {"state.json": "7"}))
+    assert _stored(repo) == [_key(repo, "a2", 7)]
 
 
 def test_a_superseded_attempt_uploads_nothing(repo: RunRepository, tmp_path: Path) -> None:
