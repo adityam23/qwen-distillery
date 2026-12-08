@@ -13,15 +13,12 @@ from distillery.core.api.program import StagePrograms
 from distillery.core.api.store import ArtifactStore
 from distillery.core.planner import make_plan
 from distillery.core.run.active import ActiveRuns
+from distillery.core.run.claim import RunClaim
 from distillery.core.run.ledger import total_usd
 from distillery.core.run.orphans import terminate_orphans
 from distillery.core.run.plan import NodeImageOf, Plan, StageGraph
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState
-
-
-class AnotherRunActiveError(Exception):
-    """v1 runs one run at a time (ADR-0022)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +42,7 @@ class RunService:
         self._programs = programs
         self._clock = clock
         self._active = ActiveRuns(store)
+        self._claim = RunClaim(store)
 
     def plan(self, graph: StageGraph, *, images: NodeImageOf) -> Plan:
         """Price ``graph`` with live offers under a new run id. Writes nothing."""
@@ -59,8 +57,10 @@ class RunService:
         )
 
     def start(self, plan: Plan) -> None:
-        """Create the run. The watcher starts its first stages."""
-        self._refuse_other_active(plan.run_id)
+        """Create the run. The watcher starts its first stages.
+
+        Raises ``AnotherRunActiveError`` while another run is going (ADR-0022)."""
+        self._claim.check(plan.run_id)
         self._repo(plan.run_id).create(plan)
 
     def stop(self, run_id: RunId) -> None:
@@ -70,13 +70,10 @@ class RunService:
     def resume(self, run_id: RunId) -> RunState:
         """Put every resumable stage back to ``pending`` and hand the run to the watcher again.
 
-        Each resumed stage restarts from its latest checkpoint.
+        Each resumed stage restarts from its latest checkpoint. Raises
+        ``AnotherRunActiveError`` while another run is going (ADR-0022).
         """
-        self._refuse_other_active(run_id)
-
-        state = self._repo(run_id).update(RunState.resume)
-        self._active.add(run_id)
-        return state
+        return self._repo(run_id).resume()
 
     def view(self, run_id: RunId) -> RunView:
         return self._view(self._repo(run_id))
@@ -117,11 +114,6 @@ class RunService:
     def gc(self) -> list[NodeHandle]:
         """Terminate every node that no live attempt owns."""
         return terminate_orphans(self._store, self._backend)
-
-    def _refuse_other_active(self, run_id: RunId) -> None:
-        others = [r for r in self._active.list() if r != run_id]
-        if others:
-            raise AnotherRunActiveError(f"run {others[0]} is still active")
 
     def _view(self, repo: RunRepository) -> RunView:
         return RunView(

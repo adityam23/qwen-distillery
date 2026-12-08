@@ -3,27 +3,32 @@ from decimal import Decimal
 
 import pytest
 
+from distillery.core import watch
 from distillery.core.api import (
     BackendCapabilities,
     EventType,
     ResourceRequirement,
     RunId,
+    RunOutcome,
     StageKind,
     StageStatus,
 )
 from distillery.core.api.program import StagePrograms
+from distillery.core.notify import EventRelay
 from distillery.core.planner import PlannerSettings, PlanningError, make_plan
 from distillery.core.plugins import load_programs
 from distillery.core.run import (
     ActiveRuns,
+    AnotherRunActiveError,
     NodeImageOf,
     NothingToResumeError,
     Plan,
     RunRepository,
+    RunState,
     StageGraph,
     StageSpec,
 )
-from distillery.core.service import AnotherRunActiveError, RunService, RunView
+from distillery.core.service import RunService, RunView
 from distillery.core.testing import (
     FIRST,
     IMAGE,
@@ -175,9 +180,97 @@ def test_start_stop_resume(backend: FakeBackend) -> None:
     assert state.stage(FIRST).status is StageStatus.PENDING
     assert service.active_run() == plan.run_id
     service.stop(plan.run_id)
-    service.resume(plan.run_id)
+    resumed = service.resume(plan.run_id)
+    assert service.resume(plan.run_id) == resumed
+
+
+def test_resume_of_a_settled_run_with_nothing_to_resume_is_refused(backend: FakeBackend) -> None:
+    store = InMemoryStore()
+    service = RunService(store, backend, programs=load_programs())
+    plan = service.plan(_graph(), images=node_images())
+    service.start(plan)
+    RunRepository(store, plan.run_id).update(
+        lambda s: s.with_stage(
+            FIRST, s.stage(FIRST).model_copy(update={"status": StageStatus.SUCCEEDED})
+        ).settle(RunOutcome.SUCCEEDED)
+    )
     with pytest.raises(NothingToResumeError):
         service.resume(plan.run_id)
+
+
+def test_a_resume_that_crashed_before_marking_the_run_is_repeated(backend: FakeBackend) -> None:
+    store = InMemoryStore()
+    service = RunService(store, backend, programs=load_programs())
+    plan = service.plan(_graph(), images=node_images())
+    service.start(plan)
+    service.stop(plan.run_id)
+    RunWatcher(store, backend, programs=load_programs()).check_once()
+    RunRepository(store, plan.run_id).update(RunState.resume)
+    assert not service.view(plan.run_id).active
+
+    state = service.resume(plan.run_id)
+    assert (state.outcome, state.generation) == (None, 1)
+    assert service.view(plan.run_id).active
+
+
+def _stopped_run(store: InMemoryStore, backend: FakeBackend) -> tuple[RunService, RunId]:
+    service = RunService(store, backend, programs=load_programs())
+    plan = service.plan(_graph(), images=node_images())
+    service.start(plan)
+    service.stop(plan.run_id)
+    return service, plan.run_id
+
+
+def test_a_run_resumed_while_the_watcher_settles_it_is_not_settled(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = InMemoryStore()
+    service, run_id = _stopped_run(store, backend)
+    final_outcome = watch._final_outcome  # pyright: ignore[reportPrivateUsage]
+
+    def resumed_meanwhile(plan: Plan, state: RunState) -> RunOutcome | None:
+        monkeypatch.setattr(watch, "_final_outcome", final_outcome)
+        service.resume(run_id)
+        return final_outcome(plan, state)
+
+    monkeypatch.setattr(watch, "_final_outcome", resumed_meanwhile)
+    RunWatcher(store, backend, programs=load_programs()).check_once()
+    view = service.view(run_id)
+    assert (view.state.outcome, view.state.generation, view.active) == (None, 1, True)
+    assert EventType.RUN_STOPPED not in [e.type for e in RunRepository(store, run_id).events()]
+
+
+def test_a_run_resumed_before_the_watcher_unmarks_it_stays_active(
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = InMemoryStore()
+    service, run_id = _stopped_run(store, backend)
+    relay = EventRelay.relay
+
+    def resumed_meanwhile(self: EventRelay, repo: RunRepository) -> None:
+        relay(self, repo)
+        service.resume(run_id)
+
+    monkeypatch.setattr(EventRelay, "relay", resumed_meanwhile)
+    RunWatcher(store, backend, programs=load_programs()).check_once()
+    view = service.view(run_id)
+    assert (view.state.outcome, view.state.generation, view.active) == (None, 1, True)
+
+
+def test_a_refused_resume_changes_nothing(backend: FakeBackend) -> None:
+    store = InMemoryStore()
+    service = RunService(store, backend, programs=load_programs())
+    first = service.plan(_graph(), images=node_images())
+    service.start(first)
+    service.stop(first.run_id)
+    RunWatcher(store, backend, programs=load_programs()).check_once()
+    second = service.plan(_graph(), images=node_images())
+    service.start(second)
+
+    before = service.view(first.run_id).state
+    with pytest.raises(AnotherRunActiveError):
+        service.resume(first.run_id)
+    assert service.view(first.run_id) == RunView(plan=first, state=before, active=False)
 
 
 def test_gc_terminates_orphans(backend: FakeBackend) -> None:

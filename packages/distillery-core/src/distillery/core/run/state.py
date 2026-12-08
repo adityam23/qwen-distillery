@@ -100,6 +100,9 @@ class RunState(ApiModel):
     stop_requested: bool = False
     outcome: RunOutcome | None = None
     """How the run ended, once the watcher has settled it; cleared by ``resume``."""
+    generation: int = Field(default=0, ge=0)
+    """How many times ``resume`` changed the run. The run claim names the generation it was
+    taken for, so a settle of an earlier generation never frees it (ADR-0047)."""
     event_count: int = Field(default=0, ge=0)
     """How many events the run has: they are ``0`` to ``event_count - 1``. Kept by
     ``RunRepository``, which derives the events of each write from the change it makes."""
@@ -221,11 +224,17 @@ class RunState(ApiModel):
         withdraw the stop request. Every pending stage starts its wait for capacity afresh,
         so time spent stopped never counts towards stalling.
 
-        Raises ``NothingToResumeError`` if no stage is resumable and no stop was requested.
+        A run that has not ended and has nothing to resume is returned as it is, so a resume
+        that crashed before handing the run back to the watcher can be repeated. Raises
+        ``NothingToResumeError`` if the run has ended and no stage is resumable.
         """
         if not self.stop_requested and not any(s.status.is_resumable for s in self.stages.values()):
+            if self.outcome is None:
+                return self
             raise NothingToResumeError(self.run_id)
-        state = self.model_copy(update={"stop_requested": False, "outcome": None})
+        state = self.model_copy(
+            update={"stop_requested": False, "outcome": None, "generation": self.generation + 1}
+        )
         for name, stage in self.stages.items():
             if stage.status.is_resumable or stage.status is StageStatus.PENDING:
                 state = state._with_status(name, StageStatus.PENDING, waiting_since=None)

@@ -35,6 +35,7 @@ from distillery.core.api.store import (
 )
 from distillery.core.run import events
 from distillery.core.run.active import ActiveRuns
+from distillery.core.run.claim import RunClaim
 from distillery.core.run.documents import find_document, get_document, put_document
 from distillery.core.run.layout import RunLayout
 from distillery.core.run.ledger import LedgerEntry
@@ -76,6 +77,7 @@ class RunRepository:
         self._clock = clock
         self.run_id = run_id
         self._layout = RunLayout(run_id)
+        self._claim = RunClaim(store)
         self._max_update_tries = max_update_tries
         self.ledger = AppendLog(store, self._layout.ledger, LedgerEntry)
         self._plan: Plan | None = None
@@ -90,11 +92,13 @@ class RunRepository:
         return self._store
 
     def create(self, plan: Plan) -> RunState:
-        """Write ``plan`` and its initial state, and mark the run active.
+        """Write ``plan`` and its initial state, take the run claim and mark the run active.
 
         Safe to repeat with the same plan after a crash part-way through: an untouched initial
         state is this same create, repeated after a crash before the run was marked active.
-        Raises ``RunExistsError`` for a different plan or a run whose state has moved on.
+        Raises ``RunExistsError`` for a different plan or a run whose state has moved on, and
+        ``AnotherRunActiveError`` if another run holds the claim; the run is then written but
+        not active, and a later ``create`` with the same plan starts it.
         """
         if plan.run_id != self.run_id:
             raise ValueError(f"plan is for run {plan.run_id!r}, not {self.run_id!r}")
@@ -114,8 +118,24 @@ class RunRepository:
             if self.state() != state:
                 raise RunExistsError(self.run_id) from None
         self._write_events(state)
-        ActiveRuns(self._store).add(self.run_id)
+        self._activate(state.generation)
         return state
+
+    def resume(self) -> RunState:
+        """Resume the run (``RunState.resume``) and hand it back to the watcher.
+
+        The claim is taken for the resumed generation before the state changes, so a resume
+        that another run's claim refuses changes nothing. Safe to repeat after a crash part-way
+        through: the repeat finds the run resumed and only marks it active.
+        """
+        self._claim.take(self.run_id, self.state().resume().generation)
+        state = self.update(RunState.resume)
+        self._activate(state.generation)
+        return state
+
+    def _activate(self, generation: int) -> None:
+        self._claim.take(self.run_id, generation)
+        ActiveRuns(self._store).add(self.run_id)
 
     def plan(self) -> Plan:
         """The run's plan, read once: it never changes after ``create``."""

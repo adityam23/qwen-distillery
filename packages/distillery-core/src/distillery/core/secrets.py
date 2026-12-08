@@ -2,7 +2,7 @@
 
 ADR-0006, ADR-0033: no config layer may hold a secret value. A setting is refused when it looks
 like a credential (a known key prefix), and so is any value other than a reference in a field
-the plugin types as ``SecretStr``.
+the plugin types as ``SecretStr``, at any depth of nested models.
 """
 
 import re
@@ -43,15 +43,23 @@ def resolve_secrets(value: JsonValue, provider: SecretProvider) -> JsonValue:
 def plaintext_secrets(settings: dict[str, JsonValue], model: type[BaseModel]) -> list[str]:
     """The paths of settings that hold a secret value instead of a ``secret://`` reference."""
     found = [path for path, text in _strings(settings, "") if _CREDENTIAL.match(text)]
-    found += [
-        name
-        for name, field in model.model_fields.items()
-        if _is_secret(field.annotation)
-        and isinstance(text := settings.get(name), str)
-        and not text.startswith(SECRET_SCHEME)
-        and name not in found
-    ]
+    found += [path for path in _plain_secret_fields(settings, model, "") if path not in found]
     return found
+
+
+def _plain_secret_fields(
+    settings: dict[str, JsonValue], model: type[BaseModel], path: str
+) -> Iterator[str]:
+    """The paths of ``SecretStr`` fields of ``model``, and of the models it nests, that hold
+    a value other than a ``secret://`` reference."""
+    for name, field in model.model_fields.items():
+        value, at = settings.get(name), f"{path}.{name}" if path else name
+        if _is_secret(field.annotation):
+            if isinstance(value, str) and not value.startswith(SECRET_SCHEME):
+                yield at
+        elif isinstance(value, dict):
+            for nested in _models_in(field.annotation):
+                yield from _plain_secret_fields(value, nested, at)
 
 
 def _strings(value: JsonValue, path: str) -> Iterator[tuple[str, str]]:
@@ -66,8 +74,19 @@ def _strings(value: JsonValue, path: str) -> Iterator[tuple[str, str]]:
 
 
 def _is_secret(annotation: object) -> bool:
-    if annotation is SecretStr:
-        return True
+    return SecretStr in _members(annotation)
+
+
+def _models_in(annotation: object) -> list[type[BaseModel]]:
+    return [
+        member
+        for member in _members(annotation)
+        if isinstance(member, type) and issubclass(member, BaseModel)
+    ]
+
+
+def _members(annotation: object) -> tuple[object, ...]:
+    """The types of a union annotation, or the annotation itself."""
     if get_origin(annotation) in (Union, UnionType):
-        return SecretStr in get_args(annotation)
-    return False
+        return get_args(annotation)
+    return (annotation,)
