@@ -1,13 +1,13 @@
-"""The records of the coding eval set (ADR-0042, ADR-0049).
+"""The records of the coding eval set (ADR-0042, ADR-0049, ADR-0054).
 
 A ``Problem`` is what the set publishes; a ``Candidate`` is a problem as ``collect`` read it,
-with what ``filter`` needs to check and calibrate it. Tests are kept apart from both, one file
-per problem, since they make up nearly all of the set's size.
+and ``generate`` added to, with what ``filter`` needs to check and calibrate it. Tests are kept
+apart from both, one file per problem, since they make up nearly all of the set's size.
 """
 
 from datetime import date
 from enum import StrEnum
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, Final, Literal
 
 from pydantic import Field
 
@@ -55,6 +55,36 @@ class ValidatorJudge(FrozenModel):
 type Judge = Annotated[DefaultJudge | ValidatorJudge, Field(discriminator="kind")]
 
 
+MIN_SOLUTIONS: Final = 2
+"""The fewest independent solutions generated tests are made with: two must agree (ADR-0042)."""
+
+
+class Language(StrEnum):
+    """A language teachers write solutions in."""
+
+    PYTHON = "python"
+    CPP = "cpp"
+
+
+class Solution(FrozenModel):
+    """A solution a teacher wrote."""
+
+    model: str
+    language: Language
+    source: str
+
+
+class Generation(FrozenModel):
+    """What teachers wrote to make a problem's tests (ADR-0054): a Python generator, run as
+    ``gen.py <index> <seed>``, that prints an input; a Python input validator that exits 0 on
+    an input that meets the statement's constraints; and independent solutions, whose answers
+    must agree."""
+
+    generator: str
+    input_validator: str
+    solutions: tuple[Solution, ...] = Field(min_length=MIN_SOLUTIONS)
+
+
 class ProblemBase(FrozenModel):
     """What a problem holds from its source onwards."""
 
@@ -98,6 +128,9 @@ class Candidate(ProblemBase):
     none (the ICPC package format's ``ac_to_time_limit``)."""
     references: tuple[str, ...]
     """The source's accepted Python solutions."""
+    generation: Generation | None = None
+    """What ``generate`` had teachers write to make the tests of a problem whose source
+    publishes none; ``None`` until then, and for a problem with official tests."""
 
 
 class Exclusion(FrozenModel):

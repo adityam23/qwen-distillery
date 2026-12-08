@@ -10,6 +10,7 @@ class StageKind(StrEnum):
 
     NOOP = "noop"
     COLLECT = "collect"
+    GENERATE = "generate"
     FILTER = "filter"
     PUBLISH = "publish"
     TRAIN_SFT = "train_sft"

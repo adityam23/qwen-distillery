@@ -18,39 +18,35 @@ references judged so far and judges only the others when it resumes.
 """
 
 import math
-import os
-import shutil
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Annotated, Final, cast
+from typing import Annotated, Final
 
 from pydantic import Field
 
 from distillery.core.api import (
     EXIT_RESUMABLE,
-    CheckpointSaved,
-    EnvironmentSecrets,
-    FrozenModel,
     PluginGroup,
     PluginSection,
     Progress,
     SandboxPool,
     StageChannel,
     StageContext,
-    build_plugin,
 )
 from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.judge import Judging, Limits, Submission
-from distillery.domains.coding.layout import SetFiles, read_records, write_records
 from distillery.domains.coding.records import Candidate, Exclusion, Problem, ProblemBase
 from distillery.domains.coding.stages import (
     BuilderParams,
+    Done,
     builder_program,
+    checkpoint,
     input_set,
     main,
+    node_plugin,
+    resumed,
+    write_set,
 )
-
-_JUDGED_FILE: Final = "judged.jsonl.gz"
 
 
 class FilterParams(BuilderParams):
@@ -68,10 +64,9 @@ PROGRAM: Final = builder_program("distillery.domains.coding.stages.filter", Filt
 """What the ``filter`` entry point names."""
 
 
-class Judged(FrozenModel):
+class Judged(Done):
     """How one reference did: ``id`` is ``<problem id>#<number>``."""
 
-    id: str
     problem_id: str
     passed: bool
     detail: str
@@ -81,14 +76,13 @@ class Judged(FrozenModel):
 def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | None = None) -> int:
     params = FilterParams.model_validate(context.params)
     if sandbox is None:
-        secrets = EnvironmentSecrets(os.environ)
-        sandbox = cast(SandboxPool, build_plugin(PluginGroup.SANDBOXES, params.sandbox, secrets))
+        sandbox = node_plugin(SandboxPool, PluginGroup.SANDBOXES, params.sandbox)
     given = input_set(context)
     candidates = list(given.read_problems(Candidate))
     judging = Judging(sandbox)
     judges = {candidate.id: candidate.judge for candidate in candidates}
     broken = judging.compile_validators(judges)
-    judged = _resumed(context)
+    judged = resumed(context, Judged)
     pending = [
         submission
         for submission in _submissions(candidates, params.references)
@@ -111,15 +105,10 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
         )
         channel.report(Progress(step=len(judged)))
         if channel.stop_requested():
-            _checkpoint(context, channel, judged.values())
+            checkpoint(context, channel, judged)
             return EXIT_RESUMABLE
     problems, excluded = decide(candidates, broken, judged.values(), params)
-    output = SetFiles(context.output_dir)
-    output.write_problems(problems)
-    for problem in problems:
-        output.tests_file(problem.id).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(given.tests_file(problem.id), output.tests_file(problem.id))
-    output.write_excluded(sorted([*given.read_excluded(), *excluded], key=lambda e: e.id))
+    write_set(given, context.output_dir, problems, excluded)
     return 0
 
 
@@ -201,21 +190,6 @@ def _submissions(candidates: Iterable[Candidate], references: int) -> list[Submi
         for candidate in candidates
         for number, program in enumerate(candidate.references[:references])
     ]
-
-
-def _resumed(context: StageContext) -> dict[str, Judged]:
-    if context.resume_from is None:
-        return {}
-    return {
-        judged.id: judged for judged in read_records(context.resume_from / _JUDGED_FILE, Judged)
-    }
-
-
-def _checkpoint(context: StageContext, channel: StageChannel, judged: Iterable[Judged]) -> None:
-    records = sorted(judged, key=lambda reference: reference.id)
-    directory = context.checkpoint_dir / f"{len(records):012d}"
-    write_records(directory / _JUDGED_FILE, records)
-    channel.report(CheckpointSaved(step=len(records), path=directory))
 
 
 if __name__ == "__main__":

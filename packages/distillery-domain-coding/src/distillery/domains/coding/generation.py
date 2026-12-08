@@ -1,0 +1,169 @@
+"""What teachers are asked to write to make a problem's tests, and reading their answers
+(ADR-0054).
+
+One teacher writes the problem's test kit: a generator, an input validator, whether any valid
+answer is accepted and, if so, a checker. Others each write a solution in each language. An
+answer is read from its Markdown code blocks; one that does not hold what was asked for raises
+``FormatError``.
+"""
+
+import re
+from dataclasses import dataclass
+from typing import Final
+
+from distillery.domains.coding.files import FormatError
+from distillery.domains.coding.records import Candidate, Language
+
+GENERATED_TESTS: Final = 30
+"""How many inputs a generator is asked for: a third small, a third medium and a third as large
+as the constraints allow."""
+
+GENERATOR_FILE: Final = "gen.py"
+INPUT_VALIDATOR_FILE: Final = "validate.py"
+CHECKER_FILE: Final = "checker.cpp"
+
+_THIRD: Final = GENERATED_TESTS // 3
+
+_NAMES: Final = {Language.PYTHON: "Python 3", Language.CPP: "C++17"}
+FENCES: Final = {Language.PYTHON: "python", Language.CPP: "cpp"}
+"""The info string of a code block in each language."""
+_ALIASES: Final = {
+    Language.PYTHON: frozenset({"python", "python3", "py"}),
+    Language.CPP: frozenset({"cpp", "c++", "cc", "cxx"}),
+}
+
+_PIECE: Final = re.compile(
+    r"^```[ \t]*(?P<info>[^\n]*)\n(?P<code>.*?)^```[ \t]*$"
+    r"|^\#{1,6}[ \t]+`?(?P<name>[\w.-]+)`?[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
+"""A fenced code block, or a heading that names the file the next block holds. A heading
+inside a block is part of the block, since the block starts first."""
+
+_ANSWERS: Final = re.compile(r"^\W*answers\W+(unique|any)\b", re.IGNORECASE | re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Kit:
+    """A problem's test kit: ``checker`` is set when any valid answer is accepted."""
+
+    generator: str
+    input_validator: str
+    checker: str | None
+
+
+def kit_prompt(candidate: Candidate) -> str:
+    """What the teacher that writes the problem's test kit is asked."""
+    return f"""You are preparing test data for the programming problem below.
+
+{_problem(candidate)}
+
+Write the following.
+
+1. `{GENERATOR_FILE}`: a Python 3 program, run as `python3 {GENERATOR_FILE} <index> <seed>`, that \
+prints one valid input of the problem to standard output and nothing else. `<index>` runs from \
+0 to {GENERATED_TESTS - 1}: indexes 0 to {_THIRD - 1} ask for small inputs, {_THIRD} to \
+{2 * _THIRD - 1} for medium ones, and {2 * _THIRD} to {GENERATED_TESTS - 1} for inputs as large \
+as the constraints allow, built to make slow or wrong solutions fail. Use only the standard \
+library, seed `random` with both arguments, and finish within 10 seconds.
+2. `{INPUT_VALIDATOR_FILE}`: a Python 3 program that reads one input on standard input and exits \
+with status 0 if it meets every constraint and the exact format of the statement, and with \
+status 1 if not.
+3. Whether a correct output is unique. Answer `unique` if every correct program prints the same \
+output, numbers compared within any tolerance the statement allows. Answer `any` if the \
+statement accepts several different outputs, for example "print any of them".
+4. Only if you answered `any`: `{CHECKER_FILE}`, a C++17 program using only the standard \
+library, run as `checker <input file> <answer file> <feedback dir>` with a contestant's output \
+on standard input. The answer file holds one correct output. The checker exits with status 42 \
+if the contestant's output is correct and 43 if not.
+
+Reply in exactly this form:
+
+ANSWERS: unique or any
+
+### {GENERATOR_FILE}
+```python
+...
+```
+
+### {INPUT_VALIDATOR_FILE}
+```python
+...
+```
+
+### {CHECKER_FILE}
+```cpp
+...
+```
+"""
+
+
+def solution_prompt(candidate: Candidate, language: Language) -> str:
+    """What a teacher that writes a solution in ``language`` is asked."""
+    return f"""Solve the programming problem below in {_NAMES[language]}. The program reads \
+standard input and writes standard output, and must stay within the limits on the largest \
+inputs.
+
+{_problem(candidate)}
+
+Reply with the complete program in one ```{FENCES[language]} code block."""
+
+
+def read_kit(answer: str) -> Kit:
+    """The test kit in a teacher's ``answer`` to ``kit_prompt``."""
+    answers = _ANSWERS.search(answer)
+    if answers is None:
+        raise FormatError("no ANSWERS line")
+    files = _files(answer)
+    checker = files.get(CHECKER_FILE) if answers[1].lower() == "any" else None
+    if answers[1].lower() == "any" and checker is None:
+        raise FormatError(f"any valid answer is accepted, but there is no {CHECKER_FILE}")
+    return Kit(
+        generator=_file(files, GENERATOR_FILE),
+        input_validator=_file(files, INPUT_VALIDATOR_FILE),
+        checker=checker,
+    )
+
+
+def read_solution(answer: str, language: Language) -> str:
+    """The program in a teacher's ``answer`` to ``solution_prompt``: its last code block in
+    ``language``."""
+    blocks = [
+        piece["code"]
+        for piece in _PIECE.finditer(answer)
+        if piece["code"] is not None and _info(piece["info"]) in _ALIASES[language]
+    ]
+    if not blocks:
+        raise FormatError(f"no {FENCES[language]} code block")
+    return blocks[-1]
+
+
+def _problem(candidate: Candidate) -> str:
+    limits = [f"Memory limit: {candidate.memory_bytes // 2**20} MB."]
+    if candidate.source_time_seconds is not None:
+        limits.insert(0, f"Time limit: {candidate.source_time_seconds:g} seconds.")
+    return f"{candidate.statement.strip()}\n\n{' '.join(limits)}"
+
+
+def _files(answer: str) -> dict[str, str]:
+    """The first code block after each heading that names a file, by the file's name."""
+    files: dict[str, str] = {}
+    name: str | None = None
+    for piece in _PIECE.finditer(answer):
+        if piece["name"] is not None:
+            name = piece["name"]
+        elif name is not None:
+            files.setdefault(name, piece["code"])
+            name = None
+    return files
+
+
+def _file(files: dict[str, str], name: str) -> str:
+    if name not in files:
+        raise FormatError(f"no {name}")
+    return files[name]
+
+
+def _info(info: str) -> str:
+    words = info.split()
+    return words[0].lower() if words else ""

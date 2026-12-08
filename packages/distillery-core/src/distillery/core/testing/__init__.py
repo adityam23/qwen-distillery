@@ -44,7 +44,7 @@ from distillery.core.testing.sandbox import SubprocessPool
 from distillery.core.testing.secrets import InMemorySecrets
 from distillery.core.testing.site import InProcessSite
 from distillery.core.testing.store import InMemoryStore
-from distillery.core.testing.teacher import ECHO_MODEL, EchoTeacher
+from distillery.core.testing.teacher import ECHO_MODEL, REPLY_COST, EchoTeacher
 from distillery.core.testing.tracker import RecordedStage, RecordingTracker
 
 __all__ = [
@@ -54,6 +54,7 @@ __all__ = [
     "IMAGE",
     "NO_GPU",
     "ONE_GPU",
+    "REPLY_COST",
     "RUN_ID",
     "SECOND",
     "T0",

@@ -1,5 +1,6 @@
 """Stand-ins for the coding domain's tests: tiny ICPC packages in both versions of the format,
-contest archives and Codeforces served over a fake transport, and sample records.
+contest archives and Codeforces served over a fake transport, teachers' answers, and sample
+records.
 
 Every problem is the same: print the sum of two integers.
 """
@@ -19,11 +20,18 @@ import httpx
 import yaml
 
 from distillery.domains.coding.codeforces import SITE
+from distillery.domains.coding.generation import (
+    CHECKER_FILE,
+    FENCES,
+    GENERATOR_FILE,
+    INPUT_VALIDATOR_FILE,
+)
 from distillery.domains.coding.layout import SetFiles, Subsets
 from distillery.domains.coding.records import (
     Candidate,
     DefaultJudge,
     Judge,
+    Language,
     Problem,
     ProblemBase,
     Test,
@@ -52,6 +60,42 @@ int main(int argc, char** argv) {
 }
 """
 """An output validator that accepts the answer's integer and nothing else."""
+
+CPP_SOLUTION: Final = """#include <iostream>
+int main() {
+    long long a, b;
+    std::cin >> a >> b;
+    std::cout << a + b << std::endl;
+}
+"""
+
+GENERATOR: Final = "import random, sys\nrandom.seed(sys.argv[2])\nprint(int(sys.argv[1]), 7)\n"
+INPUT_VALIDATOR: Final = "a, b = map(int, input().split())\n"
+
+SOLUTIONS: Final = {Language.PYTHON: SOLUTION, Language.CPP: CPP_SOLUTION}
+"""A correct solution in each language."""
+
+
+def kit_answer(*, any_answer: bool = False, checker: bool | None = None) -> str:
+    """A teacher's answer to ``kit_prompt``: ``any_answer`` says any valid answer is accepted,
+    and the answer holds ``VALIDATOR`` as its checker when ``checker`` is set, as it is by
+    default when ``any_answer`` is."""
+    parts = [
+        "Some notes first.",
+        f"ANSWERS: {'any' if any_answer else 'unique'}",
+        f"### {GENERATOR_FILE}\n```python\n{GENERATOR}```",
+        f"### {INPUT_VALIDATOR_FILE}\n```python\n{INPUT_VALIDATOR}```",
+    ]
+    if any_answer if checker is None else checker:
+        parts.append(f"### {CHECKER_FILE}\n```cpp\n{VALIDATOR}```")
+    return "\n\n".join(parts) + "\n"
+
+
+def solution_answer(language: Language, source: str | None = None) -> str:
+    """A teacher's answer to ``solution_prompt``: ``source``, by default the language's entry
+    in ``SOLUTIONS``, in a code block after some reasoning."""
+    return f"Add them.\n\n```{FENCES[language]}\n{source or SOLUTIONS[language]}```\n"
+
 
 FIGURE: Final = r"""
 \begin{figure}
@@ -313,6 +357,18 @@ def sample_candidate(
         "references": (SOLUTION,),
     }
     return Candidate.model_validate({**problem, **fields, **changes})
+
+
+def generated_candidate(problem_id: str = "codeforces-2290-a", **changes: Any) -> Candidate:
+    """A problem without official tests, as ``collect`` writes it: only its samples, and no
+    references."""
+    fields: dict[str, Any] = {
+        "source": "codeforces",
+        "contest": "2290",
+        "tests": TestKind.GENERATED,
+        "references": (),
+    }
+    return sample_candidate(problem_id, **{**fields, **changes})
 
 
 def _yaml(data: Any) -> str:
