@@ -1,11 +1,17 @@
 [project]
 name = "distillery-domain-coding"
 version = "0.0.0"
-description = "Coding domain pack."
+description = "Coding domain: the post-release coding eval set, its builder stages and its eval suite."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["distillery-core"]
+dependencies = [
+    "distillery-core",
+    "httpx>=0.28",
+    "huggingface-hub>=1.0",
+    "pydantic>=2.10",
+    "pyyaml>=6.0",
+]
 
 [build-system]
 requires = ["hatchling>=1.27"]
@@ -13,3 +19,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/distillery"]
+
+[project.entry-points."distillery.stages"]
+collect = "distillery.domains.coding.stages.collect:PROGRAM"
+filter = "distillery.domains.coding.stages.filter:PROGRAM"
+publish = "distillery.domains.coding.stages.publish:PROGRAM"
+
+[project.entry-points."distillery.domains"]
+coding = "distillery.domains.coding.domain:PLUGIN"
