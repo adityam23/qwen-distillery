@@ -16,15 +16,19 @@ _PRECISION: Final = Decimal("0.0001")
 
 
 class CostCategory(StrEnum):
-    """What a cost paid for. Teacher API and storage costs come with the work that books them."""
+    """What a cost paid for. Storage costs come with the work that books them."""
 
     COMPUTE = "compute"
+    TEACHER = "teacher"
+    """Teacher completions, as the stage that requested them reports their cost."""
 
 
 class CostBasis(StrEnum):
-    """How a figure was arrived at. ``measured`` comes with reading provider billing."""
+    """How a figure was arrived at."""
 
     ESTIMATED = "estimated"
+    MEASURED = "measured"
+    """What the provider reported charging."""
 
 
 class LedgerEntry(ApiModel):

@@ -20,6 +20,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Final, Literal, Protocol, TextIO
@@ -68,12 +69,22 @@ class CheckpointSaved(ApiModel):
     path: Path
 
 
-StageMessage = Annotated[Progress | CheckpointSaved, Field(discriminator="type")]
+class TeacherCost(ApiModel):
+    """What the teacher completions the stage received since its last report cost, as the
+    provider reported it; the supervisor books it in the run's ledger."""
 
-_MESSAGE: TypeAdapter[Progress | CheckpointSaved] = TypeAdapter(StageMessage)
+    type: Literal["teacher_cost"] = "teacher_cost"
+    amount_usd: Decimal = Field(ge=0)
+    source: str = Field(min_length=1)
+    """Who reported the figure, for example the teacher plugin and its models."""
 
 
-def parse_message(line: str | bytes) -> Progress | CheckpointSaved:
+StageMessage = Annotated[Progress | CheckpointSaved | TeacherCost, Field(discriminator="type")]
+
+_MESSAGE: TypeAdapter[StageMessage] = TypeAdapter(StageMessage)
+
+
+def parse_message(line: str | bytes) -> StageMessage:
     return _MESSAGE.validate_json(line)
 
 
@@ -144,7 +155,7 @@ class StageChannel:
         self._commands: queue.Queue[CommandName] = queue.Queue()
         threading.Thread(target=self._read, args=(stdin,), daemon=True).start()
 
-    def report(self, message: Progress | CheckpointSaved) -> None:
+    def report(self, message: StageMessage) -> None:
         print(message.model_dump_json(), file=self._stdout, flush=True)
 
     def stop_requested(self) -> bool:

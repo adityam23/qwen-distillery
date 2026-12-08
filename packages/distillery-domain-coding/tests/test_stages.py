@@ -14,6 +14,7 @@ from distillery.core.api import (
     Progress,
     StageChannel,
     StageKind,
+    StageMessage,
     StageProgram,
 )
 from distillery.core.testing import (
@@ -279,7 +280,7 @@ def _filter_input(tmp_path: Path) -> Path:
 
 def _filter(
     tmp_path: Path, given: Path, resume_from: Path | None = None, *, stopping: bool = False
-) -> tuple[int, SetFiles, list[Progress | CheckpointSaved]]:
+) -> tuple[int, SetFiles, list[StageMessage]]:
     stdout = io.StringIO()
     context = stage_context(
         tmp_path, {"sandbox": SANDBOX}, inputs={"collect": given}, resume_from=resume_from
@@ -311,7 +312,7 @@ def test_filter_resumes_from_the_references_it_judged(tmp_path: Path) -> None:
     assert saved.step == 1
     code, files, messages = _filter(tmp_path / "second", given, resume_from=saved.path)
     assert code == 0
-    assert [message.step for message in messages] == [2, 3, 4]
+    assert messages == [Progress(step=step) for step in (2, 3, 4)]
     assert sorted(problem.id for problem in files.read_problems(Problem)) == [
         "a-right",
         "d-legacy",

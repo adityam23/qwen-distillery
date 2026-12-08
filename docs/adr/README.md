@@ -14,7 +14,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0008](0008-compute-backends.md) | Compute backends | Accepted (SkyPilot-for-Runpod superseded by [0027](0027-runpod-backend.md); amended by [0031](0031-runpod-on-demand-pods.md)) |
 | [0009](0009-networking.md) | Networking | Accepted (amended by [0030](0030-m1-spike-results.md)) |
 | [0010](0010-stage-supervisor-and-relay.md) | Stage supervisor and relay protocol | Accepted (amended by [0028](0028-run-watcher.md), [0032](0032-watcher-protocol-as-built.md), [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0039](0039-a-failed-stage-says-why.md)) |
-| [0011](0011-budget-calculator-and-cost-control.md) | Budget calculator and cost control | Accepted |
+| [0011](0011-budget-calculator-and-cost-control.md) | Budget calculator and cost control | Accepted (amended by [0053](0053-teacher-costs-in-the-ledger.md)) |
 | [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted |
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted |
 | [0014](0014-data-pipeline-decontamination-and-licensing.md) | Data pipeline, decontamination and licensing | Accepted |
@@ -40,7 +40,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
 | [0035](0035-m1-as-delivered-and-roadmap.md) | M1 as delivered, and what moves to M2 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0036](0036-no-code-comments.md) | No code comments | Accepted |
-| [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted |
+| [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted (amended by [0053](0053-teacher-costs-in-the-ledger.md)) |
 | [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted |
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
 | [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
@@ -56,3 +56,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0050](0050-checks-run-on-github-and-gate-merges.md) | The checks run on GitHub and gate every merge | Accepted |
 | [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |
 | [0052](0052-codeforces-source.md) | Codeforces as a source of the coding eval set | Accepted |
+| [0053](0053-teacher-costs-in-the-ledger.md) | Stages report teacher costs, and the supervisor books them in the ledger | Accepted |

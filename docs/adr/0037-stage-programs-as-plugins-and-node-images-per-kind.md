@@ -1,6 +1,6 @@
 # ADR-0037: Stage programs as plugins, and a node image per stage kind
 
-- **Status:** Accepted
+- **Status:** Accepted; the messages a stage reports amended by [ADR-0053](0053-teacher-costs-in-the-ledger.md)
 - **Date:** 2026-12-07
 - **Amends:** ADR-0004 (the plan records an image per stage), ADR-0005 (a `distillery.stages` entry-point group), ADR-0010 (where the stage protocol lives), ADR-0033 (`node.images`) and ADR-0035 (how built-in stages are found and run).
 

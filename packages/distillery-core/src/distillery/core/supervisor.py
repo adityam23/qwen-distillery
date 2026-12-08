@@ -3,7 +3,8 @@
 It claims its attempt, keeps the heartbeat lease fresh, downloads inputs and the latest
 checkpoint, runs the stage program as a child process, uploads checkpoints in the background as
 the child reports them, so no upload holds the child up, sends its metrics to the tracker if
-there is one (ADR-0018), and commits the outputs. Store, backend and tracker calls are
+there is one (ADR-0018), books the teacher costs the child reports in the run's ledger, and
+commits the outputs. Store, backend and tracker calls are
 synchronous (ADR-0005) and run in threads so the heartbeat never waits on them.
 
 Every write to ``state.json`` is a transition on behalf of this attempt. If another actor has
@@ -40,6 +41,7 @@ from distillery.core.api.program import (
     StageContext,
     StageProgram,
     StagePrograms,
+    TeacherCost,
     parse_message,
 )
 from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
@@ -49,6 +51,7 @@ from distillery.core.config import ConfigError, store_from_env, tracker_from_env
 from distillery.core.plugins import load_programs
 from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, InputMissingError
 from distillery.core.run.checkpoints import Checkpoints
+from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.state import RunState, StaleAttemptError
 from distillery.core.tracking import StageTracking
@@ -172,6 +175,8 @@ class Supervisor:
         self._on_disk: list[Path] = []
         """The checkpoint directories on disk, oldest first."""
         self._uploader: asyncio.Task[None] | None = None
+        self._teacher_costs = 0
+        """How many teacher costs the stage reported in this attempt, which names the next."""
 
     async def run(self) -> StageStatus:
         """Run the attempt to its end and return the status it ended in.
@@ -321,21 +326,43 @@ class Supervisor:
 
     async def _read_reports(self, stdout: asyncio.StreamReader) -> None:
         async for line in stdout:
-            self._handle(line)
+            await self._handle(line)
 
-    def _handle(self, line: bytes) -> None:
+    async def _handle(self, line: bytes) -> None:
         try:
             message = parse_message(line)
         except ValidationError:
             _log.warning("ignoring malformed stage message %r", line)
             return
-        if isinstance(message, CheckpointSaved):
+        if isinstance(message, TeacherCost):
+            await self._book(message)
+        elif isinstance(message, CheckpointSaved):
             self._pending = message
             self._on_disk.append(message.path)
             if self._uploader is None or self._uploader.done():
                 self._uploader = asyncio.create_task(self._upload_checkpoints())
         else:
             self._tracking.log(message.metrics, step=message.step, time=self._clock())
+
+    async def _book(self, cost: TeacherCost) -> None:
+        """Book ``cost`` in the run's ledger as ``<stage>.<attempt>.teacher.<n>``. A failed write
+        is logged and the stage runs on: the money is spent either way, and the stage keeps to
+        its own budget from what it was told."""
+        self._teacher_costs += 1
+        name = f"{self._tags.stage}.{self._tags.attempt_id}.teacher.{self._teacher_costs:06d}"
+        entry = LedgerEntry(
+            time=self._clock(),
+            stage=self._tags.stage,
+            attempt_id=self._tags.attempt_id,
+            category=CostCategory.TEACHER,
+            amount_usd=cost.amount_usd,
+            basis=CostBasis.MEASURED,
+            source=cost.source,
+        )
+        try:
+            await asyncio.to_thread(self._repo.ledger.append, name, entry)
+        except Exception:
+            _log.exception("booking the teacher cost %s as %s failed", cost.amount_usd, name)
 
     async def _upload_checkpoints(self) -> None:
         """Upload the newest reported checkpoint until none is pending. One reported while
