@@ -1,6 +1,6 @@
 # ADR-0043: The eval set is built by a pipeline of stages on a CPU pod
 
-- **Status:** Accepted; the stages as built amended by [ADR-0049](0049-coding-eval-set-builder-as-built.md); the `generate` stage and its budget stop amended by [ADR-0054](0054-generate-stage.md)
+- **Status:** Accepted; the stages as built amended by [ADR-0049](0049-coding-eval-set-builder-as-built.md); the `generate` stage and its budget stop amended by [ADR-0054](0054-generate-stage.md); running what teachers wrote moved from `filter` to an `agree` stage by [ADR-0055](0055-agree-stage.md)
 - **Date:** 2026-12-07
 - **Amends:** ADR-0031 (CPU-only pods).
 

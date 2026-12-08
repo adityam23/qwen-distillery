@@ -1,9 +1,7 @@
 """The coding eval suite: problems of a set, and Python answers judged on their tests
 (ADR-0042, ADR-0049)."""
 
-import re
 from collections.abc import Iterator, Sequence
-from typing import Final
 
 from distillery.core.api import (
     ChatMessage,
@@ -13,12 +11,10 @@ from distillery.core.api import (
     Role,
     SandboxPool,
 )
+from distillery.domains.coding.generation import ALIASES, code_blocks
 from distillery.domains.coding.judge import Judging, Limits, Submission
 from distillery.domains.coding.layout import SetFiles
-from distillery.domains.coding.records import Problem
-
-_FENCED: Final = re.compile(r"^```[ \t]*([\w+#.-]*)[^\n]*\n(.*?)^```", re.DOTALL | re.MULTILINE)
-_PYTHON: Final = frozenset({"", "python", "python3", "py"})
+from distillery.domains.coding.records import Language, Problem, Program
 
 
 class CodingSuite:
@@ -44,7 +40,11 @@ class CodingSuite:
         submissions = {f"{answer.problem_id}#{answer.sample}": answer for answer in answers}
         outcomes = Judging(sandbox).judge(
             [
-                Submission(id=key, problem_id=answer.problem_id, program=program(answer.text))
+                Submission(
+                    id=key,
+                    problem_id=answer.problem_id,
+                    program=Program(language=Language.PYTHON, source=program(answer.text)),
+                )
                 for key, answer in submissions.items()
             ],
             {problem: self._problems[problem].judge for problem in self._problems},
@@ -64,7 +64,8 @@ class CodingSuite:
 def program(text: str) -> str:
     """The program in an answer: its last fenced code block marked Python or not marked, or
     else the whole answer."""
-    blocks = [code for language, code in _FENCED.findall(text) if language.lower() in _PYTHON]
+    python = ALIASES[Language.PYTHON]
+    blocks = [code for info, code in code_blocks(text) if not info or info in python]
     return blocks[-1] if blocks else text
 
 

@@ -16,7 +16,7 @@ official tests is passed on unchanged.
 
 The stage checkpoints its completions every ``checkpoint_every`` completions and when asked to
 stop, reports what they cost with each checkpoint and before it exits, and asks again only for
-the completions it has not received when it resumes. The ``filter`` stage runs what the
+the completions it has not received when it resumes. The ``agree`` stage runs what the
 teachers wrote; this stage runs nothing.
 """
 
@@ -70,6 +70,7 @@ from distillery.domains.coding.stages import (
     balanced_order,
     builder_program,
     checkpoint,
+    decide_generated,
     input_set,
     main,
     node_plugin,
@@ -154,18 +155,12 @@ def decide(
 ) -> tuple[list[Candidate], list[Exclusion]]:
     """The candidates kept, those without official tests with what the teachers wrote, and
     those excluded."""
-    kept: list[Candidate] = []
-    excluded: list[Exclusion] = []
-    for candidate in candidates:
-        if candidate.tests is TestKind.OFFICIAL:
-            kept.append(candidate)
-            continue
-        made = _generated(candidate, done, params) if candidate.id in chosen else OUTSIDE_SAMPLE
-        if isinstance(made, str):
-            excluded.append(Exclusion(id=candidate.id, reason=made))
-        else:
-            kept.append(made)
-    return kept, excluded
+    return decide_generated(
+        candidates,
+        lambda candidate: (
+            _generated(candidate, done, params) if candidate.id in chosen else OUTSIDE_SAMPLE
+        ),
+    )
 
 
 def _generated(

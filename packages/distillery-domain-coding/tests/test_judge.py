@@ -3,14 +3,33 @@ from collections.abc import Mapping, Sequence
 import pytest
 
 from distillery.core.testing import SubprocessPool
-from distillery.domains.coding.judge import Judging, Limits, Outcome, Submission, compare
-from distillery.domains.coding.records import DefaultJudge, Judge, Test, ValidatorJudge
+from distillery.domains.coding.judge import (
+    Check,
+    Judging,
+    Limits,
+    Outcome,
+    Run,
+    Submission,
+    compare,
+)
+from distillery.domains.coding.records import (
+    DefaultJudge,
+    Judge,
+    Language,
+    Program,
+    Test,
+    ValidatorJudge,
+)
 from distillery.domains.coding.testing import (
+    CPP_SOLUTION,
+    GENERATOR,
+    SAMPLE,
     SLOW_SOLUTION,
     SOLUTION,
     TESTS,
     VALIDATOR,
     WRONG_SOLUTION,
+    python,
 )
 
 DEFAULT = DefaultJudge()
@@ -61,12 +80,15 @@ def test_compares_like_the_default_validator(
 
 
 def _judge(
-    programs: Mapping[str, str],
+    programs: Mapping[str, str | Program],
     judge: Judge = DEFAULT,
     tests: Sequence[Test] = TESTS,
     limits: Limits = LIMITS,
 ) -> dict[str, Outcome]:
-    submissions = [Submission(id=name, problem_id="p", program=p) for name, p in programs.items()]
+    submissions = [
+        Submission(id=name, problem_id="p", program=python(p) if isinstance(p, str) else p)
+        for name, p in programs.items()
+    ]
     outcomes = Judging(SubprocessPool()).judge(
         submissions, {"p": judge}, lambda _: limits, lambda _: tests
     )
@@ -88,6 +110,63 @@ def test_judges_programs_on_every_test() -> None:
     assert outcomes["wrong"].detail.startswith("test 1: wrong answer: token 1 is '-1'")
     assert outcomes["crash"].detail.startswith("test 1: runtime error (exit 3)")
     assert outcomes["loud"].detail == "test 1: output limit exceeded"
+
+
+def test_compiles_and_judges_cpp_programs() -> None:
+    def cpp(source: str) -> Program:
+        return Program(language=Language.CPP, source=source)
+
+    outcomes = _judge(
+        {
+            "right": cpp(CPP_SOLUTION),
+            "same": cpp(CPP_SOLUTION),
+            "wrong": cpp(CPP_SOLUTION.replace("a + b", "a - b")),
+            "broken": cpp("int main( {"),
+        }
+    )
+    assert outcomes["right"].passed
+    assert outcomes["same"].passed
+    assert outcomes["wrong"].detail.startswith("test 1: wrong answer")
+    assert outcomes["broken"].detail.startswith("test 1: does not compile: ")
+
+
+def test_runs_programs_with_arguments_and_without_input() -> None:
+    limits = Limits(time_seconds=10.0, memory_bytes=256 * 2**20)
+    ran = Judging(SubprocessPool()).run(
+        [
+            Run(
+                key="gen",
+                program=python(GENERATOR),
+                limits=limits,
+                input=None,
+                arguments=("4", "9"),
+            ),
+            Run(key="sum", program=python(SOLUTION), limits=limits, input="2 2\n"),
+            Run(key="crash", program=python("raise SystemExit(1)"), limits=limits, input=None),
+        ]
+    )
+    assert ran["gen"].output == b"4 7\n"
+    assert ran["gen"].failure is None
+    assert ran["sum"].output == b"4\n"
+    assert (ran["crash"].failure or "").startswith("runtime error (exit 1)")
+
+
+def test_checks_outputs_by_each_problem_judge() -> None:
+    verdicts = Judging(SubprocessPool()).check(
+        [
+            Check("default-right", "d", SAMPLE, b"3\n"),
+            Check("default-wrong", "d", SAMPLE, b"4\n"),
+            Check("validated-right", "v", SAMPLE, b"3"),
+            Check("validated-wrong", "v", SAMPLE, b"5"),
+        ],
+        {"d": DEFAULT, "v": VALIDATED},
+    )
+    assert verdicts == {
+        "default-right": None,
+        "default-wrong": "wrong answer: token 1 is '4', expected '3'",
+        "validated-right": None,
+        "validated-wrong": "wrong answer: expected 3",
+    }
 
 
 def test_a_slow_program_exceeds_the_time_limit() -> None:
@@ -126,7 +205,7 @@ def test_a_validator_that_crashes_fails_the_program() -> None:
 def test_judges_problems_a_few_at_a_time() -> None:
     held: list[str] = []
     submissions = [
-        Submission(id=f"{problem}-{n}", problem_id=problem, program=SOLUTION)
+        Submission(id=f"{problem}-{n}", problem_id=problem, program=python(SOLUTION))
         for problem in ("a", "b", "c")
         for n in range(4)
     ]

@@ -1,24 +1,33 @@
-"""Judging Python programs against a problem's tests in a sandbox (ADR-0042, ADR-0049).
+"""Running programs and judging their outputs in a sandbox (ADR-0042, ADR-0049, ADR-0055).
 
-Each test of each program is one execution. Tests run in rounds over every program being
+Programs are Python or C++; C++ is compiled in the sandbox once per source. Each run of a
+program is one execution. Judging runs each program's tests in rounds over every program being
 judged, so the sandbox stays busy, and a program stops at its first failing test. Outputs are
-compared outside the sandbox by the ICPC default validator, or inside it by the problem's own
+checked outside the sandbox by the ICPC default validator, or inside it by the problem's own
 validator, compiled there once per problem.
 """
 
+import hashlib
 import math
 import re
 import shlex
 import signal
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
 from typing import Final
 
 from distillery.core.api import ExecLimits, ExecRequest, ExecResult, SandboxPool
-from distillery.domains.coding.records import DefaultJudge, Judge, Test, ValidatorJudge
+from distillery.domains.coding.records import (
+    DefaultJudge,
+    Judge,
+    Language,
+    Program,
+    Test,
+    ValidatorJudge,
+)
 
 PYTHON: Final = str(Path(sys.base_prefix, "bin", "python3"))
 """The interpreter programs run with: the base installation, outside any virtual environment."""
@@ -34,7 +43,7 @@ COMPILE_LIMITS: Final = ExecLimits(
     output_bytes=64 * 2**20,
     file_bytes=64 * 2**20,
 )
-"""Room for g++ to build a validator, whose binary comes back as standard output."""
+"""Room for g++ to build a program, whose binary comes back as standard output."""
 
 VALIDATE_LIMITS: Final = ExecLimits(
     cpu_seconds=60,
@@ -45,10 +54,12 @@ VALIDATE_LIMITS: Final = ExecLimits(
     file_bytes=16 * 2**20,
 )
 
+MIN_OUTPUT_BYTES: Final = 2**20
+"""The least standard output a run may write."""
+
 _SLACK_SECONDS: Final = 0.5
 """How long past its limit a program may run before it is killed. It fails either way."""
 
-_MIN_OUTPUT_BYTES: Final = 2**20
 _CPP: Final = (".cpp", ".cc", ".cxx")
 
 
@@ -64,7 +75,7 @@ class Submission:
 
     id: str
     problem_id: str
-    program: str
+    program: Program
 
 
 @dataclass(frozen=True)
@@ -73,6 +84,38 @@ class Outcome:
     detail: str
     seconds: float
     """The longest a test it ran took, in wall-clock seconds."""
+
+
+@dataclass(frozen=True)
+class Run:
+    """One run of a program: ``key`` is unique among the runs made together."""
+
+    key: str
+    program: Program
+    limits: Limits
+    input: str | None
+    """Its standard input, or ``None`` for none."""
+    arguments: tuple[str, ...] = ()
+    output_bytes: int = MIN_OUTPUT_BYTES
+
+
+@dataclass(frozen=True)
+class Ran:
+    """How a run went: ``failure`` is ``None`` when it exited 0 within its limits."""
+
+    output: bytes
+    failure: str | None
+    seconds: float
+
+
+@dataclass(frozen=True)
+class Check:
+    """An output to check against a test of a problem by the problem's judge."""
+
+    key: str
+    problem_id: str
+    test: Test
+    output: bytes
 
 
 @dataclass
@@ -84,12 +127,19 @@ class _Progress:
 
 
 class Judging:
-    """Judges programs in ``sandbox``, compiling each problem's validator once."""
+    """Runs and judges programs in ``sandbox``, compiling each C++ source and each problem's
+    validator once."""
 
     def __init__(self, sandbox: SandboxPool) -> None:
         self._sandbox = sandbox
         self._validators: dict[str, bytes | str] = {}
         """Each problem's compiled validator, or why it did not compile."""
+        self._binaries: dict[str, bytes | str] = {}
+        """Each C++ program's binary by the digest of its source, or why it did not compile."""
+
+    @property
+    def concurrency(self) -> int:
+        return self._sandbox.capabilities.concurrency
 
     def judge(
         self,
@@ -105,9 +155,8 @@ class Judging:
         by_problem: dict[str, list[Submission]] = {}
         for submission in submissions:
             by_problem.setdefault(submission.problem_id, []).append(submission)
-        concurrency = self._sandbox.capabilities.concurrency
         per_problem = max(1, math.ceil(len(submissions) / max(1, len(by_problem))))
-        chunk = max(1, math.ceil(2 * concurrency / per_problem))
+        chunk = max(1, math.ceil(2 * self.concurrency / per_problem))
         for problems in batched(by_problem, chunk):
             self.compile_validators({problem: judges[problem] for problem in problems})
             held = {problem: tests(problem) for problem in problems}
@@ -117,21 +166,65 @@ class Judging:
     def compile_validators(self, judges: Mapping[str, Judge]) -> dict[str, str]:
         """Compile the validators of the problems ``judges`` names that have one and are not
         compiled yet. Returns why each that does not compile does not, by problem."""
-        requests = [
-            _compile_request(problem, judge)
-            for problem, judge in judges.items()
-            if isinstance(judge, ValidatorJudge) and problem not in self._validators
-        ]
-        for result in self._sandbox.run(requests):
-            if result.exit_code == 0 and not result.output_truncated:
-                self._validators[result.id] = result.stdout
-            else:
-                self._validators[result.id] = _tail(result.stderr) or _ending(result)
+        self._validators.update(
+            self._compile(
+                {
+                    problem: judge.sources
+                    for problem, judge in judges.items()
+                    if isinstance(judge, ValidatorJudge) and problem not in self._validators
+                }
+            )
+        )
         return {
             problem: validator
             for problem in judges
             if isinstance(validator := self._validators.get(problem), str)
         }
+
+    def run(self, runs: Sequence[Run]) -> dict[str, Ran]:
+        """How each of ``runs`` went, by key. A C++ program that does not compile fails."""
+        self._compile_programs(run.program for run in runs)
+        ran: dict[str, Ran] = {}
+        requests: list[ExecRequest] = []
+        by_key = {run.key: run for run in runs}
+        for run in runs:
+            binary = self._binary(run.program)
+            if isinstance(binary, str):
+                ran[run.key] = Ran(b"", f"does not compile: {binary}", 0.0)
+            else:
+                requests.append(_run_request(run, binary))
+        for result in self._sandbox.run(requests):
+            ran[result.id] = _ran(result, by_key[result.id].limits.time_seconds)
+        return ran
+
+    def check(self, checks: Sequence[Check], judges: Mapping[str, Judge]) -> dict[str, str | None]:
+        """Why each output of ``checks`` is wrong by its problem's judge, or ``None`` when it
+        is right, by key."""
+        broken = self.compile_validators(
+            {check.problem_id: judges[check.problem_id] for check in checks}
+        )
+        verdicts: dict[str, str | None] = {}
+        requests: list[ExecRequest] = []
+        for check in checks:
+            judge = judges[check.problem_id]
+            if isinstance(judge, DefaultJudge):
+                verdicts[check.key] = compare(
+                    judge, check.output.decode(errors="replace"), check.test.answer
+                )
+            elif check.problem_id in broken:
+                verdicts[check.key] = f"validator does not compile: {broken[check.problem_id]}"
+            else:
+                binary = self._validators[check.problem_id]
+                assert isinstance(binary, bytes)
+                requests.append(_validate_request(check, binary, judge))
+        for result in self._sandbox.run(requests):
+            if result.exit_code == VALIDATOR_ACCEPTS:
+                verdicts[result.id] = None
+            elif result.exit_code == VALIDATOR_REJECTS:
+                verdicts[result.id] = f"wrong answer: {_tail(result.stdout)}"
+            else:
+                verdicts[result.id] = f"validator failed ({_ending(result)})"
+        return verdicts
 
     def _rounds(
         self,
@@ -151,12 +244,29 @@ class Judging:
             for progress in [p for p in running.values() if p.test == len(_tests(p, tests))]:
                 del running[progress.submission.id]
                 yield progress.submission, Outcome(True, "passed", progress.seconds)
-            requests = {
-                key: _answer_request(key, p, _tests(p, tests), limits(p.submission))
-                for key, p in running.items()
-            }
-            outputs = self._run_answers(requests, running, limits)
-            self._check(outputs, running, judges, tests)
+            current = {key: _tests(p, tests)[p.test] for key, p in running.items()}
+            ran = self.run(
+                [
+                    Run(
+                        key=key,
+                        program=progress.submission.program,
+                        limits=limits(progress.submission),
+                        input=current[key].input,
+                        output_bytes=max(MIN_OUTPUT_BYTES, 2 * len(current[key].answer.encode())),
+                    )
+                    for key, progress in running.items()
+                ]
+            )
+            checks: list[Check] = []
+            for key, result in ran.items():
+                progress = running[key]
+                progress.seconds = max(progress.seconds, result.seconds)
+                progress.failure = result.failure
+                if result.failure is None:
+                    problem = progress.submission.problem_id
+                    checks.append(Check(key, problem, current[key], result.output))
+            for key, verdict in self.check(checks, judges).items():
+                running[key].failure = verdict
             for key in [key for key, p in running.items() if p.failure is not None]:
                 progress = running.pop(key)
                 detail = f"test {progress.test + 1}: {progress.failure}"
@@ -164,53 +274,30 @@ class Judging:
             for progress in running.values():
                 progress.test += 1
 
-    def _run_answers(
-        self,
-        requests: Mapping[str, ExecRequest],
-        running: Mapping[str, _Progress],
-        limits: Callable[[Submission], Limits],
-    ) -> dict[str, bytes]:
-        """Run one test of each program; the outputs of those that ran within their limits."""
-        outputs: dict[str, bytes] = {}
-        for result in self._sandbox.run(list(requests.values())):
-            progress = running[result.id]
-            progress.seconds = max(progress.seconds, result.wall_seconds)
-            time_limit = limits(progress.submission).time_seconds
-            if result.timed_out or result.signal == signal.SIGXCPU:
-                progress.failure = "time limit exceeded"
-            elif result.wall_seconds > time_limit:
-                progress.failure = f"time limit exceeded ({result.wall_seconds:.2f} s)"
-            elif result.exit_code != 0:
-                progress.failure = f"runtime error ({_ending(result)}): {_tail(result.stderr)}"
-            elif result.output_truncated:
-                progress.failure = "output limit exceeded"
-            else:
-                outputs[result.id] = result.stdout
-        return outputs
+    def _compile_programs(self, programs: Iterable[Program]) -> None:
+        sources = {
+            _digest(program.source): {"main.cpp": program.source}
+            for program in programs
+            if program.language is Language.CPP and _digest(program.source) not in self._binaries
+        }
+        self._binaries.update(self._compile(sources))
 
-    def _check(
-        self,
-        outputs: Mapping[str, bytes],
-        running: Mapping[str, _Progress],
-        judges: Mapping[str, Judge],
-        tests: Mapping[str, Sequence[Test]],
-    ) -> None:
-        validations: list[ExecRequest] = []
-        for key, output in outputs.items():
-            progress = running[key]
-            test = _tests(progress, tests)[progress.test]
-            judge = judges[progress.submission.problem_id]
-            if isinstance(judge, DefaultJudge):
-                progress.failure = compare(judge, output.decode(errors="replace"), test.answer)
+    def _binary(self, program: Program) -> bytes | str | None:
+        """The program's binary, why it did not compile, or ``None`` for a Python program."""
+        if program.language is Language.PYTHON:
+            return None
+        return self._binaries[_digest(program.source)]
+
+    def _compile(self, sources: Mapping[str, Mapping[str, str]]) -> dict[str, bytes | str]:
+        """Compile each set of C++ ``sources``: its binary, or why it did not compile."""
+        compiled: dict[str, bytes | str] = {}
+        requests = [_compile_request(key, files) for key, files in sources.items()]
+        for result in self._sandbox.run(requests):
+            if result.exit_code == 0 and not result.output_truncated:
+                compiled[result.id] = result.stdout
             else:
-                binary = self._validators[progress.submission.problem_id]
-                assert isinstance(binary, bytes)
-                validations.append(_validate_request(key, binary, judge, test, output))
-        for result in self._sandbox.run(validations):
-            if result.exit_code == VALIDATOR_REJECTS:
-                running[result.id].failure = f"wrong answer: {_tail(result.stdout)}"
-            elif result.exit_code != VALIDATOR_ACCEPTS:
-                running[result.id].failure = f"validator failed ({_ending(result)})"
+                compiled[result.id] = _tail(result.stderr) or _ending(result)
+        return compiled
 
 
 def compare(judge: DefaultJudge, output: str, answer: str) -> str | None:
@@ -262,44 +349,66 @@ def _tests(progress: _Progress, tests: Mapping[str, Sequence[Test]]) -> Sequence
     return tests[progress.submission.problem_id]
 
 
-def _answer_request(
-    key: str, progress: _Progress, tests: Sequence[Test], limits: Limits
-) -> ExecRequest:
-    test = tests[progress.test]
-    output_bytes = max(_MIN_OUTPUT_BYTES, 2 * len(test.answer.encode()))
+def _digest(source: str) -> str:
+    return hashlib.sha256(source.encode()).hexdigest()
+
+
+def _run_request(run: Run, binary: bytes | None) -> ExecRequest:
+    files: dict[str, bytes | Path] = {}
+    if binary is None:
+        files["main.py"] = run.program.source.encode()
+        command = (PYTHON, "-I", "main.py", *run.arguments)
+    else:
+        files["main"] = binary
+        command = ("sh", "-c", 'chmod +x main && exec ./main "$@"', "main", *run.arguments)
+    if run.input is not None:
+        files["input"] = run.input.encode()
+    seconds = run.limits.time_seconds + _SLACK_SECONDS
     return ExecRequest(
-        id=key,
-        command=(PYTHON, "-I", "main.py"),
-        files={"main.py": progress.submission.program.encode(), "input": test.input.encode()},
-        stdin="input",
+        id=run.key,
+        command=command,
+        files=files,
+        stdin=None if run.input is None else "input",
         limits=ExecLimits(
-            cpu_seconds=limits.time_seconds + _SLACK_SECONDS,
-            wall_seconds=limits.time_seconds + _SLACK_SECONDS,
-            memory_bytes=limits.memory_bytes,
+            cpu_seconds=seconds,
+            wall_seconds=seconds,
+            memory_bytes=run.limits.memory_bytes,
             processes=4,
-            output_bytes=output_bytes,
-            file_bytes=_MIN_OUTPUT_BYTES,
+            output_bytes=run.output_bytes,
+            file_bytes=MIN_OUTPUT_BYTES,
         ),
     )
 
 
-def _compile_request(problem: str, judge: ValidatorJudge) -> ExecRequest:
-    sources = sorted(name for name in judge.sources if name.endswith(_CPP))
-    build = shlex.join(["g++", "-std=gnu++20", "-O2", "-o", "../validator", *sources])
+def _ran(result: ExecResult, time_seconds: float) -> Ran:
+    if result.timed_out or result.signal == signal.SIGXCPU:
+        failure = "time limit exceeded"
+    elif result.wall_seconds > time_seconds:
+        failure = f"time limit exceeded ({result.wall_seconds:.2f} s)"
+    elif result.exit_code != 0:
+        failure = f"runtime error ({_ending(result)}): {_tail(result.stderr)}"
+    elif result.output_truncated:
+        failure = "output limit exceeded"
+    else:
+        failure = None
+    return Ran(result.stdout, failure, result.wall_seconds)
+
+
+def _compile_request(key: str, sources: Mapping[str, str]) -> ExecRequest:
+    names = sorted(name for name in sources if name.endswith(_CPP))
+    build = shlex.join(["g++", "-std=gnu++20", "-O2", "-o", "../binary", *names])
     return ExecRequest(
-        id=problem,
-        command=("sh", "-c", f"cd source && {build} >&2 && cat ../validator"),
-        files={f"source/{name}": text.encode() for name, text in judge.sources.items()},
+        id=key,
+        command=("sh", "-c", f"cd source && {build} >&2 && cat ../binary"),
+        files={f"source/{name}": text.encode() for name, text in sources.items()},
         limits=COMPILE_LIMITS,
     )
 
 
-def _validate_request(
-    key: str, binary: bytes, judge: ValidatorJudge, test: Test, output: bytes
-) -> ExecRequest:
+def _validate_request(check: Check, binary: bytes, judge: ValidatorJudge) -> ExecRequest:
     validate = shlex.join(["./validator", "input", "answer", "feedback", *judge.arguments])
     return ExecRequest(
-        id=key,
+        id=check.key,
         command=(
             "sh",
             "-c",
@@ -308,9 +417,9 @@ def _validate_request(
         ),
         files={
             "validator": binary,
-            "input": test.input.encode(),
-            "answer": test.answer.encode(),
-            "output": output,
+            "input": check.test.input.encode(),
+            "answer": check.test.answer.encode(),
+            "output": check.output,
         },
         limits=VALIDATE_LIMITS,
     )

@@ -45,8 +45,8 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
 | [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
 | [0041](0041-synchronous-sandbox-interface.md) | The sandbox interface is synchronous | Accepted |
-| [0042](0042-post-release-coding-eval-set.md) | A post-release coding eval set | Accepted (amended by [0048](0048-intermediate-eval-subset.md), [0049](0049-coding-eval-set-builder-as-built.md), [0052](0052-codeforces-source.md) and [0054](0054-generate-stage.md)) |
-| [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted (amended by [0049](0049-coding-eval-set-builder-as-built.md) and [0054](0054-generate-stage.md)) |
+| [0042](0042-post-release-coding-eval-set.md) | A post-release coding eval set | Accepted (amended by [0048](0048-intermediate-eval-subset.md), [0049](0049-coding-eval-set-builder-as-built.md), [0052](0052-codeforces-source.md), [0054](0054-generate-stage.md) and [0055](0055-agree-stage.md)) |
+| [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted (amended by [0049](0049-coding-eval-set-builder-as-built.md), [0054](0054-generate-stage.md) and [0055](0055-agree-stage.md)) |
 | [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted |
 | [0045](0045-local-sandbox-as-built.md) | The local sandbox as built | Accepted |
 | [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted |
@@ -57,4 +57,5 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |
 | [0052](0052-codeforces-source.md) | Codeforces as a source of the coding eval set | Accepted (amended by [0054](0054-generate-stage.md)) |
 | [0053](0053-teacher-costs-in-the-ledger.md) | Stages report teacher costs, and the supervisor books them in the ledger | Accepted |
-| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted |
+| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md)) |
+| [0055](0055-agree-stage.md) | Generated tests: the agree stage | Accepted |
