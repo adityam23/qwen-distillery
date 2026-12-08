@@ -26,7 +26,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0020](0020-storage-infrastructure-and-model-weights.md) | Storage, infrastructure hosting and model weights | Accepted (MinIO choice superseded by [0026](0026-self-hosted-s3-store-rustfs.md); amended by [0030](0030-m1-spike-results.md)) |
 | [0021](0021-notifications.md) | Notifications | Accepted (amended by [0034](0034-tracking-and-notifications-in-m1.md)) |
 | [0022](0022-cli.md) | Command-line interface | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md)) |
-| [0023](0023-engineering-standards.md) | Engineering standards | Accepted (amended by [0036](0036-no-code-comments.md)) |
+| [0023](0023-engineering-standards.md) | Engineering standards | Accepted (amended by [0036](0036-no-code-comments.md) and [0050](0050-checks-run-on-github-and-gate-merges.md)) |
 | [0024](0024-roadmap-and-deferred-work.md) | Roadmap and deferred work | Accepted (amended by [0028](0028-run-watcher.md), [0030](0030-m1-spike-results.md), [0035](0035-m1-as-delivered-and-roadmap.md) and [0044](0044-eval-stage-and-m2-scope.md)) |
 | [0025](0025-python-version.md) | Python version | Accepted |
 | [0026](0026-self-hosted-s3-store-rustfs.md) | Self-hosted S3 store: RustFS replaces MinIO | Accepted |
@@ -53,3 +53,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0047](0047-one-run-claim.md) | One run at a time, enforced by a run claim | Accepted |
 | [0048](0048-intermediate-eval-subset.md) | The intermediate-eval subset and what degradation compares | Accepted |
 | [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted |
+| [0050](0050-checks-run-on-github-and-gate-merges.md) | The checks run on GitHub and gate every merge | Accepted |

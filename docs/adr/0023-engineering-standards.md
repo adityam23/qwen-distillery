@@ -1,6 +1,6 @@
 # ADR-0023: Engineering standards
 
-- **Status:** Accepted; code comments and their check amended by [ADR-0036](0036-no-code-comments.md)
+- **Status:** Accepted; code comments and their check amended by [ADR-0036](0036-no-code-comments.md), where the checks run by [ADR-0050](0050-checks-run-on-github-and-gate-merges.md)
 - **Date:** 2026-12-02
 
 ## Context
