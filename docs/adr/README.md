@@ -49,3 +49,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted |
 | [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted |
 | [0045](0045-local-sandbox-as-built.md) | The local sandbox as built | Accepted |
+| [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted |

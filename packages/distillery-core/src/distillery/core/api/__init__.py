@@ -84,6 +84,13 @@ from distillery.core.api.store import (
     PreconditionFailedError,
     StoreError,
 )
+from distillery.core.api.teacher import (
+    GenerationRequest,
+    GenerationResult,
+    TeacherClient,
+    TeacherError,
+    TeacherRejectedError,
+)
 from distillery.core.api.tracker import RunOutcome, StageRunInfo, TrackedStage, Tracker
 
 __all__ = [
@@ -116,6 +123,8 @@ __all__ = [
     "ExecRequest",
     "ExecResult",
     "FrozenModel",
+    "GenerationRequest",
+    "GenerationResult",
     "Isolation",
     "LaunchRejectedError",
     "NoCapacityError",
@@ -155,6 +164,9 @@ __all__ = [
     "StageRunInfo",
     "StageStatus",
     "StoreError",
+    "TeacherClient",
+    "TeacherError",
+    "TeacherRejectedError",
     "TrackedStage",
     "Tracker",
     "event_name",

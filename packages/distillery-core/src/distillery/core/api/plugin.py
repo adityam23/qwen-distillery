@@ -15,6 +15,7 @@ class PluginGroup(StrEnum):
     SECRETS = "distillery.secrets"
     NOTIFIERS = "distillery.notifiers"
     TRACKERS = "distillery.trackers"
+    TEACHERS = "distillery.teachers"
     SANDBOXES = "distillery.sandboxes"
     DOMAINS = "distillery.domains"
     STAGES = "distillery.stages"

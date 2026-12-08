@@ -11,6 +11,7 @@ from distillery.core.testing.contracts.notifier import NotifierContract
 from distillery.core.testing.contracts.sandbox import SandboxPoolContract
 from distillery.core.testing.contracts.secrets import Holding, SecretProviderContract
 from distillery.core.testing.contracts.store import ArtifactStoreContract
+from distillery.core.testing.contracts.teacher import TeacherClientContract
 from distillery.core.testing.contracts.tracker import TrackerContract, TrackerView
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "SandboxPoolContract",
     "SecretProviderContract",
     "Solver",
+    "TeacherClientContract",
     "TrackerContract",
     "TrackerView",
 ]

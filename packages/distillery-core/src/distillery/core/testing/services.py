@@ -1,5 +1,5 @@
-"""Live services for integration tests: one given by URL, or a throwaway container; and commands
-run as root in a throwaway container.
+"""Live services for integration tests: one given by URL, or a throwaway container; commands run
+as root in a throwaway container; and the local keyring's secrets for paid APIs.
 
 Needs the ``testing`` extra (pytest). A test that cannot get its service is skipped.
 """
@@ -12,8 +12,23 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 import pytest
+from pydantic import SecretStr
+
+from distillery.core.api.plugin import PluginGroup
+from distillery.core.api.secrets import SecretError, SecretProvider, SecretRef
+from distillery.core.plugins import load_plugin
+
+
+def local_secret(name: str) -> SecretStr:
+    """``secret://NAME`` from the local ``keyring`` provider, or skip the test without it."""
+    secrets = cast(SecretProvider, load_plugin(PluginGroup.SECRETS, "keyring").build({}))
+    try:
+        return secrets.get(SecretRef(name=name))
+    except SecretError as error:
+        pytest.skip(f"no {name}: {error}")
 
 
 @dataclass(frozen=True, slots=True)
