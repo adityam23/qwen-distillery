@@ -52,7 +52,7 @@ jobs:
             exit 0
           fi
           files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --paginate --jq '.files[].filename')
-          if grep -qE '^(images/|packages/|tools/install_pandoc\.py$|pyproject\.toml$|uv\.lock$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -qE '^(images/|packages/|tools/install_pandoc\.py$|\.dockerignore$|pyproject\.toml$|uv\.lock$|\.github/workflows/ci\.yml$)' <<< "$files"; then
             echo images=true >> "$GITHUB_OUTPUT"
           else
             echo images=false >> "$GITHUB_OUTPUT"
