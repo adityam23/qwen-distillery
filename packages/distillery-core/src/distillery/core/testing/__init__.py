@@ -43,9 +43,11 @@ from distillery.core.testing.sandbox import SubprocessPool
 from distillery.core.testing.secrets import InMemorySecrets
 from distillery.core.testing.site import InProcessSite
 from distillery.core.testing.store import InMemoryStore
+from distillery.core.testing.teacher import ECHO_MODEL, EchoTeacher
 from distillery.core.testing.tracker import RecordedStage, RecordingTracker
 
 __all__ = [
+    "ECHO_MODEL",
     "EXEC_LIMITS",
     "FIRST",
     "IMAGE",
@@ -54,6 +56,7 @@ __all__ = [
     "RUN_ID",
     "SECOND",
     "T0",
+    "EchoTeacher",
     "FakeBackend",
     "InMemorySecrets",
     "InMemoryStore",
