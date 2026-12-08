@@ -37,6 +37,7 @@ from distillery.core.api.events import (
     RunEvent,
     event_name,
 )
+from distillery.core.api.execution import execute, run_concurrently
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
 from distillery.core.api.mesh import MESH_PROXY_ENV, mesh_proxy
 from distillery.core.api.notify import Notifier
@@ -157,10 +158,12 @@ __all__ = [
     "TrackedStage",
     "Tracker",
     "event_name",
+    "execute",
     "mesh_proxy",
     "params_as",
     "parse_message",
     "pass_at_1",
     "python_module_command",
     "read_context",
+    "run_concurrently",
 ]

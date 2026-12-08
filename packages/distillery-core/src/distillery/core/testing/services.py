@@ -1,4 +1,5 @@
-"""Live services for integration tests: one given by URL, or a throwaway container.
+"""Live services for integration tests: one given by URL, or a throwaway container; and commands
+run as root in a throwaway container.
 
 Needs the ``testing`` extra (pytest). A test that cannot get its service is skipped.
 """
@@ -10,6 +11,7 @@ import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
@@ -31,10 +33,8 @@ def throwaway_container(
     """Start ``container`` on a free local port and yield its ``http://`` URL once ``ready``
     accepts it without raising. The container is removed afterwards.
     """
-    docker = shutil.which("docker")
-    if docker is None:
-        pytest.skip(f"needs docker to start {container.image}")
-    env = [arg for name, value in container.env.items() for arg in ("-e", f"{name}={value}")]
+    docker = _docker(container.image)
+    env = _env_args(container.env)
     started = subprocess.run(
         [docker, "run", "-d", "--rm", "-p", f"127.0.0.1::{container.port}", *env,
          container.image, *container.command],
@@ -62,6 +62,30 @@ def live_service(
         return
     with throwaway_container(container, ready) as url:
         yield url
+
+
+def run_in_container(
+    image: str, command: Sequence[str], *, mount: Path, env: Mapping[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run ``command`` as root in a throwaway ``image`` with ``mount`` read-only at its own
+    path, and return how it ended. Unlike a service, the command's output is the result."""
+    docker = _docker(image)
+    return subprocess.run(
+        [docker, "run", "--rm", "--security-opt", "label=disable",
+         "-v", f"{mount}:{mount}:ro", "-w", str(mount), *_env_args(env), image, *command],
+        check=False, capture_output=True, text=True,
+    )  # fmt: skip
+
+
+def _docker(image: str) -> str:
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip(f"needs docker to start {image}")
+    return docker
+
+
+def _env_args(env: Mapping[str, str]) -> list[str]:
+    return [arg for name, value in env.items() for arg in ("-e", f"{name}={value}")]
 
 
 def _wait_until(ready: Callable[[str], object], url: str, timeout: float) -> None:

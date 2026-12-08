@@ -14,7 +14,8 @@ make fmt                # ruff format + ruff check --fix
 make check              # lint, typecheck (pyright strict), import contracts, duplicate code, code comments,
                         # tests with coverage
 make test-integration   # tests marked `integration`: throwaway RustFS, ntfy and MLflow containers
-                        # unless their DISTILLERY_*_TEST_* variables name servers; the OS keyring;
+                        # unless their DISTILLERY_*_TEST_* variables name servers; the sandbox as root
+                        # in a container; the OS keyring;
                         # billed Runpod pods if the keyring holds RUNPOD_API_KEY
 uv run pytest packages/distillery-core/tests/test_watch.py::test_name -q   # one test
 uv run distillery --help
@@ -33,7 +34,8 @@ The repository is a uv workspace. Every package in `packages/` is published sepa
 - `distillery-http` (`distillery.http`) is a library for plugins, not a plugin: `connect` builds the client of a plugin's HTTP service (through the mesh proxy on mesh nodes), and `Service` turns error replies and requests without a reply into the plugin's own error. The Runpod, MLflow and ntfy plugins use it.
 - `distillery-cli` and `distillery-watcher` sit on top of the core and wire plugins together only through entry points.
 - `distillery-engine-axolotl` (`distillery.engines.axolotl`) provides the `train_sft` stage (ADR-0038). Its planning side, config translation and control logic import neither Axolotl nor transformers; only `trainer` does, and it runs only in the engine image.
-- Packages without code yet (verl engine, models, teacher, domain, sandbox, Infisical secrets) are placeholders for later milestones.
+- `distillery-sandbox` (`distillery.sandbox`) provides the `local` sandbox pool (ADR-0029, ADR-0045). It must run as root; its escape tests run as root in a throwaway container when the tests do not.
+- Packages without code yet (verl engine, models, teacher, domain, Infisical secrets) are placeholders for later milestones.
 
 import-linter enforces these layers in `make check`: the core imports no plugin, CLI or watcher, and no heavy library (torch, mlflow, sky, boto3, ray, transformers, vllm); plugins and `distillery.http` import only `distillery.core.api`; plugins never import each other; only plugins import `distillery.http`; the CLI and watcher never import plugins. Fix a violation by moving the code to the right layer, never by loosening a contract.
 

@@ -20,7 +20,6 @@ import logging
 import os
 import re
 import shutil
-import signal
 import tempfile
 from collections import deque
 from collections.abc import Collection, Mapping, Sequence
@@ -32,6 +31,7 @@ from pydantic import ValidationError
 
 from distillery.core.api.backend import NodeTags
 from distillery.core.api.clock import Clock, system_clock
+from distillery.core.api.execution import kill_session
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.program import (
     CheckpointSaved,
@@ -312,7 +312,7 @@ class Supervisor:
         if self._exit_reason is not None:
             await self._begin_exit()
         code = await _exited(process)
-        _kill_session(process)
+        kill_session(process.pid)
         await asyncio.gather(*readers)
         self._process = None
         if self._uploader is not None:
@@ -382,7 +382,7 @@ class Supervisor:
                 "stage process did not exit within %s; killing it", self._settings.exit_grace
             )
             self._exit_overdue = True
-            _kill_session(process)
+            kill_session(process.pid)
 
     async def _send(self, command: CommandName) -> None:
         process = self._process
@@ -430,7 +430,7 @@ class Supervisor:
     async def _kill_child(self) -> None:
         process = self._process
         if process is not None and process.returncode is None:
-            _kill_session(process)
+            kill_session(process.pid)
             await _exited(process)
 
     async def _fail(self, reason: str) -> StageStatus:
@@ -490,13 +490,6 @@ async def _exited(process: asyncio.subprocess.Process) -> int:
     while (code := process.returncode) is None:
         await asyncio.sleep(_EXIT_POLL_SECONDS)
     return code
-
-
-def _kill_session(process: asyncio.subprocess.Process) -> None:
-    """Kills the stage process and every process it started that is still in its session, so
-    none outlives it holding the GPU or its output."""
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
 
 
 def _with_output(message: str, stderr_tail: str) -> str:
