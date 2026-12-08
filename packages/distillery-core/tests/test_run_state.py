@@ -409,5 +409,13 @@ def test_resume_leaves_finished_stages_and_refuses_a_finished_run(plan: Plan) ->
     assert stopped.resume().stage(FIRST) == done
 
     finished = state.with_stage(SECOND, done)
+    assert finished.resume() == finished
     with pytest.raises(NothingToResumeError):
-        finished.resume()
+        finished.settle(RunOutcome.SUCCEEDED).resume()
+
+
+def test_each_resume_that_changes_the_run_is_a_new_generation(plan: Plan) -> None:
+    stopped = RunState.for_plan(plan).model_copy(update={"stop_requested": True})
+    resumed = stopped.resume()
+    assert (stopped.generation, resumed.generation) == (0, 1)
+    assert resumed.resume() == resumed

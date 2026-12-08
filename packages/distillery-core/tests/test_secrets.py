@@ -72,6 +72,18 @@ def test_secret_fields_must_hold_references() -> None:
     assert plaintext_secrets(settings, _Settings) == ["api_key", "token"]
 
 
+class _Outer(BaseModel):
+    inner: _Settings | None = None
+    name: str = ""
+
+
+def test_secret_fields_of_nested_models_must_hold_references() -> None:
+    settings: dict[str, JsonValue] = {"inner": {"api_key": "hunter2"}, "name": "x"}
+    assert plaintext_secrets(settings, _Outer) == ["inner.api_key"]
+    assert plaintext_secrets({"inner": {"api_key": "secret://A"}}, _Outer) == []
+    assert plaintext_secrets({"inner": None}, _Outer) == []
+
+
 def test_ordinary_settings_pass() -> None:
     settings: dict[str, JsonValue] = {
         "api_key": "secret://A",

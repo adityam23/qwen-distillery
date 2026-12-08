@@ -27,9 +27,11 @@ from distillery.core.plugins import load_programs
 from distillery.core.run import (
     ArtifactCache,
     Attempt,
+    Checkpoints,
     Plan,
     RunRepository,
     RunState,
+    StageCheckpoint,
     StaleAttemptError,
 )
 from distillery.core.supervisor import (
@@ -492,3 +494,26 @@ def test_only_the_latest_uploaded_checkpoint_stays_on_disk(
     assert latest is not None
     on_disk = sorted(p.name for p in (tmp_path / "a1" / "checkpoints").iterdir())
     assert on_disk == [f"{latest.step:012d}"]
+
+
+def test_an_attempt_that_started_over_keeps_the_newer_stored_checkpoint(
+    store: InMemoryStore,
+    repo: RunRepository,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The stored checkpoint of step 50 makes the stage start again from step 0, so every
+    checkpoint the new attempt reports is older than the stored one."""
+    repo.create(_plan(steps=4, checkpoint_every=1))
+    repo.update(_provisioning(FIRST, "a0", "k0"))
+    stored = tmp_path / "stored"
+    stored.mkdir()
+    (stored / "state.json").write_text('{"step": 0}')
+    assert Checkpoints(repo, FIRST).save(AttemptId("a0"), 50, stored)
+    lose_attempt(repo, FIRST, "a0")
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    assert asyncio.run(_supervisor(store, tmp_path).run()) is StageStatus.SUCCEEDED
+    assert repo.state().stage(FIRST).checkpoint == StageCheckpoint(
+        attempt_id=AttemptId("a0"), step=50
+    )
+    assert "step 1 is no newer than it" in caplog.text

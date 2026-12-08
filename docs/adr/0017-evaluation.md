@@ -1,6 +1,6 @@
 # ADR-0017: Evaluation
 
-- **Status:** Accepted; what baseline and final evals score amended by [ADR-0042](0042-post-release-coding-eval-set.md), where they run by [ADR-0044](0044-eval-stage-and-m2-scope.md)
+- **Status:** Accepted; what baseline and final evals score amended by [ADR-0042](0042-post-release-coding-eval-set.md), where they run by [ADR-0044](0044-eval-stage-and-m2-scope.md), the intermediate subset and the degradation reference by [ADR-0048](0048-intermediate-eval-subset.md)
 - **Date:** 2026-12-02
 
 ## Context

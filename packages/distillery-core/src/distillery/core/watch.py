@@ -10,7 +10,9 @@
 - an ended attempt whose node was not yet released has its node terminated and its compute cost
   booked in the run's ledger;
 - a run with nothing left to start or watch is settled: its outcome is recorded, its marker
-  removed and its tracked run ended;
+  removed and its tracked run ended. Whether nothing can move is checked again on the state the
+  outcome is written to, so a run resumed meanwhile is never settled, and a marker removed
+  while the run was resumed is put back;
 - the run's events not yet sent go to the notifiers (``notify``).
 
 Every ``orphan_sweep_interval``, after the runs, nodes that no live attempt owns are terminated.
@@ -157,7 +159,15 @@ class RunWatcher:
         settled = self._settle(repo, plan)
         self._relay.relay(repo)
         if settled:
-            self._active.remove(run_id)
+            self._retire(repo)
+
+    def _retire(self, repo: RunRepository) -> None:
+        """Remove the marker of a settled run, then put it back if the run was resumed
+        meanwhile: a resume marks the run after it changes the state, so it may have marked it
+        again just before the removal."""
+        self._active.remove(repo.run_id)
+        if repo.state().outcome is None:
+            self._active.add(repo.run_id)
 
     def _repo(self, run_id: RunId) -> RunRepository:
         repo = self._repos.get(run_id)
@@ -336,22 +346,37 @@ class RunWatcher:
     def _settle(self, repo: RunRepository, plan: Plan) -> bool:
         """Settle the run once nothing in it can move any more. ``True`` if it is settled."""
         state = repo.known_state()
-        statuses = [state.stage(spec.name).status for spec in plan.graph.stages]
-        if any(s.is_active or s is StageStatus.PREEMPTED for s in statuses):
-            return False
-        if any(_is_ready(spec, state) for spec in plan.graph.stages):
-            return False
-        if any(a.held_node is not None for stage in state.stages.values() for a in stage.attempts):
-            return False
-        if all(s is StageStatus.SUCCEEDED for s in statuses):
-            outcome = RunOutcome.SUCCEEDED
-        elif any(s is StageStatus.FAILED for s in statuses):
-            outcome = RunOutcome.FAILED
-        else:
-            outcome = RunOutcome.STOPPED
-        if _apply(repo, lambda s: s.settle(outcome)):
-            end_run(self._tracker, repo.run_id, outcome)
-        return True
+        if (
+            state.outcome is None
+            and _final_outcome(plan, state) is not None
+            and _apply(repo, lambda s: s.settle(_still_final_outcome(plan, s)))
+        ):
+            end_run(self._tracker, repo.run_id, _still_final_outcome(plan, repo.known_state()))
+        return repo.known_state().outcome is not None
+
+
+def _final_outcome(plan: Plan, state: RunState) -> RunOutcome | None:
+    """How the run ends if nothing in ``state`` can move any more, else ``None``."""
+    statuses = [state.stage(spec.name).status for spec in plan.graph.stages]
+    if any(s.is_active or s is StageStatus.PREEMPTED for s in statuses):
+        return None
+    if any(_is_ready(spec, state) for spec in plan.graph.stages):
+        return None
+    if any(a.held_node is not None for stage in state.stages.values() for a in stage.attempts):
+        return None
+    if all(s is StageStatus.SUCCEEDED for s in statuses):
+        return RunOutcome.SUCCEEDED
+    if any(s is StageStatus.FAILED for s in statuses):
+        return RunOutcome.FAILED
+    return RunOutcome.STOPPED
+
+
+def _still_final_outcome(plan: Plan, state: RunState) -> RunOutcome:
+    """``_final_outcome`` of ``state``; ``StaleAttemptError`` if something can move again."""
+    outcome = _final_outcome(plan, state)
+    if outcome is None:
+        raise StaleAttemptError(f"{state.run_id} can move again")
+    return outcome
 
 
 def _apply(repo: RunRepository, change: Callable[[RunState], RunState]) -> bool:

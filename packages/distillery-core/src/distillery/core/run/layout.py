@@ -1,6 +1,7 @@
 """Every key the platform writes in the ArtifactStore (ADR-0004), in one place.
 
 - ``active/<run_id>``: a marker per run the watcher looks after.
+- ``claim.json``: the run that may spend, one at a time (ADR-0047).
 - ``runs/<run_id>/``: the run, see ``RunLayout``.
 - ``artifacts/<stage_key>/files/``: a stage's committed outputs.
 - ``cache/<stage_key>.json``: the manifest that commits those outputs.
@@ -14,6 +15,8 @@ from typing import Final
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 
 ACTIVE_RUNS: Final = "active/"
+
+RUN_CLAIM: Final = "claim.json"
 
 
 def active_marker(run_id: RunId) -> str:

@@ -3,6 +3,7 @@
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest
 from distillery.core.run.checkpoints import Checkpoints
+from distillery.core.run.claim import AnotherRunActiveError, ClaimContendedError, RunClaim
 from distillery.core.run.files import FileEntry
 from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, cost_usd, total_usd
 from distillery.core.run.log import AppendLog
@@ -26,6 +27,7 @@ from distillery.core.run.state import (
     Attempt,
     AttemptNode,
     NothingToResumeError,
+    OlderCheckpointError,
     RunState,
     StageCheckpoint,
     StageState,
@@ -35,12 +37,14 @@ from distillery.core.run.state import (
 
 __all__ = [
     "ActiveRuns",
+    "AnotherRunActiveError",
     "AppendLog",
     "ArtifactCache",
     "ArtifactManifest",
     "Attempt",
     "AttemptNode",
     "Checkpoints",
+    "ClaimContendedError",
     "CostBasis",
     "CostCategory",
     "FileEntry",
@@ -48,7 +52,9 @@ __all__ = [
     "NodeImage",
     "NodeImageOf",
     "NothingToResumeError",
+    "OlderCheckpointError",
     "Plan",
+    "RunClaim",
     "RunExistsError",
     "RunNotFoundError",
     "RunRepository",

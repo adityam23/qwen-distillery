@@ -117,7 +117,7 @@ def test_run_starts_after_confirmation_and_blocks_a_second_run(
 
 def test_stop_and_resume(invoke: Invoke, run_file: Path) -> None:
     run_id = _started_run(invoke, run_file)
-    assert invoke("resume").exit_code == 1
+    assert invoke("resume").exit_code == 0
     assert f"asked run {run_id} to stop" in invoke("stop").output
     assert "stop requested" in invoke("status", run_id).output
     assert invoke("resume").output.strip() == f"resumed run {run_id}"

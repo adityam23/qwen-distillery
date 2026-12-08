@@ -19,10 +19,10 @@ from distillery.core.api.ids import RunId
 from distillery.core.api.stage import StageStatus
 from distillery.core.config import ConfigError, load_graph
 from distillery.core.planner import PlanningError
-from distillery.core.run import NothingToResumeError
+from distillery.core.run import AnotherRunActiveError, NothingToResumeError
 from distillery.core.run.plan import Plan, StageGraph
 from distillery.core.run.repository import RunNotFoundError
-from distillery.core.service import AnotherRunActiveError, RunView
+from distillery.core.service import RunView
 
 app = typer.Typer(
     name="distillery",

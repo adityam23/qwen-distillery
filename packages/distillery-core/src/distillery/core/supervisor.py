@@ -340,12 +340,13 @@ class Supervisor:
     async def _upload_checkpoints(self) -> None:
         """Upload the newest reported checkpoint until none is pending. One reported while
         another uploads is skipped if a newer one comes before its turn. Once a checkpoint is
-        uploaded, the directories of older ones are deleted. A failed upload is logged and the
-        stage runs on; its next checkpoint, or a new attempt, makes up for it."""
+        uploaded, the directories of older ones are deleted. A failed upload, and a checkpoint no
+        newer than the stored one, are logged and the stage runs on; its next checkpoint, or a
+        new attempt, makes up for it."""
         while (saved := self._pending) is not None:
             self._pending = None
             try:
-                await asyncio.to_thread(
+                recorded = await asyncio.to_thread(
                     self._checkpoints.save, self._tags.attempt_id, saved.step, saved.path
                 )
             except StaleAttemptError:
@@ -353,6 +354,9 @@ class Supervisor:
                 return
             except Exception:
                 _log.exception("uploading the checkpoint of step %s failed", saved.step)
+                continue
+            if not recorded:
+                _log.warning("kept the stored checkpoint: step %s is no newer than it", saved.step)
                 continue
             uploaded = self._on_disk.index(saved.path)
             older, self._on_disk = self._on_disk[:uploaded], self._on_disk[uploaded:]

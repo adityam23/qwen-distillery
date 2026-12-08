@@ -29,6 +29,10 @@ class StaleAttemptError(Exception):
     status the change expected. Another actor changed the stage first."""
 
 
+class OlderCheckpointError(ValueError):
+    """The checkpoint is no newer than the stage's latest, which it must never replace."""
+
+
 class AttemptNode(ApiModel):
     """The node an attempt runs on and the hourly price of the offer it was placed on."""
 
@@ -100,6 +104,9 @@ class RunState(ApiModel):
     stop_requested: bool = False
     outcome: RunOutcome | None = None
     """How the run ended, once the watcher has settled it; cleared by ``resume``."""
+    generation: int = Field(default=0, ge=0)
+    """How many times ``resume`` changed the run. The run claim names the generation it was
+    taken for, so a settle of an earlier generation never frees it (ADR-0047)."""
     event_count: int = Field(default=0, ge=0)
     """How many events the run has: they are ``0`` to ``event_count - 1``. Kept by
     ``RunRepository``, which derives the events of each write from the change it makes."""
@@ -152,6 +159,11 @@ class RunState(ApiModel):
         except StaleAttemptError:
             return False
         return True
+
+    def is_newer_checkpoint(self, stage: StageName, step: int) -> bool:
+        """Whether a checkpoint of ``step`` is newer than the stage's latest, if it has one."""
+        latest = self.stage(stage).checkpoint
+        return latest is None or step > latest.step
 
     def start_attempt(
         self, stage: StageName, *, attempt_id: AttemptId, stage_key: StageKey, now: datetime
@@ -221,11 +233,17 @@ class RunState(ApiModel):
         withdraw the stop request. Every pending stage starts its wait for capacity afresh,
         so time spent stopped never counts towards stalling.
 
-        Raises ``NothingToResumeError`` if no stage is resumable and no stop was requested.
+        A run that has not ended and has nothing to resume is returned as it is, so a resume
+        that crashed before handing the run back to the watcher can be repeated. Raises
+        ``NothingToResumeError`` if the run has ended and no stage is resumable.
         """
         if not self.stop_requested and not any(s.status.is_resumable for s in self.stages.values()):
+            if self.outcome is None:
+                return self
             raise NothingToResumeError(self.run_id)
-        state = self.model_copy(update={"stop_requested": False, "outcome": None})
+        state = self.model_copy(
+            update={"stop_requested": False, "outcome": None, "generation": self.generation + 1}
+        )
         for name, stage in self.stages.items():
             if stage.status.is_resumable or stage.status is StageStatus.PENDING:
                 state = state._with_status(name, StageStatus.PENDING, waiting_since=None)
@@ -256,9 +274,15 @@ class RunState(ApiModel):
         """Make the checkpoint that ``attempt_id`` uploaded for ``step`` the stage's latest.
 
         Only the stage's live attempt may, so a node that outlived its attempt can never move
-        the stage back to an older checkpoint.
+        the stage back to an older checkpoint. Raises ``OlderCheckpointError`` if ``step`` is
+        no newer than the latest, whichever attempt made it, so an attempt that started over
+        instead of resuming cannot replace the checkpoint it should have continued from.
         """
         current = self._current_attempt(stage, attempt_id, ACTIVE_STATUSES, "an active attempt")
+        if not self.is_newer_checkpoint(stage, step):
+            raise OlderCheckpointError(
+                f"{stage} step {step} is not newer than its latest checkpoint"
+            )
         checkpoint = StageCheckpoint(attempt_id=attempt_id, step=step)
         return self.with_stage(stage, current.model_copy(update={"checkpoint": checkpoint}))
 
