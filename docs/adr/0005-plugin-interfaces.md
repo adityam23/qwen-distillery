@@ -1,6 +1,6 @@
 # ADR-0005: Plugin interfaces
 
-- **Status:** Accepted
+- **Status:** Accepted; stage programs amended by [ADR-0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md), the `SandboxPool` protocol by [ADR-0041](0041-synchronous-sandbox-interface.md), the first `DomainPack` by [ADR-0044](0044-eval-stage-and-m2-scope.md)
 - **Date:** 2026-12-02
 
 ## Context

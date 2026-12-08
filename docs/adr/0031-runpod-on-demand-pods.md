@@ -1,6 +1,6 @@
 # ADR-0031: Runpod on-demand pods
 
-- **Status:** Accepted
+- **Status:** Accepted; CPU-only pods added by [ADR-0043](0043-eval-set-builder-as-stages.md)
 - **Date:** 2026-12-07
 - **Supersedes:** the spot, bid, GraphQL and consent parts of ADR-0027 ("API use", "Offers and prices", "Consent", "Lost pods", and the self-destruct and tags bullets of "Cleanup and runaway protection").
 - **Amends:** ADR-0008 (interruptible instances on Community Cloud by default) and the context of ADR-0028 (routine preemption).

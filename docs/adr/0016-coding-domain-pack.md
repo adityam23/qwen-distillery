@@ -1,6 +1,6 @@
 # ADR-0016: Coding domain pack
 
-- **Status:** Accepted
+- **Status:** Accepted; students and data amended by [ADR-0040](0040-slice-1-student-and-data.md), evaluation suites by [ADR-0042](0042-post-release-coding-eval-set.md)
 - **Date:** 2026-12-02
 
 ## Context
