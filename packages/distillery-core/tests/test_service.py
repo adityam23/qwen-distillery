@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from pydantic import JsonValue
 
 from distillery.core import watch
 from distillery.core.api import (
@@ -46,7 +47,7 @@ from distillery.core.watch import RunWatcher
 T0 = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
 
-def _graph(**first: float) -> StageGraph:
+def _graph(**first: JsonValue) -> StageGraph:
     return noop_graph({"steps": 360, **first})
 
 
@@ -93,6 +94,8 @@ def test_plan_prices_each_stage_at_the_cheapestgpu_offer(backend: FakeBackend) -
 def test_plan_errors_before_spending(backend: FakeBackend) -> None:
     with pytest.raises(PlanningError, match="invalid params"):
         _make_plan(_graph(steps=0), backend)
+    with pytest.raises(PlanningError, match=r"secret values in params token; .*secret://NAME"):
+        _make_plan(_graph(token="hf_" + "x" * 24), backend)
     gpu = StageGraph(
         stages=(
             StageSpec(name=FIRST, kind=StageKind.NOOP, resources=ResourceRequirement(gpu_count=2)),

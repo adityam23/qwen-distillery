@@ -18,6 +18,7 @@ references judged so far and judges only the others when it resumes.
 """
 
 import math
+import os
 import shutil
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -28,6 +29,7 @@ from pydantic import Field
 from distillery.core.api import (
     EXIT_RESUMABLE,
     CheckpointSaved,
+    EnvironmentSecrets,
     FrozenModel,
     PluginGroup,
     PluginSection,
@@ -35,7 +37,7 @@ from distillery.core.api import (
     SandboxPool,
     StageChannel,
     StageContext,
-    load_plugin,
+    build_plugin,
 )
 from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.judge import Judging, Limits, Submission
@@ -79,8 +81,8 @@ class Judged(FrozenModel):
 def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | None = None) -> int:
     params = FilterParams.model_validate(context.params)
     if sandbox is None:
-        plugin = load_plugin(PluginGroup.SANDBOXES, params.sandbox.kind)
-        sandbox = cast(SandboxPool, plugin.build(params.sandbox.settings))
+        secrets = EnvironmentSecrets(os.environ)
+        sandbox = cast(SandboxPool, build_plugin(PluginGroup.SANDBOXES, params.sandbox, secrets))
     given = input_set(context)
     candidates = list(given.read_problems(Candidate))
     judging = Judging(sandbox)

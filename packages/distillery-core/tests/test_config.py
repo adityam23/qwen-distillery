@@ -12,7 +12,8 @@ from distillery.core.api import (
     PluginGroup,
     StageKind,
 )
-from distillery.core.api.plugin import load_plugin
+from distillery.core.api.plugin import PluginSection, build_plugin, load_plugin
+from distillery.core.api.secrets import EnvironmentSecrets, SecretNotFoundError
 from distillery.core.config import (
     ConfigError,
     NodeSection,
@@ -202,6 +203,15 @@ def test_entry_point_must_name_a_plugin() -> None:
 def test_plugin_build_validates_settings() -> None:
     plugin = load_plugin(PluginGroup.BACKENDS, "fake")
     assert isinstance(plugin.build({"name": "x"}), FakeBackend)
+
+
+def test_a_stage_builds_the_plugin_its_params_name_with_secrets_from_the_environment() -> None:
+    section = PluginSection.model_validate({"kind": "fake", "name": "secret://LAB"})
+    backend = build_plugin(PluginGroup.BACKENDS, section, EnvironmentSecrets({"LAB": "env"}))
+    assert isinstance(backend, FakeBackend)
+    assert backend.name == "env"
+    with pytest.raises(SecretNotFoundError, match="secret://LAB"):
+        build_plugin(PluginGroup.BACKENDS, section, EnvironmentSecrets({}))
 
 
 @pytest.mark.parametrize(

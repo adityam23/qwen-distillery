@@ -1,6 +1,6 @@
 # ADR-0033: User config and node secrets in M1
 
-- **Status:** Accepted
+- **Status:** Accepted; the plaintext check extended to stage params by [ADR-0051](0051-stage-plugin-secrets-from-the-node-environment.md)
 - **Date:** 2026-12-07
 - **Amends:** ADR-0006 (the M1 inputs and the plaintext-secret check) and ADR-0019 (how nodes get their secrets until the run identity is built).
 
