@@ -23,9 +23,9 @@ from distillery.core.testing import (
     stage_context,
     stage_messages,
 )
+from distillery.domains.coding.codeforces import REQUEST_SECONDS
 from distillery.domains.coding.layout import SetFiles
 from distillery.domains.coding.records import Candidate, Exclusion, Problem, ValidatorJudge
-from distillery.domains.coding.sources import ArchiveSource
 from distillery.domains.coding.stages import collect, input_set, publish
 from distillery.domains.coding.stages import filter as filter_stage
 from distillery.domains.coding.stages.filter import FilterParams, Judged, decide
@@ -36,17 +36,21 @@ from distillery.domains.coding.stages.publish import (
     dataset_card,
 )
 from distillery.domains.coding.testing import (
+    CODEFORCES_ROBOTS,
+    RELEASED_AFTER,
+    SAMPLE,
     SOLUTION,
     TESTS,
     WRONG_SOLUTION,
+    CodeforcesProblem,
     Package,
-    archive_client,
+    codeforces_site,
     contest_archive,
     sample_candidate,
     sample_problem,
+    web_client,
 )
 
-RELEASED_AFTER = date(2026, 2, 27)
 SANDBOX: dict[str, JsonValue] = {"kind": "local"}
 
 
@@ -87,20 +91,31 @@ def _source(contest: str) -> dict[str, JsonValue]:
 
 def _collect(
     tmp_path: Path,
-    archives: Mapping[str, bytes],
-    contests: Sequence[str],
+    sources: Sequence[JsonValue],
+    pages: Mapping[str, bytes],
     *,
+    robots: str | None = None,
+    sleeps: list[float] | None = None,
     stopping: bool = False,
 ) -> tuple[int, SetFiles, str]:
     stdout = io.StringIO()
     params: dict[str, JsonValue] = {
-        "sources": [_source(contest) for contest in contests],
+        "sources": list(sources),
         "released_after": RELEASED_AFTER.isoformat(),
     }
     context = stage_context(tmp_path, params)
-    urls = {_url(contest): archive for contest, archive in archives.items()}
-    code = collect.run(context, _channel(stdout, stopping=stopping), lambda: archive_client(urls))
+    channel = _channel(stdout, stopping=stopping)
+    code = collect.run(
+        context,
+        channel,
+        lambda: web_client(pages, robots),
+        (sleeps if sleeps is not None else []).append,
+    )
     return code, SetFiles(context.output_dir), stdout.getvalue()
+
+
+def _archives(archives: Mapping[str, bytes]) -> dict[str, bytes]:
+    return {_url(contest): archive for contest, archive in archives.items()}
 
 
 def test_collects_problems_of_contests_after_the_release(tmp_path: Path) -> None:
@@ -114,7 +129,8 @@ def test_collects_problems_of_contests_after_the_release(tmp_path: Path) -> None
         ),
         "old2025": contest_archive([Package(name="addition")], start=date(2026, 1, 1)),
     }
-    code, files, stdout = _collect(tmp_path, archives, ["fpc2026", "old2025", "gone2026"])
+    sources = [_source(contest) for contest in ("fpc2026", "old2025", "gone2026")]
+    code, files, stdout = _collect(tmp_path, sources, _archives(archives))
     assert code == 0
     candidates = list(files.read_problems(Candidate))
     assert [candidate.id for candidate in candidates] == [
@@ -129,20 +145,37 @@ def test_collects_problems_of_contests_after_the_release(tmp_path: Path) -> None
         "contest started on 2026-01-01, not after 2026-02-27"
     )
     assert excluded["icpc-gone2026"].startswith("source not fetched: cannot download")
-    assert stage_messages(stdout)[-1] == Progress(step=4)
+    assert stage_messages(stdout)[-1] == Progress(step=5)
 
 
 def test_collect_starts_over_when_asked_to_stop(tmp_path: Path) -> None:
     archives = {"fpc2026": contest_archive([Package(name="addition")])}
-    code, files, _ = _collect(tmp_path, archives, ["fpc2026"], stopping=True)
+    code, files, _ = _collect(tmp_path, [_source("fpc2026")], _archives(archives), stopping=True)
     assert code == EXIT_RESUMABLE
     assert not files.root.exists()
 
 
-def test_each_source_names_a_different_contest() -> None:
-    source = ArchiveSource.model_validate(_source("fpc2026"))
-    with pytest.raises(ValidationError, match="different contest"):
-        collect.CollectParams(sources=(source, source), released_after=RELEASED_AFTER)
+def test_collects_codeforces_problems_requests_apart(tmp_path: Path) -> None:
+    sleeps: list[float] = []
+    site = codeforces_site([CodeforcesProblem(), CodeforcesProblem(index="B", rating=None)])
+    code, files, _ = _collect(
+        tmp_path, [{"kind": "codeforces"}], site, robots=CODEFORCES_ROBOTS, sleeps=sleeps
+    )
+    assert code == 0
+    assert [candidate.id for candidate in files.read_problems(Candidate)] == ["codeforces-2290-a"]
+    assert list(files.read_tests("codeforces-2290-a")) == [SAMPLE]
+    assert [exclusion.id for exclusion in files.read_excluded()] == ["codeforces-2290-b"]
+    assert sleeps == [REQUEST_SECONDS] * 3
+
+
+@pytest.mark.parametrize(
+    "source", [_source("fpc2026"), {"kind": "codeforces"}], ids=["archive", "codeforces"]
+)
+def test_each_source_is_a_different_one(source: dict[str, JsonValue]) -> None:
+    with pytest.raises(ValidationError, match="different one"):
+        collect.CollectParams.model_validate(
+            {"sources": [source, source], "released_after": RELEASED_AFTER}
+        )
 
 
 def _judged(problem_id: str, seconds: float, passed: bool = True, number: int = 0) -> Judged:

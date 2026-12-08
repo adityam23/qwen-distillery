@@ -1,64 +1,66 @@
-"""Where ICPC problem packages are fetched from (ADR-0042, ADR-0049).
+"""Where problems are collected from (ADR-0042, ADR-0049, ADR-0052).
 
-An ``ArchiveSource`` is a contest archive: one zip holding a zip per problem, with the contest's
-``problems.yaml`` and ``contest.yaml``, as the Delft contests publish them. A ``GitSource`` is a
-directory of problem packages in a git repository at a fixed commit, as ``mzuenni/kattis-export``
-holds GCPC. Fetching is polite: one request at a time, under a generic user agent, and only where
-the site's ``robots.txt`` allows it.
+An ``ArchiveSource`` is an ICPC contest archive: one zip holding a zip per problem, with the
+contest's ``problems.yaml`` and ``contest.yaml``, as the Delft contests publish them. A
+``GitSource`` is a directory of ICPC problem packages in a git repository at a fixed commit, as
+``mzuenni/kattis-export`` holds GCPC. A ``CodeforcesSource`` is every Codeforces contest
+(``distillery.domains.coding.codeforces``).
 """
 
 import subprocess
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
-from urllib.parse import urljoin
-from urllib.robotparser import RobotFileParser
 
 import httpx
 from pydantic import Field
 
 from distillery.core.api import FrozenModel
+from distillery.domains.coding import codeforces
+from distillery.domains.coding.codeforces import CodeforcesSource
 from distillery.domains.coding.files import FormatError, as_list, as_mapping, as_number, read_yaml
-from distillery.domains.coding.icpc import Contest
+from distillery.domains.coding.icpc import SOURCE, Contest, problem_id_of, read_package
+from distillery.domains.coding.records import Collected, Exclusion
+from distillery.domains.coding.web import Robots, SourceError
 
-USER_AGENT: Final = "qwen-distillery"
-_TIMEOUT: Final = httpx.Timeout(30.0, read=300.0)
 _PACKAGE: Final = "problem.yaml"
 
 
-class SourceError(RuntimeError):
-    """A source could not be fetched; the message says why. A source whose files do not hold
-    what they should raises ``FormatError``."""
+class _IcpcSource(FrozenModel):
+    """The ICPC problem packages of one contest."""
 
-
-class ArchiveSource(FrozenModel):
-    """A contest archive zip at ``url``."""
-
-    kind: Literal["archive"] = "archive"
-    url: str = Field(pattern=r"^https://")
     contest: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$")
     """The contest's name in problem ids."""
     difficulty: str
 
+    @property
+    def name(self) -> str:
+        """The source's name, unique among a stage's sources."""
+        return f"{SOURCE}-{self.contest}"
 
-class GitSource(FrozenModel):
+
+class ArchiveSource(_IcpcSource):
+    """A contest archive zip at ``url``."""
+
+    kind: Literal["archive"] = "archive"
+    url: str = Field(pattern=r"^https://")
+
+
+class GitSource(_IcpcSource):
     """The problem packages in ``path`` of ``repository`` at ``revision``."""
 
     kind: Literal["git"] = "git"
     repository: str = Field(pattern=r"^(https|file)://")
     revision: str = Field(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
     path: str = Field(min_length=1)
-    contest: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$")
-    """The contest's name in problem ids."""
-    difficulty: str
     date: date
     """When the contest started: the repository does not say."""
 
 
-type Source = Annotated[ArchiveSource | GitSource, Field(discriminator="kind")]
+type Source = Annotated[ArchiveSource | GitSource | CodeforcesSource, Field(discriminator="kind")]
 
 
 @dataclass(frozen=True)
@@ -70,7 +72,27 @@ class Fetched:
     """Each problem's package directory, by the problem's short name."""
 
 
-def fetch(source: Source, directory: Path, client: httpx.Client) -> Fetched:
+def collect(
+    source: Source,
+    directory: Path,
+    client: httpx.Client,
+    released_after: date,
+    sleep: Callable[[float], None],
+) -> Iterator[Collected]:
+    """Each problem of ``source``, read one at a time in ``directory``, which must be empty.
+    Problems of contests that started on or before ``released_after`` are excluded. When the
+    source cannot be fetched, the last record is an exclusion under the source's name that says
+    why."""
+    try:
+        if isinstance(source, CodeforcesSource):
+            yield from codeforces.collect(client, released_after, sleep)
+        else:
+            yield from _collect_packages(source, directory, client, released_after)
+    except (SourceError, FormatError) as error:
+        yield Exclusion(id=source.name, reason=f"source not fetched: {error}")
+
+
+def fetch(source: ArchiveSource | GitSource, directory: Path, client: httpx.Client) -> Fetched:
     """Fetch ``source`` into ``directory``, which must be empty. Raises ``SourceError`` or
     ``FormatError``."""
     if isinstance(source, ArchiveSource):
@@ -78,13 +100,21 @@ def fetch(source: Source, directory: Path, client: httpx.Client) -> Fetched:
     return _fetch_git(source, directory)
 
 
-def http_client() -> httpx.Client:
-    """The client sources are fetched with."""
-    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=_TIMEOUT, follow_redirects=True)
+def _collect_packages(
+    source: ArchiveSource | GitSource, directory: Path, client: httpx.Client, released_after: date
+) -> Iterator[Collected]:
+    fetched = fetch(source, directory, client)
+    contest = fetched.contest
+    for name, package in fetched.packages.items():
+        if contest.date <= released_after:
+            reason = f"contest started on {contest.date}, not after {released_after}"
+            yield Exclusion(id=problem_id_of(contest, name), reason=reason)
+        else:
+            yield read_package(package, name, contest)
 
 
 def _fetch_archive(source: ArchiveSource, directory: Path, client: httpx.Client) -> Fetched:
-    _check_robots(source.url, client)
+    Robots(source.url, client).check(source.url)
     archive = directory / "archive.zip"
     try:
         with client.stream("GET", source.url) as response:
@@ -149,20 +179,6 @@ def _git(directory: Path, arguments: list[str]) -> None:
         raise SourceError(f"git {arguments[0]} failed: {error.stderr.strip()}") from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"git {arguments[0]} timed out") from None
-
-
-def _check_robots(url: str, client: httpx.Client) -> None:
-    robots_url = urljoin(url, "/robots.txt")
-    try:
-        response = client.get(robots_url)
-    except httpx.HTTPError as error:
-        raise SourceError(f"cannot read {robots_url}: {error}") from None
-    if response.status_code >= 400:
-        return
-    robots = RobotFileParser()
-    robots.parse(response.text.splitlines())
-    if not robots.can_fetch(USER_AGENT, url):
-        raise SourceError(f"{robots_url} does not allow fetching {url}")
 
 
 def _extract(archive: Path, destination: Path) -> None:

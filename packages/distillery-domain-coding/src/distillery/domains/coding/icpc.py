@@ -22,6 +22,7 @@ from distillery.domains.coding.files import (
 )
 from distillery.domains.coding.records import (
     Candidate,
+    Collected,
     DefaultJudge,
     Exclusion,
     Judge,
@@ -29,7 +30,7 @@ from distillery.domains.coding.records import (
     TestKind,
     ValidatorJudge,
 )
-from distillery.domains.coding.statement import StatementError, to_markdown
+from distillery.domains.coding.statement import to_markdown
 
 SOURCE: Final = "icpc"
 
@@ -56,9 +57,7 @@ class Contest:
     """Time limits by problem, from the contest's ``problems.yaml``."""
 
 
-def read_package(
-    directory: Path, name: str, contest: Contest
-) -> tuple[Candidate, list[Test]] | Exclusion:
+def read_package(directory: Path, name: str, contest: Contest) -> Collected:
     """The problem ``name`` of ``contest``, whose package is in ``directory``, with its tests.
     ``name`` is the problem's short name in the contest, such as ``animalattire``."""
     problem_id = problem_id_of(contest, name)
@@ -66,8 +65,6 @@ def read_package(
         return _read(directory, name, contest, problem_id)
     except FormatError as error:
         return Exclusion(id=problem_id, reason=str(error))
-    except StatementError as error:
-        return Exclusion(id=problem_id, reason=f"statement does not convert: {error}")
 
 
 def problem_id_of(contest: Contest, name: str) -> str:
