@@ -67,13 +67,10 @@ CMD ["distillery-supervisor", "--help"]
 FROM node-base AS node
 COPY --from=node-build /opt/distillery /opt/distillery
 
-# The pandoc release the statement conversion is tested with, checked against its digest.
+# The pandoc release the statement conversion is tested with, the same one CI installs.
 FROM docker.io/library/python:3.12-slim-bookworm AS pandoc
-ADD --checksum=sha256:8f8f67fdd540b6519326b0ac49d5c55c5d5d15e43920e80a086e02c8aff83268 \
-    https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-linux-amd64.tar.gz \
-    /tmp/pandoc.tar.gz
-RUN tar -xzf /tmp/pandoc.tar.gz -C /tmp \
-    && install -D /tmp/pandoc-3.7.0.2/bin/pandoc /out/pandoc
+RUN --mount=type=bind,source=tools/install_pandoc.py,target=/tmp/install_pandoc.py \
+    python /tmp/install_pandoc.py /out
 
 # The coding eval set builder image, for collect, filter and publish (ADR-0049): pandoc to
 # convert statements, git to fetch sources, g++ to compile output validators in the sandbox.
