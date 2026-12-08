@@ -1,8 +1,11 @@
-"""What a plugin package exposes through its entry point (ADR-0005)."""
+"""What a plugin package exposes through its entry point (ADR-0005), and how a plugin is found
+by its name. Stage processes use ``load_plugin`` to build the plugins their params name, such
+as a sandbox pool, since they may import nothing of the core but this API."""
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from importlib.metadata import entry_points
 
 from pydantic import BaseModel
 
@@ -38,3 +41,20 @@ class Plugin[C: BaseModel, T]:
     def build(self, settings: Mapping[str, object]) -> T:
         """Validate ``settings`` against the config model and create the implementation."""
         return self.create(self.config_model.model_validate(settings))
+
+
+class UnknownPluginError(LookupError):
+    pass
+
+
+def load_plugin(group: PluginGroup, name: str) -> Plugin[BaseModel, object]:
+    """The plugin ``name`` of ``group``. Raises ``UnknownPluginError`` naming the ones found."""
+    found = entry_points(group=group.value)
+    matches = found.select(name=name)
+    if not matches:
+        available = ", ".join(sorted(found.names)) or "none installed"
+        raise UnknownPluginError(f"no {group.value} plugin {name!r} (available: {available})")
+    plugin = next(iter(matches)).load()
+    if not isinstance(plugin, Plugin):
+        raise TypeError(f"entry point {group.value}:{name} is not a Plugin")
+    return plugin  # pyright: ignore[reportUnknownVariableType]

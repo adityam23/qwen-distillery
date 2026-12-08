@@ -17,7 +17,8 @@ import argparse
 import queue
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -76,19 +77,6 @@ def parse_message(line: str | bytes) -> Progress | CheckpointSaved:
     return _MESSAGE.validate_json(line)
 
 
-def python_module_command(module: str, context_file: Path) -> list[str]:
-    """The command line that runs ``module`` as a stage process, with the interpreter that runs
-    the caller, which on a node is the image's."""
-    return [sys.executable, "-m", module, "--context", str(context_file)]
-
-
-def params_as[P: BaseModel](params: BaseModel, model: type[P]) -> P:
-    """``params`` as the program's ``model``, which the planner validated them with."""
-    if not isinstance(params, model):
-        raise TypeError(f"expected {model.__name__}, got {type(params).__name__}")
-    return params
-
-
 class StageProgram(Protocol):
     """How the core plans a stage kind and starts its process on a node."""
 
@@ -112,6 +100,26 @@ class StageProgram(Protocol):
         """The command line that runs the stage with the given context file, in the node image
         of the stage's kind."""
         ...
+
+
+@dataclass(frozen=True)
+class ModuleProgram[P: BaseModel]:
+    """A ``StageProgram`` whose stage process runs ``module`` with the interpreter that runs the
+    caller, which on a node is the image's."""
+
+    module: str
+    implementation_version: str
+    params_model: type[P]
+    estimate: Callable[[P], timedelta]
+    """How long the stage runs with the params the planner validated, without node start-up."""
+
+    def estimate_duration(self, params: BaseModel) -> timedelta:
+        if not isinstance(params, self.params_model):
+            raise TypeError(f"expected {self.params_model.__name__}, got {type(params).__name__}")
+        return self.estimate(params)
+
+    def command(self, context_file: Path) -> list[str]:
+        return [sys.executable, "-m", self.module, "--context", str(context_file)]
 
 
 type StagePrograms = Mapping[StageKind, StageProgram]

@@ -28,7 +28,7 @@ from distillery.core.api.backend import Backend
 from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventName
 from distillery.core.api.mesh import MESH_PROXY_ENV
 from distillery.core.api.notify import Notifier
-from distillery.core.api.plugin import Plugin, PluginGroup
+from distillery.core.api.plugin import Plugin, PluginGroup, UnknownPluginError, load_plugin
 from distillery.core.api.secrets import SECRET_SCHEME, SecretError, SecretProvider, SecretRef
 from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore
@@ -42,7 +42,6 @@ from distillery.core.node import (
     NodeEnvironment,
 )
 from distillery.core.notify import FilteredNotifier
-from distillery.core.plugins import UnknownPluginError, load_plugin
 from distillery.core.run.plan import NodeImage, StageGraph
 from distillery.core.secrets import plaintext_secrets, resolve_secrets
 

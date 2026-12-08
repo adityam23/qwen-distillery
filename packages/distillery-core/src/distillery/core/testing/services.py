@@ -17,9 +17,8 @@ from typing import cast
 import pytest
 from pydantic import SecretStr
 
-from distillery.core.api.plugin import PluginGroup
+from distillery.core.api.plugin import PluginGroup, load_plugin
 from distillery.core.api.secrets import SecretError, SecretProvider, SecretRef
-from distillery.core.plugins import load_plugin
 
 
 def local_secret(name: str) -> SecretStr:

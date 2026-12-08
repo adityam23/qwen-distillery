@@ -41,21 +41,20 @@ from distillery.core.api.execution import execute, run_concurrently
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
 from distillery.core.api.mesh import MESH_PROXY_ENV, mesh_proxy
 from distillery.core.api.notify import Notifier
-from distillery.core.api.plugin import Plugin, PluginGroup
+from distillery.core.api.plugin import Plugin, PluginGroup, UnknownPluginError, load_plugin
 from distillery.core.api.program import (
     EXIT_RESUMABLE,
     CheckpointSaved,
     Command,
     CommandName,
+    ModuleProgram,
     Progress,
     StageChannel,
     StageContext,
     StageMessage,
     StageProgram,
     StagePrograms,
-    params_as,
     parse_message,
-    python_module_command,
     read_context,
 )
 from distillery.core.api.sandbox import (
@@ -127,6 +126,7 @@ __all__ = [
     "GenerationResult",
     "Isolation",
     "LaunchRejectedError",
+    "ModuleProgram",
     "NoCapacityError",
     "NodeHandle",
     "NodeLaunch",
@@ -169,13 +169,13 @@ __all__ = [
     "TeacherRejectedError",
     "TrackedStage",
     "Tracker",
+    "UnknownPluginError",
     "event_name",
     "execute",
+    "load_plugin",
     "mesh_proxy",
-    "params_as",
     "parse_message",
     "pass_at_1",
-    "python_module_command",
     "read_context",
     "run_concurrently",
 ]

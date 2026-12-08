@@ -6,12 +6,9 @@ image.
 """
 
 from datetime import timedelta
-from pathlib import Path
 from typing import Final
 
-from pydantic import BaseModel
-
-from distillery.core.api import params_as, python_module_command
+from distillery.core.api import ModuleProgram
 from distillery.engines.axolotl.params import TrainSftParams
 
 AXOLOTL_VERSION: Final = "0.21.1"
@@ -21,28 +18,18 @@ other, since the stage key does not include the node image."""
 _REVISION: Final = "1"
 """The revision of this package's own translation and control of Axolotl."""
 
-_RUNTIME_MODULE: Final = "distillery.engines.axolotl.runtime"
+
+def _estimate(params: TrainSftParams) -> timedelta:
+    examples = params.max_examples * params.num_epochs
+    return params.estimated_startup + examples * timedelta(
+        seconds=params.estimated_seconds_per_example
+    )
 
 
-class AxolotlSftProgram:
-    @property
-    def implementation_version(self) -> str:
-        return f"{_REVISION}+axolotl-{AXOLOTL_VERSION}"
-
-    @property
-    def params_model(self) -> type[BaseModel]:
-        return TrainSftParams
-
-    def estimate_duration(self, params: BaseModel) -> timedelta:
-        sft = params_as(params, TrainSftParams)
-        examples = sft.max_examples * sft.num_epochs
-        return sft.estimated_startup + examples * timedelta(
-            seconds=sft.estimated_seconds_per_example
-        )
-
-    def command(self, context_file: Path) -> list[str]:
-        return python_module_command(_RUNTIME_MODULE, context_file)
-
-
-PROGRAM: Final = AxolotlSftProgram()
+PROGRAM: Final = ModuleProgram(
+    module="distillery.engines.axolotl.runtime",
+    implementation_version=f"{_REVISION}+axolotl-{AXOLOTL_VERSION}",
+    params_model=TrainSftParams,
+    estimate=_estimate,
+)
 """What the ``train_sft`` entry point names."""

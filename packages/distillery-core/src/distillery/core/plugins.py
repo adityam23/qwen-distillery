@@ -1,33 +1,14 @@
-"""Plugin discovery through Python entry points (ADR-0005, ADR-0037).
+"""Stage program discovery through Python entry points (ADR-0037).
 
-Each entry point of a plugin group names a ``Plugin`` (``distillery.core.api.plugin``); each one
-of ``distillery.stages`` names a ``StageProgram``.
+Each entry point of ``distillery.stages`` names a ``StageProgram``. Plugins are found by
+``distillery.core.api.plugin.load_plugin``.
 """
 
 from importlib.metadata import entry_points
 
-from pydantic import BaseModel
-
-from distillery.core.api.plugin import Plugin, PluginGroup
+from distillery.core.api.plugin import PluginGroup
 from distillery.core.api.program import StageProgram, StagePrograms
 from distillery.core.api.stage import StageKind
-
-
-class UnknownPluginError(LookupError):
-    pass
-
-
-def load_plugin(group: PluginGroup, name: str) -> Plugin[BaseModel, object]:
-    """The plugin ``name`` of ``group``. Raises ``UnknownPluginError`` naming the ones found."""
-    found = entry_points(group=group.value)
-    matches = found.select(name=name)
-    if not matches:
-        available = ", ".join(sorted(found.names)) or "none installed"
-        raise UnknownPluginError(f"no {group.value} plugin {name!r} (available: {available})")
-    plugin = next(iter(matches)).load()
-    if not isinstance(plugin, Plugin):
-        raise TypeError(f"entry point {group.value}:{name} is not a Plugin")
-    return plugin  # pyright: ignore[reportUnknownVariableType]
 
 
 def load_programs() -> StagePrograms:

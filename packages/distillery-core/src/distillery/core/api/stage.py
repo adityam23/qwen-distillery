@@ -9,6 +9,9 @@ class StageKind(StrEnum):
     kinds of ADR-0004 are added with the programs that run them."""
 
     NOOP = "noop"
+    COLLECT = "collect"
+    FILTER = "filter"
+    PUBLISH = "publish"
     TRAIN_SFT = "train_sft"
 
 
