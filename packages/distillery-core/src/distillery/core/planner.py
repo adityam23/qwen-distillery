@@ -18,6 +18,7 @@ from distillery.core.api.ids import RunId, StageName
 from distillery.core.api.program import StagePrograms
 from distillery.core.run.ledger import cost_usd, round_usd
 from distillery.core.run.plan import NodeImageOf, Plan, StageGraph, StagePlacement, StageSpec
+from distillery.core.secrets import plaintext_secrets
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,11 @@ def make_plan(
         program = programs.get(spec.kind)
         if program is None:
             raise PlanningError(f"stage {spec.name!r}: no program for kind {spec.kind}")
+        if found := plaintext_secrets(spec.params, program.params_model):
+            raise PlanningError(
+                f"stage {spec.name!r}: secret values in params {', '.join(found)}; give each to "
+                "nodes through node.env and write secret://NAME instead (ADR-0051)"
+            )
         try:
             params = program.params_model.model_validate(spec.params)
         except ValidationError as error:

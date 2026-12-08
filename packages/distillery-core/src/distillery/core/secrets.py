@@ -1,4 +1,4 @@
-"""``secret://`` references in plugin settings: resolving them and refusing plaintext secrets.
+"""Refusing plaintext secrets in plugin settings and stage params.
 
 ADR-0006, ADR-0033: no config layer may hold a secret value. A setting is refused when it looks
 like a credential (a known key prefix), and so is any value other than a reference in a field
@@ -12,7 +12,7 @@ from typing import Final, Union, get_args, get_origin
 
 from pydantic import BaseModel, JsonValue, SecretStr
 
-from distillery.core.api.secrets import SECRET_SCHEME, SecretProvider, SecretRef
+from distillery.core.api.secrets import SECRET_SCHEME
 
 _CREDENTIAL: Final = re.compile(
     r"""^(
@@ -27,17 +27,6 @@ _CREDENTIAL: Final = re.compile(
     )$""",
     re.VERBOSE,
 )
-
-
-def resolve_secrets(value: JsonValue, provider: SecretProvider) -> JsonValue:
-    """``value`` with every string that is a ``secret://`` reference replaced by its value."""
-    if isinstance(value, str) and value.startswith(SECRET_SCHEME):
-        return provider.get(SecretRef.parse(value)).get_secret_value()
-    if isinstance(value, dict):
-        return {k: resolve_secrets(v, provider) for k, v in value.items()}
-    if isinstance(value, list):
-        return [resolve_secrets(v, provider) for v in value]
-    return value
 
 
 def plaintext_secrets(settings: dict[str, JsonValue], model: type[BaseModel]) -> list[str]:

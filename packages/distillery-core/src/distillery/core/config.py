@@ -34,7 +34,13 @@ from distillery.core.api.plugin import (
     UnknownPluginError,
     load_plugin,
 )
-from distillery.core.api.secrets import SECRET_SCHEME, SecretError, SecretProvider, SecretRef
+from distillery.core.api.secrets import (
+    SECRET_SCHEME,
+    SecretError,
+    SecretProvider,
+    SecretRef,
+    resolve_secrets,
+)
 from distillery.core.api.stage import StageKind
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import Tracker
@@ -48,7 +54,7 @@ from distillery.core.node import (
 )
 from distillery.core.notify import FilteredNotifier
 from distillery.core.run.plan import NodeImage, StageGraph
-from distillery.core.secrets import plaintext_secrets, resolve_secrets
+from distillery.core.secrets import plaintext_secrets
 
 
 class ConfigError(Exception):

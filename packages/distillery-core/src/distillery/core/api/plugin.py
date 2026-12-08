@@ -1,6 +1,6 @@
 """What a plugin package exposes through its entry point (ADR-0005), and how a plugin is found
-by its name. Stage processes use ``load_plugin`` to build the plugins their params name, such
-as a sandbox pool, since they may import nothing of the core but this API."""
+by its name. Stage processes use ``build_plugin`` to build the plugins their params name, such
+as a sandbox pool or a teacher, since they may import nothing of the core but this API."""
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -8,6 +8,8 @@ from enum import StrEnum
 from importlib.metadata import entry_points
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+from distillery.core.api.secrets import SecretProvider, resolve_secrets
 
 
 class PluginGroup(StrEnum):
@@ -71,3 +73,11 @@ def load_plugin(group: PluginGroup, name: str) -> Plugin[BaseModel, object]:
     if not isinstance(plugin, Plugin):
         raise TypeError(f"entry point {group.value}:{name} is not a Plugin")
     return plugin  # pyright: ignore[reportUnknownVariableType]
+
+
+def build_plugin(group: PluginGroup, section: PluginSection, secrets: SecretProvider) -> object:
+    """The plugin ``section`` names, built from its settings once their ``secret://`` references
+    are resolved through ``secrets``. A stage process passes ``EnvironmentSecrets(os.environ)``."""
+    settings = resolve_secrets(section.settings, secrets)
+    assert isinstance(settings, dict)
+    return load_plugin(group, section.kind).build(settings)

@@ -10,9 +10,10 @@ interface, added with the Infisical provider; a local provider is not forced to 
 """
 
 import re
+from collections.abc import Mapping
 from typing import Final, Protocol, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, JsonValue, SecretStr
 
 from distillery.core.api._model import ApiModel
 
@@ -51,3 +52,29 @@ class SecretProvider(Protocol):
     def get(self, ref: SecretRef) -> SecretStr:
         """The value of ``ref``. Raises ``SecretNotFoundError`` if none is stored."""
         ...
+
+
+class EnvironmentSecrets:
+    """Secrets held in environment variables, each named after its secret: ``secret://HF_TOKEN``
+    is the variable ``HF_TOKEN``. A stage process reads the secrets its params reference this way,
+    from the variables the config's ``node.env`` gives every node."""
+
+    def __init__(self, environ: Mapping[str, str]) -> None:
+        self._environ = environ
+
+    def get(self, ref: SecretRef) -> SecretStr:
+        value = self._environ.get(ref.name)
+        if value is None:
+            raise SecretNotFoundError(str(ref))
+        return SecretStr(value)
+
+
+def resolve_secrets(value: JsonValue, provider: SecretProvider) -> JsonValue:
+    """``value`` with every string that is a ``secret://`` reference replaced by its value."""
+    if isinstance(value, str) and value.startswith(SECRET_SCHEME):
+        return provider.get(SecretRef.parse(value)).get_secret_value()
+    if isinstance(value, dict):
+        return {k: resolve_secrets(v, provider) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve_secrets(v, provider) for v in value]
+    return value

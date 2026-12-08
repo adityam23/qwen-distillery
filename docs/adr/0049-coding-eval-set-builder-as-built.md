@@ -1,6 +1,6 @@
 # ADR-0049: The coding eval set builder as built, for official-test sources
 
-- **Status:** Accepted
+- **Status:** Accepted; how `filter` builds its sandbox plugin amended by [ADR-0051](0051-stage-plugin-secrets-from-the-node-environment.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0042 (figures, difficulty, time limits, publishing) and ADR-0043 (the stages that exist, and where their kinds live).
 

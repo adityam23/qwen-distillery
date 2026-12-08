@@ -46,6 +46,7 @@ from distillery.core.api.plugin import (
     PluginGroup,
     PluginSection,
     UnknownPluginError,
+    build_plugin,
     load_plugin,
 )
 from distillery.core.api.program import (
@@ -74,10 +75,12 @@ from distillery.core.api.sandbox import (
 from distillery.core.api.secrets import (
     SECRET_NAME_PATTERN,
     SECRET_SCHEME,
+    EnvironmentSecrets,
     SecretError,
     SecretNotFoundError,
     SecretProvider,
     SecretRef,
+    resolve_secrets,
 )
 from distillery.core.api.stage import NonSemantic, StageKind, StageStatus
 from distillery.core.api.store import (
@@ -118,6 +121,7 @@ __all__ = [
     "CommandName",
     "DomainPack",
     "ETag",
+    "EnvironmentSecrets",
     "EvalAnswer",
     "EvalProblem",
     "EvalSuite",
@@ -177,6 +181,7 @@ __all__ = [
     "TrackedStage",
     "Tracker",
     "UnknownPluginError",
+    "build_plugin",
     "event_name",
     "execute",
     "load_plugin",
@@ -184,5 +189,6 @@ __all__ = [
     "parse_message",
     "pass_at_1",
     "read_context",
+    "resolve_secrets",
     "run_concurrently",
 ]

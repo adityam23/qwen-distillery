@@ -36,7 +36,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0030](0030-m1-spike-results.md) | M1 spike results | Accepted |
 | [0031](0031-runpod-on-demand-pods.md) | Runpod on-demand pods | Accepted (amended by [0043](0043-eval-set-builder-as-stages.md)) |
 | [0032](0032-watcher-protocol-as-built.md) | The watcher protocol as built in M1 | Accepted (amended by [0039](0039-a-failed-stage-says-why.md)) |
-| [0033](0033-user-config-and-node-secrets-in-m1.md) | User config and node secrets in M1 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
+| [0033](0033-user-config-and-node-secrets-in-m1.md) | User config and node secrets in M1 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0051](0051-stage-plugin-secrets-from-the-node-environment.md)) |
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
 | [0035](0035-m1-as-delivered-and-roadmap.md) | M1 as delivered, and what moves to M2 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0036](0036-no-code-comments.md) | No code comments | Accepted |
@@ -52,5 +52,6 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted |
 | [0047](0047-one-run-claim.md) | One run at a time, enforced by a run claim | Accepted |
 | [0048](0048-intermediate-eval-subset.md) | The intermediate-eval subset and what degradation compares | Accepted |
-| [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted |
+| [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted (amended by [0051](0051-stage-plugin-secrets-from-the-node-environment.md)) |
 | [0050](0050-checks-run-on-github-and-gate-merges.md) | The checks run on GitHub and gate every merge | Accepted |
+| [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |

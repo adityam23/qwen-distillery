@@ -2,19 +2,11 @@
 
 from collections.abc import Mapping
 
-from pydantic import SecretStr
-
-from distillery.core.api.secrets import SecretNotFoundError, SecretRef
+from distillery.core.api.secrets import EnvironmentSecrets, SecretRef
 
 
-class InMemorySecrets:
+class InMemorySecrets(EnvironmentSecrets):
     """Secrets given as ``{"secret://NAME": "value"}``."""
 
     def __init__(self, values: Mapping[str, str] | None = None) -> None:
-        self._values = {SecretRef.parse(k): SecretStr(v) for k, v in (values or {}).items()}
-
-    def get(self, ref: SecretRef) -> SecretStr:
-        try:
-            return self._values[ref]
-        except KeyError:
-            raise SecretNotFoundError(str(ref)) from None
+        super().__init__({SecretRef.parse(k).name: v for k, v in (values or {}).items()})
