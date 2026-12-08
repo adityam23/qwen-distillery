@@ -27,6 +27,7 @@ FIRST: Final = StageName("first")
 SECOND: Final = StageName("second")
 RUN_ID: Final = RunId("r1")
 ONE_GPU: Final = ResourceRequirement(gpu_count=1)
+NO_GPU: Final = ResourceRequirement(gpu_count=0)
 
 
 def gpu_offer(
@@ -38,13 +39,26 @@ def gpu_offer(
     gpu_memory_gb: int = 24,
     backend: str = "fake",
 ) -> Offer:
-    """An on-demand GPU offer, the only kind Runpod makes."""
+    """An on-demand GPU offer."""
     return Offer(
         backend=backend,
         offer_id=offer_id,
         gpu_type=gpu_type,
         gpu_count=gpu_count,
         gpu_memory_gb=gpu_memory_gb,
+        price_per_hour=Decimal(price),
+        interruptible=False,
+    )
+
+
+def cpu_offer(offer_id: str = "cpu", price: str = "0.06", *, backend: str = "fake") -> Offer:
+    """An on-demand CPU offer."""
+    return Offer(
+        backend=backend,
+        offer_id=offer_id,
+        gpu_type=None,
+        gpu_count=0,
+        gpu_memory_gb=0,
         price_per_hour=Decimal(price),
         interruptible=False,
     )

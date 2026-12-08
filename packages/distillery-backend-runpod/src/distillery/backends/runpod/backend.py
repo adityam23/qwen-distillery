@@ -1,23 +1,27 @@
 """The ``runpod`` Backend (ADR-0031).
 
-Runpod has retired spot pods, so every offer is an on-demand GPU pod on Community or Secure
-Cloud at its list price; the plan's price cap bounds what a run spends. An offer's id is the
-``PodShape`` its pod is created with, so the create asks for the same host floors, the CUDA
-version included, that the catalog was read with. Pod names carry the run, stage and attempt
-(``naming``).
+Runpod has retired spot pods, so every offer is an on-demand pod at its list price; the plan's
+price cap bounds what a run spends. A stage that needs GPUs gets GPU pods on Community or Secure
+Cloud; a stage that needs none gets CPU pods, which Runpod runs on Secure Cloud only (ADR-0043).
+An offer's id is the ``PodShape`` its pod is created with, so the create asks for the same
+machine, host floors and CUDA version included, that the catalog was read with. Pod names carry
+the run, stage and attempt (``naming``).
 """
 
 import math
 from concurrent.futures import ThreadPoolExecutor
 from typing import Final
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
 from distillery.backends.runpod.rest import (
     Availability,
     Cloud,
+    CpuPodShape,
+    CpuType,
+    GpuPodShape,
     GpuType,
     PodHost,
     PodShape,
@@ -40,6 +44,7 @@ NAME: Final = "runpod"
 _CAPABILITIES: Final = BackendCapabilities(joins_mesh=True)
 _CLOUDS: Final = (Cloud.COMMUNITY, Cloud.SECURE)
 """In order of preference at the same price."""
+_SHAPE: Final = TypeAdapter[PodShape](PodShape)
 _STATUS: Final = {
     PodStatus.PROVISIONING: NodeStatus.PENDING,
     PodStatus.STARTING: NodeStatus.PENDING,
@@ -66,13 +71,21 @@ class RunpodBackend:
         return _CAPABILITIES
 
     def offers(self, requirement: ResourceRequirement) -> list[Offer]:
-        """An offer for every GPU type in stock that fits, per cloud, cheapest first. At the same
-        price, more stock first, so fewer creates fail before one is placed; then Community
-        before Secure, kept by a stable sort in the order of ``_CLOUDS``. A stage without GPUs
-        gets none: CPU pods are not supported yet."""
+        """An offer for every machine in stock that fits, cheapest first, and at the same price,
+        more stock first, so fewer creates fail before one is placed. A stage that needs GPUs
+        gets GPU pods, a stage that needs none CPU pods."""
+        ranked = (
+            self._gpu_offers(requirement)
+            if requirement.gpu_count
+            else self._cpu_offers(requirement)
+        )
+        ranked.sort(key=lambda r: (r[0].price_per_hour, -r[1].rank))
+        return [offer for offer, _ in ranked]
+
+    def _gpu_offers(self, requirement: ResourceRequirement) -> list[tuple[Offer, Availability]]:
+        """One offer per GPU type and cloud. Community comes before Secure at the same price,
+        kept by the stable sort in the order of ``_CLOUDS``."""
         count = requirement.gpu_count
-        if count == 0:
-            return []
         hosts = [
             PodHost(
                 cloud=cloud,
@@ -90,10 +103,22 @@ class RunpodBackend:
             for gpu in catalog:
                 if not (gpu.deployable(host.cloud, count) and _fits(gpu, requirement)):
                     continue
-                shape = PodShape(host=host, gpu_type=gpu.id, disk_gb=requirement.disk_gb)
-                ranked.append((_offer(shape, gpu), gpu.availability))
-        ranked.sort(key=lambda r: (r[0].price_per_hour, -r[1].rank))
-        return [offer for offer, _ in ranked]
+                shape = GpuPodShape(host=host, gpu_type=gpu.id, disk_gb=requirement.disk_gb)
+                ranked.append((_gpu_offer(shape, gpu), gpu.availability))
+        return ranked
+
+    def _cpu_offers(self, requirement: ResourceRequirement) -> list[tuple[Offer, Availability]]:
+        """One offer per CPU type in stock, with the fewest vCPUs that meet the requirement."""
+        ranked: list[tuple[Offer, Availability]] = []
+        for cpu in self._rest.cpu_types():
+            vcpus = _vcpus(cpu, requirement)
+            if vcpus is None or cpu.availability is Availability.NONE:
+                continue
+            shape = CpuPodShape(
+                kind="cpu", cpu_type=cpu.id, vcpus=vcpus, disk_gb=requirement.disk_gb
+            )
+            ranked.append((_cpu_offer(shape, cpu), cpu.availability))
+        return ranked
 
     def provision(self, offer: Offer, launch: NodeLaunch) -> NodeHandle:
         pod = self._rest.create_pod(
@@ -145,7 +170,32 @@ def _fits(gpu: GpuType, requirement: ResourceRequirement) -> bool:
     )
 
 
-def _offer(shape: PodShape, gpu: GpuType) -> Offer:
+def _vcpus(cpu: CpuType, requirement: ResourceRequirement) -> int | None:
+    """The fewest vCPUs, a power of two as Runpod requires, that give ``requirement``'s vCPUs,
+    memory and disk on ``cpu``, or ``None`` if ``cpu`` has too few."""
+    needed = max(
+        cpu.vcpu.min,
+        requirement.min_vcpus,
+        math.ceil(requirement.min_memory_gb / cpu.ram_gb_per_vcpu),
+        math.ceil(requirement.disk_gb / cpu.max_disk_gb_per_vcpu),
+    )
+    vcpus = 1 << (needed - 1).bit_length()
+    return vcpus if vcpus <= cpu.vcpu.max else None
+
+
+def _cpu_offer(shape: CpuPodShape, cpu: CpuType) -> Offer:
+    return Offer(
+        backend=NAME,
+        offer_id=shape.model_dump_json(),
+        gpu_type=None,
+        gpu_count=0,
+        gpu_memory_gb=0,
+        price_per_hour=cpu.price.secure_per_vcpu * shape.vcpus,
+        interruptible=False,
+    )
+
+
+def _gpu_offer(shape: GpuPodShape, gpu: GpuType) -> Offer:
     return Offer(
         backend=NAME,
         offer_id=shape.model_dump_json(),
@@ -159,6 +209,6 @@ def _offer(shape: PodShape, gpu: GpuType) -> Offer:
 
 def _shape(offer: Offer) -> PodShape:
     try:
-        return PodShape.model_validate_json(offer.offer_id)
+        return _SHAPE.validate_json(offer.offer_id)
     except ValidationError:
         raise RunpodApiError(f"not a runpod offer: {offer.offer_id!r}") from None
