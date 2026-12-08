@@ -46,7 +46,7 @@ def test_resumes_from_checkpoint(tmp_path: Path, capsys: pytest.CaptureFixture[s
     (checkpoint / "state.json").write_text('{"step": 3}')
     context = _context(tmp_path, checkpoint, steps=5, checkpoint_every=100)
     assert run(context, io.StringIO(), sys.stdout) == 0
-    steps = [m.step for m in stage_messages(capsys.readouterr().out)]
+    steps = [m.step for m in stage_messages(capsys.readouterr().out) if isinstance(m, Progress)]
     assert steps == [4, 5]
 
 

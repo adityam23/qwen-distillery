@@ -61,6 +61,7 @@ from distillery.core.api.program import (
     StageMessage,
     StageProgram,
     StagePrograms,
+    TeacherCost,
     parse_message,
     read_context,
 )
@@ -176,6 +177,7 @@ __all__ = [
     "StageStatus",
     "StoreError",
     "TeacherClient",
+    "TeacherCost",
     "TeacherError",
     "TeacherRejectedError",
     "TrackedStage",

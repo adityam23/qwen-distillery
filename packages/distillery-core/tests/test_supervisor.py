@@ -3,8 +3,9 @@ import gc
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -18,8 +19,9 @@ from distillery.core.api import (
     StageKind,
     StageName,
     StageStatus,
+    TeacherCost,
 )
-from distillery.core.api.program import StagePrograms
+from distillery.core.api.program import StageMessage, StagePrograms
 from distillery.core.config import store_from_env
 from distillery.core.node import STORE_ENV, supervisor_command
 from distillery.core.planner import make_plan
@@ -28,12 +30,15 @@ from distillery.core.run import (
     ArtifactCache,
     Attempt,
     Checkpoints,
+    CostBasis,
+    CostCategory,
     Plan,
     RunRepository,
     RunState,
     StageCheckpoint,
     StaleAttemptError,
 )
+from distillery.core.run.layout import RunLayout
 from distillery.core.supervisor import (
     STDERR_TAIL_LINES,
     STDERR_TAIL_WIDTH,
@@ -256,15 +261,20 @@ class _CrashingProgram:
     ``_PROGRESS`` bar to stderr, then crashes, ``crashes`` times (always, if ``None``), then
     succeeds. With ``orphan_seconds``, it first starts a process that keeps its stdout and
     stderr open that long after it ends. With ``hang_seconds``, it ignores every command for
-    that long before it exits."""
+    that long before it exits. Each try first reports ``reports`` on stdout."""
 
     implementation_version = "1"
     params_model: type[BaseModel] = BaseModel
 
     def __init__(
-        self, crashes: int | None = None, orphan_seconds: float = 0, hang_seconds: float = 0
+        self,
+        crashes: int | None = None,
+        orphan_seconds: float = 0,
+        hang_seconds: float = 0,
+        reports: Sequence[StageMessage] = (),
     ) -> None:
         self.crashes = crashes
+        self.reports = [report.model_dump_json() for report in reports]
         self.orphan_seconds = orphan_seconds
         self.hang_seconds = hang_seconds
         self.starts = 0
@@ -281,7 +291,7 @@ class _CrashingProgram:
             f"'import time; time.sleep({self.orphan_seconds})'])\n"
             "context = json.loads(pathlib.Path(sys.argv[1]).read_text())\n"
             f"(pathlib.Path(context['output_dir']) / 'try-{self.starts}').write_text('x')\n"
-            "print('not json')\n"
+            f"print({chr(10).join([*self.reports, 'not json'])!r}, flush=True)\n"
             f"sys.stderr.write({chr(10).join(_LOG_LINES) + chr(10) + chr(13).join(_PROGRESS)!r})\n"
             f"time.sleep({self.hang_seconds})\n"
             f"raise SystemExit({code})\n"
@@ -307,6 +317,26 @@ def test_crashes_are_retried_then_fail(
     )
     assert stage.attempts[-1].ended is not None
     assert stage.attempts[-1].ended.reason == stage.reason
+
+
+def test_teacher_costs_the_stage_reports_are_booked_in_the_ledger(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    cost = TeacherCost(amount_usd=Decimal("0.0123"), source="openai_compatible deepseek")
+    program = _CrashingProgram(crashes=1, reports=[cost])
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+    assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
+    entries = repo.ledger.read()
+    assert [(e.category, e.basis, e.amount_usd, e.source) for e in entries] == 2 * [
+        (CostCategory.TEACHER, CostBasis.MEASURED, cost.amount_usd, cost.source)
+    ]
+    assert [e.attempt_id for e in entries] == ["a1", "a1"]
+    assert [info.key.rsplit("/", 1)[-1] for info in store.list(RunLayout(RUN).ledger)] == [
+        "first.a1.teacher.000001.json",
+        "first.a1.teacher.000002.json",
+    ]
 
 
 def test_processes_the_stage_started_end_with_it(

@@ -19,10 +19,9 @@ from distillery.core.api.backend import NodeLaunch, NodeTags, Offer, ResourceReq
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.program import (
-    CheckpointSaved,
-    Progress,
     StageChannel,
     StageContext,
+    StageMessage,
     parse_message,
 )
 from distillery.core.api.sandbox import ExecLimits, ExecRequest
@@ -133,7 +132,7 @@ class StoppingChannel(StageChannel):
         return True
 
 
-def stage_messages(stdout: str) -> list[Progress | CheckpointSaved]:
+def stage_messages(stdout: str) -> list[StageMessage]:
     """The reports a stage process wrote to ``stdout``, one per line."""
     return [parse_message(line) for line in stdout.splitlines()]
 
