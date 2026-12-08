@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from importlib.metadata import entry_points
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
 class PluginGroup(StrEnum):
@@ -41,6 +41,19 @@ class Plugin[C: BaseModel, T]:
     def build(self, settings: Mapping[str, object]) -> T:
         """Validate ``settings`` against the config model and create the implementation."""
         return self.create(self.config_model.model_validate(settings))
+
+
+class PluginSection(BaseModel):
+    """A plugin chosen in a config or in stage params: ``kind`` names it, the other keys are its
+    settings, checked by the plugin."""
+
+    model_config = ConfigDict(frozen=True, extra="allow")
+
+    kind: str = Field(min_length=1)
+
+    @property
+    def settings(self) -> dict[str, JsonValue]:
+        return dict(self.model_extra or {})
 
 
 class UnknownPluginError(LookupError):

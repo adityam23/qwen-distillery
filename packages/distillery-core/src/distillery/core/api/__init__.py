@@ -41,7 +41,13 @@ from distillery.core.api.execution import execute, run_concurrently
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
 from distillery.core.api.mesh import MESH_PROXY_ENV, mesh_proxy
 from distillery.core.api.notify import Notifier
-from distillery.core.api.plugin import Plugin, PluginGroup, UnknownPluginError, load_plugin
+from distillery.core.api.plugin import (
+    Plugin,
+    PluginGroup,
+    PluginSection,
+    UnknownPluginError,
+    load_plugin,
+)
 from distillery.core.api.program import (
     EXIT_RESUMABLE,
     CheckpointSaved,
@@ -140,6 +146,7 @@ __all__ = [
     "Offer",
     "Plugin",
     "PluginGroup",
+    "PluginSection",
     "PreconditionFailedError",
     "Progress",
     "ResourceRequirement",

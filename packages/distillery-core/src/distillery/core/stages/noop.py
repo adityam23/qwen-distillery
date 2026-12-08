@@ -18,7 +18,6 @@ from distillery.core.api import FrozenModel
 from distillery.core.api.program import (
     EXIT_RESUMABLE,
     CheckpointSaved,
-    CommandName,
     ModuleProgram,
     Progress,
     StageChannel,
@@ -63,7 +62,7 @@ def run(context: StageContext, stdin: TextIO, stdout: TextIO) -> int:
         time.sleep(params.step_seconds)
         step += 1
         channel.report(Progress(step=step, metrics={"loss": 1 / step}))
-        if channel.command() is CommandName.CHECKPOINT_AND_EXIT:
+        if channel.stop_requested():
             _checkpoint(channel, context, step)
             return EXIT_RESUMABLE
         if step % params.checkpoint_every == 0 and step < params.steps:

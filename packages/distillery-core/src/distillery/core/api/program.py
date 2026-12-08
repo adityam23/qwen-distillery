@@ -147,12 +147,13 @@ class StageChannel:
     def report(self, message: Progress | CheckpointSaved) -> None:
         print(message.model_dump_json(), file=self._stdout, flush=True)
 
-    def command(self) -> CommandName | None:
-        """The oldest command not yet taken, or ``None`` if there is none. Never blocks."""
+    def stop_requested(self) -> bool:
+        """Whether the supervisor asked the stage to checkpoint and exit since this was last
+        called. Never blocks."""
         try:
-            return self._commands.get_nowait()
+            return self._commands.get_nowait() is CommandName.CHECKPOINT_AND_EXIT
         except queue.Empty:
-            return None
+            return False
 
     def _read(self, stdin: TextIO) -> None:
         for line in stdin:
