@@ -1,4 +1,6 @@
-"""LaTeX problem statements as Markdown, through pandoc (ADR-0042, ADR-0049).
+"""Problem statements as Markdown, through pandoc (ADR-0042, ADR-0049).
+
+A statement is read into pandoc's document tree, which a source may rearrange, and rendered.
 
 A statement's decorative ``\\illustration`` is dropped. A figure in its body is replaced by its
 caption and whatever text sits beside it, after a marker that a figure is not shown, and the
@@ -10,10 +12,12 @@ import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, cast
 
 from pydantic import JsonValue
 
+from distillery.domains.coding.document import children, elements, is_element, parts, splice
+from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Test
 
 FIGURE_MARKER: Final = "Figure not shown."
@@ -25,8 +29,11 @@ _SECTIONS: Final = {"Input": "Input", "Output": "Output"}
 _PANDOC_OUTPUT: Final = "commonmark_x-attributes"
 
 
-class StatementError(ValueError):
-    """pandoc could not convert a statement."""
+class StatementError(FormatError):
+    """A statement could not be converted; the message says why."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"statement does not convert: {detail}")
 
 
 @dataclass(frozen=True)
@@ -43,9 +50,22 @@ def to_markdown(tex: str, *, title: str, samples: Sequence[Test]) -> Statement:
     for environment, heading in _SECTIONS.items():
         tex = tex.replace(f"\\begin{{{environment}}}", f"\\section*{{{heading}}}")
         tex = tex.replace(f"\\end{{{environment}}}", "")
-    document = json.loads(_pandoc(tex, "latex", "json"))
+    return render(parse(tex, "latex"), title=title, samples=samples)
+
+
+def parse(source: str, reader: str) -> dict[str, JsonValue]:
+    """The pandoc document that ``reader`` reads from ``source``; its ``blocks`` are the body."""
+    document = json.loads(_pandoc(source, reader, "json"))
+    assert isinstance(document, dict)
+    return cast(dict[str, JsonValue], document)
+
+
+def render(document: dict[str, JsonValue], *, title: str, samples: Sequence[Test]) -> Statement:
+    """The statement of the problem ``title`` whose body is the pandoc ``document``, with
+    ``samples`` appended. A level 1 heading in the body becomes a level 2 one under the
+    title."""
     figures = _Figures()
-    document["blocks"] = figures.rewrite(document["blocks"])
+    document = {**document, "blocks": figures.rewrite(document["blocks"])}
     body = _pandoc(json.dumps(document), "json", _PANDOC_OUTPUT, "--shift-heading-level-by=1")
     parts = [f"# {title}", body.strip(), *_samples(samples)]
     return Statement(markdown="\n\n".join(parts) + "\n", figure=figures.found)
@@ -125,30 +145,16 @@ class _Figures:
         self.found = False
 
     def rewrite(self, node: JsonValue) -> JsonValue:
-        if isinstance(node, list):
-            rewritten: list[JsonValue] = []
-            for item in node:
-                kind = item.get("t") if isinstance(item, dict) else None
-                if isinstance(item, dict) and kind == "Figure":
-                    self.found = True
-                    _, caption, content = _list(item["c"])
-                    _, caption_blocks = _list(caption)
-                    rewritten.extend(_list(self.rewrite(content)))
-                    rewritten.extend(_list(self.rewrite(caption_blocks)))
-                elif isinstance(item, dict) and kind == "Div":
-                    _, content = _list(item["c"])
-                    rewritten.extend(_list(self.rewrite(content)))
-                else:
-                    rewritten.append(self.rewrite(item))
-            return rewritten
-        if isinstance(node, dict):
-            if node.get("t") == "Image":
-                self.found = True
-                return {"t": "Emph", "c": [{"t": "Str", "c": FIGURE_MARKER}]}
-            return {key: self.rewrite(value) for key, value in node.items()}
-        return node
+        return splice(node, self._replace)
 
-
-def _list(value: JsonValue) -> list[JsonValue]:
-    assert isinstance(value, list)
-    return value
+    def _replace(self, node: JsonValue) -> list[JsonValue] | None:
+        if is_element(node, "Figure"):
+            self.found = True
+            _, caption, content = parts(node)
+            return [*elements(content), *elements(elements(caption)[1])]
+        if is_element(node, "Div"):
+            return children(node)
+        if is_element(node, "Image"):
+            self.found = True
+            return [{"t": "Emph", "c": [{"t": "Str", "c": FIGURE_MARKER}]}]
+        return None

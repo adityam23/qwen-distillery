@@ -105,3 +105,7 @@ class Exclusion(FrozenModel):
 
     id: str
     reason: str
+
+
+type Collected = tuple[Candidate, list[Test]] | Exclusion
+"""A problem as its source reads it: a candidate with its tests, or why it is left out."""
