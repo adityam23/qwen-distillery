@@ -14,11 +14,12 @@ _NO_CAPACITY: Final = "There are no longer any instances available with the requ
 
 
 class FakeRunpod(FakeService):
-    """Pods by id, the GPU catalog with stock per cloud, and every pod body and catalog query
-    the backend sent.
+    """Pods by id, the GPU catalog with stock per cloud, the CPU catalog, and every pod body and
+    catalog query the backend sent.
 
-    GPU types in ``unplaceable`` stay listed in stock, but creating a pod on one gets Runpod's
-    capacity ``400``, as when the last host is taken between the catalog read and the create.
+    GPU and CPU types in ``unplaceable`` stay listed in stock, but creating a pod on one gets
+    Runpod's capacity ``400``, as when the last host is taken between the catalog read and the
+    create.
     """
 
     url = _URL
@@ -39,6 +40,11 @@ class FakeRunpod(FakeService):
                 gpu("NVIDIA B200", 180, community=0, secure=5.99, max_count=1),
             ],
         }
+        self.cpu_catalog: list[dict[str, Any]] = [
+            cpu("cpu3c", ram_gb_per_vcpu=2, max_disk_gb_per_vcpu=10, price=0.03),
+            cpu("cpu3g", ram_gb_per_vcpu=4, max_disk_gb_per_vcpu=10, price=0.04),
+            cpu("cpu5c", ram_gb_per_vcpu=2, max_disk_gb_per_vcpu=15, price=0.035, stock="NONE"),
+        ]
         self.created: list[dict[str, Any]] = []
         self.catalog_queries: list[dict[str, str]] = []
         self.unplaceable: set[str] = set()
@@ -54,6 +60,9 @@ class FakeRunpod(FakeService):
         path = request.url.path.removeprefix("/v2")
         if path == "/catalog/gpus" and request.method == "GET":
             return self._catalog(dict(request.url.params))
+        if path == "/catalog/cpus" and request.method == "GET":
+            self.catalog_queries.append(dict(request.url.params))
+            return httpx.Response(200, json={"cpus": self.cpu_catalog})
         if path == "/pods" and request.method == "GET":
             return self._list(request.url.params.get("cursor"))
         if path == "/pods" and request.method == "POST":
@@ -75,7 +84,7 @@ class FakeRunpod(FakeService):
 
     def _create(self, body: dict[str, Any]) -> httpx.Response:
         self.created.append(body)
-        if body["gpu"]["id"] in self.unplaceable:
+        if (body.get("gpu") or body["cpu"])["id"] in self.unplaceable:
             return _problem(400, _NO_CAPACITY)
         pod_id = secrets.token_hex(6)
         self.pods[pod_id] = {"id": pod_id, "name": body["name"], "status": "PROVISIONING"}
@@ -109,6 +118,27 @@ def gpu(
         "secure": True,
         "price": {"community": community, "secure": secure},
         "maxCount": {"community": max_count, "secure": max_count},
+        "availability": stock,
+    }
+
+
+def cpu(
+    cpu_id: str,
+    *,
+    ram_gb_per_vcpu: int,
+    max_disk_gb_per_vcpu: int,
+    price: float,
+    stock: str = "HIGH",
+) -> dict[str, Any]:
+    """A ``GET /v2/catalog/cpus?include=AVAILABILITY&product=POD`` entry."""
+    return {
+        "id": cpu_id,
+        "name": cpu_id,
+        "group": cpu_id[:4].upper(),
+        "vcpu": {"min": 2, "max": 32},
+        "ramGbPerVcpu": ram_gb_per_vcpu,
+        "maxContainerDiskGbPerVcpu": max_disk_gb_per_vcpu,
+        "price": {"securePerVcpu": price, "serverlessPerVcpu": price * 1.2},
         "availability": stock,
     }
 

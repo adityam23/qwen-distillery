@@ -1,10 +1,10 @@
-"""The part of Runpod's REST API v2 the backend uses: the GPU catalog and pod create, read,
-list and delete."""
+"""The part of Runpod's REST API v2 the backend uses: the GPU and CPU catalogs and pod create,
+read, list and delete."""
 
 from collections.abc import Iterator, Mapping
 from decimal import Decimal
 from enum import StrEnum
-from typing import Final, Self
+from typing import Final, Literal, Self
 
 import httpx
 from pydantic import Field, JsonValue
@@ -18,7 +18,8 @@ _NOT_FOUND: Final = 404
 _BAD_REQUEST: Final = 400
 _NO_POOL_ACCESS: Final = 403
 _NO_CAPACITY_DETAIL: Final = "no longer any instances available"
-"""What Runpod's ``detail`` says when a create finds no host for the GPU. Capacity exhaustion has
+"""What Runpod's ``detail`` says when a create finds no host for the GPU; a CPU pod's create is
+taken to say the same, which no live create has shown yet. Capacity exhaustion has
 no machine-readable code of its own: it is a ``400`` like a broken cross-field rule, so only the
 wording tells them apart. Any other ``400`` fails on every offer and rejects the launch."""
 _REJECTED: Final = frozenset({_BAD_REQUEST, 401, 402, 409, 413, 422})
@@ -91,6 +92,31 @@ class _Catalog(Reply):
     gpus: list[GpuType]
 
 
+class _VcpuRange(Reply):
+    min: int
+    max: int
+
+
+class _CpuPrice(Reply):
+    secure_per_vcpu: Decimal = Field(alias="securePerVcpu")
+
+
+class CpuType(Reply):
+    """A CPU flavor of the catalog. CPU pods run on Secure Cloud only, priced per vCPU, with RAM
+    and the largest container disk in proportion to their vCPUs."""
+
+    id: str
+    vcpu: _VcpuRange
+    ram_gb_per_vcpu: int = Field(alias="ramGbPerVcpu")
+    max_disk_gb_per_vcpu: int = Field(alias="maxContainerDiskGbPerVcpu")
+    price: _CpuPrice
+    availability: Availability = Availability.NONE
+
+
+class _CpuCatalog(Reply):
+    cpus: list[CpuType]
+
+
 class Pod(Reply):
     id: str
     name: str
@@ -130,16 +156,49 @@ class PodHost(FrozenModel):
         return fields
 
 
-class PodShape(FrozenModel):
+class GpuPodShape(FrozenModel):
     """The machine of an on-demand GPU pod: where it runs and what it has."""
 
+    kind: Literal["gpu"] = "gpu"
     host: PodHost
     gpu_type: str
     disk_gb: int
 
+    @property
+    def label(self) -> str:
+        return f"{self.gpu_type} in {self.host.cloud.value}"
+
+    def placement(self) -> dict[str, JsonValue]:
+        """The create body's fields that choose the machine."""
+        return {
+            "cloud": self.host.cloud.value,
+            "gpu": {"id": self.gpu_type, **self.host.gpu_fields()},
+        }
+
+
+class CpuPodShape(FrozenModel):
+    """The machine of a CPU pod, on Secure Cloud: its flavor and vCPU count."""
+
+    kind: Literal["cpu"]
+    cpu_type: str
+    vcpus: int
+    disk_gb: int
+
+    @property
+    def label(self) -> str:
+        return f"{self.vcpus} vCPU {self.cpu_type}"
+
+    def placement(self) -> dict[str, JsonValue]:
+        """The create body's fields that choose the machine."""
+        return {"cloud": Cloud.SECURE.value, "cpu": {"id": self.cpu_type, "vcpuCount": self.vcpus}}
+
+
+type PodShape = GpuPodShape | CpuPodShape
+"""An offer's id. A GPU shape written before CPU pods existed has no ``kind`` and still parses."""
+
 
 class PodSpec(FrozenModel):
-    """An on-demand GPU pod to create."""
+    """An on-demand pod to create."""
 
     name: str
     image: str
@@ -177,6 +236,12 @@ class RestApi:
         response = self._runpod.request("GET", "/catalog/gpus", params=params)
         return self._runpod.parse(response, _Catalog).gpus
 
+    def cpu_types(self) -> list[CpuType]:
+        """The CPU catalog with pod stock."""
+        params = {"include": "AVAILABILITY", "product": "POD"}
+        response = self._runpod.request("GET", "/catalog/cpus", params=params)
+        return self._runpod.parse(response, _CpuCatalog).cpus
+
     def create_pod(self, spec: PodSpec) -> Pod:
         """Create the pod, without a volume disk, since a stopped pod would keep billing for it
         (ADR-0031). Raises ``NoCapacityError`` when Runpod cannot place it and
@@ -187,8 +252,7 @@ class RestApi:
             "image": spec.image,
             "cmd": list(spec.command),
             "env": dict(spec.env),
-            "cloud": shape.host.cloud.value,
-            "gpu": {"id": shape.gpu_type, **shape.host.gpu_fields()},
+            **shape.placement(),
             "disk": shape.disk_gb,
             "startSsh": False,
         }
@@ -197,13 +261,13 @@ class RestApi:
         response = self._runpod.request("POST", "/pods", json=body)
         if self._unplaceable(response):
             detail = self._runpod.detail(response)
-            raise NoCapacityError(f"{shape.gpu_type} in {shape.host.cloud.value}: {detail}")
+            raise NoCapacityError(f"{shape.label}: {detail}")
         if response.status_code in _REJECTED:
             raise LaunchRejectedError(self._runpod.describe(response))
         return self._runpod.parse(response, Pod)
 
     def _unplaceable(self, response: httpx.Response) -> bool:
-        """Whether a create answer means "try the next offer": no host for the GPU, or a GPU pool
+        """Whether a create answer means "try the next offer": no host for the machine, or a pool
         this account cannot use (Runpod's create-pod error table)."""
         if response.status_code == _BAD_REQUEST:
             return _NO_CAPACITY_DETAIL in self._runpod.detail(response).lower()

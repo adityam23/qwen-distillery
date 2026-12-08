@@ -37,8 +37,8 @@ class NullLauncher:
 class FakeBackend:
     """Thread-safe in-memory Backend that behaves like the Runpod backend.
 
-    Offers and their stock are added with ``add_offer``; like Runpod, they are on-demand GPU
-    offers only. Nodes start ``RUNNING`` at once and never reach their ``deadline``;
+    Offers and their stock are added with ``add_offer``; like Runpod's, they are on-demand GPU
+    or CPU offers. Nodes start ``RUNNING`` at once and never reach their ``deadline``;
     ``launches`` keeps what each node was started with, by node id. ``terminate`` called behind
     the watcher's back simulates a lost node, as the live tests do by deleting a pod, and
     ``fail_provision`` a provider that refuses an offer it still lists.
@@ -75,8 +75,8 @@ class FakeBackend:
         """Make ``offer`` available with ``stock`` nodes."""
         if offer.backend != self._name:
             raise ValueError(f"offer is for backend {offer.backend!r}, not {self._name!r}")
-        if offer.gpu_count == 0 or offer.interruptible:
-            raise ValueError("like Runpod, the fake backend offers on-demand GPU nodes only")
+        if offer.interruptible:
+            raise ValueError("like Runpod, the fake backend offers on-demand nodes only")
         with self._lock:
             self._offers[offer.offer_id] = offer
             self._stock[offer.offer_id] = stock

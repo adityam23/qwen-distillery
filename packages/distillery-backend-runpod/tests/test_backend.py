@@ -9,7 +9,7 @@ from pydantic import SecretStr
 from distillery.backends.runpod import PLUGIN, RunpodBackend
 from distillery.backends.runpod.lifetime import LIFETIME_COMMAND
 from distillery.backends.runpod.naming import parse_pod_name, pod_name
-from distillery.backends.runpod.rest import PodShape, RunpodApiError
+from distillery.backends.runpod.rest import GpuPodShape, RunpodApiError
 from distillery.backends.runpod.testing import FakeRunpod
 from distillery.core.api import (
     Backend,
@@ -22,7 +22,7 @@ from distillery.core.api import (
     ResourceRequirement,
     StageName,
 )
-from distillery.core.testing import ONE_GPU, check_entry_point, gpu_offer, node_tags
+from distillery.core.testing import NO_GPU, ONE_GPU, check_entry_point, gpu_offer, node_tags
 from distillery.core.testing.contracts import BackendContract
 
 TAGS = node_tags(stage=StageName("train"), attempt="a1b2")
@@ -45,6 +45,12 @@ class TestRunpodContract(BackendContract):
         return ONE_GPU
 
 
+class TestRunpodContractOnCpu(TestRunpodContract):
+    @pytest.fixture
+    def requirement(self) -> ResourceRequirement:
+        return NO_GPU
+
+
 class TestRunpodContractWhenTheCheapestCannotBePlaced(TestRunpodContract):
     @pytest.fixture
     def backend(self, fake_backend: RunpodBackend, runpod: FakeRunpod) -> Backend:
@@ -53,7 +59,7 @@ class TestRunpodContractWhenTheCheapestCannotBePlaced(TestRunpodContract):
 
 
 def _cloud(offer: Offer) -> str:
-    return PodShape.model_validate_json(offer.offer_id).host.cloud.value
+    return GpuPodShape.model_validate_json(offer.offer_id).host.cloud.value
 
 
 def test_offers_are_on_demand_in_stock_cheapest_first_community_before_secure(
@@ -121,8 +127,61 @@ def test_offers_filter_by_memory_and_pinned_types(fake_backend: RunpodBackend) -
     assert [o.gpu_type for o in fake_backend.offers(pinned)] == ["NVIDIA H100 80GB HBM3"]
 
 
-def test_cpu_only_stages_get_no_offers(fake_backend: RunpodBackend) -> None:
-    assert fake_backend.offers(ResourceRequirement(gpu_count=0)) == []
+def test_stages_without_gpus_get_cpu_offers_in_stock_cheapest_first(
+    fake_backend: RunpodBackend,
+) -> None:
+    offers = fake_backend.offers(NO_GPU)
+    assert [(o.gpu_type, o.gpu_count, o.price_per_hour) for o in offers] == [
+        (None, 0, Decimal("0.06")),
+        (None, 0, Decimal("0.08")),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("requirement", "cpu_type", "vcpus"),
+    [
+        (ResourceRequirement(gpu_count=0, min_vcpus=3), "cpu3c", 4),
+        (ResourceRequirement(gpu_count=0, min_memory_gb=20), "cpu3g", 8),
+        (ResourceRequirement(gpu_count=0, disk_gb=90), "cpu3c", 16),
+    ],
+    ids=["vcpus", "memory", "disk"],
+)
+def test_cpu_offers_take_the_fewest_vcpus_that_fit_as_a_power_of_two(
+    fake_backend: RunpodBackend, requirement: ResourceRequirement, cpu_type: str, vcpus: int
+) -> None:
+    cheapest = fake_backend.offers(requirement)[0]
+    assert cheapest.offer_id == (
+        f'{{"kind":"cpu","cpu_type":"{cpu_type}","vcpus":{vcpus},"disk_gb":{requirement.disk_gb}}}'
+    )
+
+
+def test_cpu_types_too_small_for_the_requirement_are_skipped(fake_backend: RunpodBackend) -> None:
+    requirement = ResourceRequirement(gpu_count=0, min_memory_gb=100)
+    assert [o.offer_id for o in fake_backend.offers(requirement)] == [
+        '{"kind":"cpu","cpu_type":"cpu3g","vcpus":32,"disk_gb":10}'
+    ]
+
+
+def test_provision_creates_a_cpu_pod_on_secure_cloud(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    fake_backend.provision(fake_backend.offers(NO_GPU)[0], LAUNCH)
+    (body,) = runpod.created
+    assert (body["cloud"], body["cpu"], body["disk"]) == (
+        "SECURE",
+        {"id": "cpu3c", "vcpuCount": 2},
+        10,
+    )
+    assert "gpu" not in body
+
+
+def test_an_offer_id_from_before_cpu_pods_still_provisions(
+    fake_backend: RunpodBackend, runpod: FakeRunpod
+) -> None:
+    offer = fake_backend.offers(ONE_GPU)[0]
+    legacy = offer.offer_id.replace('"kind":"gpu",', "")
+    fake_backend.provision(offer.model_copy(update={"offer_id": legacy}), LAUNCH)
+    assert runpod.created[0]["gpu"]["id"] == "NVIDIA RTX A4000"
 
 
 def test_provision_creates_a_named_pod_for_the_offer(

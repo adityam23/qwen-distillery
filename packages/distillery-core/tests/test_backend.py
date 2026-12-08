@@ -9,7 +9,15 @@ from distillery.core.api import (
     NodeStatus,
     ResourceRequirement,
 )
-from distillery.core.testing import ONE_GPU, FakeBackend, gpu_offer, node_launch, node_tags
+from distillery.core.testing import (
+    NO_GPU,
+    ONE_GPU,
+    FakeBackend,
+    cpu_offer,
+    gpu_offer,
+    node_launch,
+    node_tags,
+)
 from distillery.core.testing.contracts import BackendContract
 
 
@@ -51,7 +59,13 @@ def test_offers_filter_by_count_memory_and_pinned_types(fake: FakeBackend) -> No
     assert [o.offer_id for o in fake.offers(req)] == ["one"]
     pinned = req.model_copy(update={"gpu_types": frozenset({"Z"})})
     assert fake.offers(pinned) == []
-    assert fake.offers(ResourceRequirement(gpu_count=0)) == []
+    assert fake.offers(NO_GPU) == []
+
+
+def test_cpu_offers_serve_stages_without_gpus(fake: FakeBackend) -> None:
+    fake.add_offer(gpu_offer())
+    fake.add_offer(cpu_offer())
+    assert [o.offer_id for o in fake.offers(NO_GPU)] == ["cpu"]
 
 
 def test_stock_runs_out_and_returns_on_terminate(fake: FakeBackend) -> None:
@@ -79,14 +93,9 @@ def test_terminate_stops_the_workload_and_forgets_the_node(fake: FakeBackend) ->
     assert fake.nodes() == []
 
 
-@pytest.mark.parametrize(
-    "update", [{"gpu_count": 0, "gpu_type": None, "gpu_memory_gb": 0}, {"interruptible": True}]
-)
-def test_offers_only_on_demand_gpu_nodes_like_runpod(
-    fake: FakeBackend, update: dict[str, object]
-) -> None:
-    with pytest.raises(ValueError, match="on-demand GPU nodes only"):
-        fake.add_offer(gpu_offer().model_copy(update=update))
+def test_offers_only_on_demand_nodes_like_runpod(fake: FakeBackend) -> None:
+    with pytest.raises(ValueError, match="on-demand nodes only"):
+        fake.add_offer(gpu_offer().model_copy(update={"interruptible": True}))
 
 
 def test_unknown_node_reads_as_terminated(fake: FakeBackend) -> None:
