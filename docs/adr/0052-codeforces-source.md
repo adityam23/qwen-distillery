@@ -1,6 +1,6 @@
 # ADR-0052: Codeforces as a source of the coding eval set
 
-- **Status:** Accepted; the tests of a Codeforces candidate amended by [ADR-0054](0054-generate-stage.md)
+- **Status:** Accepted; the tests of a Codeforces candidate amended by [ADR-0054](0054-generate-stage.md); what the contest sites share amended by [ADR-0056](0056-atcoder-and-codechef-sources.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0042 (Codeforces's licence, difficulty and fetching) and ADR-0049 (the kinds of source `collect` reads).
 

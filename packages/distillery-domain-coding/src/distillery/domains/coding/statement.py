@@ -139,7 +139,8 @@ class _Figures:
 
     A figure is replaced, wherever it sits, by its own blocks and then its caption's; an image
     by ``FIGURE_MARKER``. Divs, which layout environments such as ``minipage`` become, are
-    replaced by their blocks."""
+    replaced by their blocks, and spans by their contents, so that no attributes are left in
+    the Markdown."""
 
     def __init__(self) -> None:
         self.found = False
@@ -152,7 +153,7 @@ class _Figures:
             self.found = True
             _, caption, content = parts(node)
             return [*elements(content), *elements(elements(caption)[1])]
-        if is_element(node, "Div"):
+        if is_element(node, "Div") or is_element(node, "Span"):
             return children(node)
         if is_element(node, "Image"):
             self.found = True

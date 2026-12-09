@@ -5,7 +5,7 @@ The problem set lists a problem that parallel divisions share once. Each problem
 that started after the release is read from its page in the problem set, the problem pages
 Codeforces's ``robots.txt`` lets crawlers fetch: the statement, the time and memory limits, the
 samples and the float tolerance the output section states, if any. Requests are
-``REQUEST_SECONDS`` apart, as the API asks.
+``REQUEST_SECONDS`` apart, as the API asks (``distillery.domains.coding.web``).
 
 Interactive and special (``*special``) problems are excluded, as are those without a rating
 yet and those whose page cannot be read. Text a page hides (``text-hidden``), such as
@@ -13,18 +13,25 @@ instructions meant for language models, is dropped. Codeforces does not let craw
 models, so each problem's licence says it is for evaluation only.
 """
 
-import math
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Final, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, JsonValue
 from pydantic.alias_generators import to_camel
 
 from distillery.core.api import FrozenModel
+from distillery.domains.coding.contest_sites import (
+    Bands,
+    Page,
+    RefusedError,
+    difficulty,
+    excluding,
+    sample_tests,
+    stated_judge,
+)
 from distillery.domains.coding.document import (
     attributes,
     children,
@@ -37,29 +44,20 @@ from distillery.domains.coding.document import (
     text,
 )
 from distillery.domains.coding.files import FormatError
-from distillery.domains.coding.records import (
-    Candidate,
-    Collected,
-    DefaultJudge,
-    Exclusion,
-    Test,
-    TestKind,
-)
-from distillery.domains.coding.statement import Statement, parse, render
-from distillery.domains.coding.web import Robots, SourceError
+from distillery.domains.coding.records import Collected, Test
+from distillery.domains.coding.statement import parse, render
+from distillery.domains.coding.web import Site, SourceError, validated
 
 SOURCE: Final = "codeforces"
 SITE: Final = "https://codeforces.com"
-REQUEST_SECONDS: Final = 2.0
-"""The pause before each request after the first."""
 
 LICENSE: Final = (
     "Codeforces statement, for evaluation only: codeforces.com does not allow training on it "
     "(robots.txt Content-Signal ai-train=no)"
 )
 
-DIFFICULTIES: Final = ((1200, "easy"), (1800, "medium"), (2400, "medium-hard"))
-"""The difficulty of a problem rated at most each rating; a higher rating is ``hard``."""
+DIFFICULTIES: Final[Bands] = ((1200, "easy"), (1800, "medium"), (2400, "medium-hard"))
+"""The difficulty bands of Codeforces's ratings."""
 
 _EXCLUDED_TAGS: Final = {"interactive": "interactive problem", "*special": "special problem"}
 _HIDDEN: Final = "text-hidden"
@@ -71,8 +69,6 @@ _STYLES: Final = {
     "tex-font-style-underline": "Underline",
 }
 """The pandoc element each of the page's font classes becomes."""
-_ERROR: Final = re.compile(r"(absolute|relative)(?:\s+or\s+(absolute|relative))?\s+error")
-_POWER: Final = re.compile(r"10\s*\^\s*\{?\s*-\s*(\d+)\s*\}?")
 _SECONDS: Final = re.compile(r"(\d+(?:\.\d+)?) seconds?")
 _MEGABYTES: Final = re.compile(r"(\d+) megabytes")
 
@@ -87,40 +83,26 @@ class CodeforcesSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
+    def collect(
+        self, client: httpx.Client, released_after: date, sleep: Callable[[float], None]
+    ) -> Iterator[Collected]:
+        """Each problem of the contests that started after ``released_after``. Raises
+        ``SourceError`` or ``FormatError`` when the API cannot be read."""
+        return _collect(_Api(Site(SITE, client, sleep)), released_after)
 
-def difficulty(rating: int) -> str:
-    """The difficulty of a problem with ``rating``."""
-    return next((name for highest, name in DIFFICULTIES if rating <= highest), "hard")
 
-
-def collect(
-    client: httpx.Client, released_after: date, sleep: Callable[[float], None]
-) -> Iterator[Collected]:
-    """Each problem of the contests that started after ``released_after``. Raises
-    ``SourceError`` or ``FormatError`` when the API cannot be read."""
-    site = _Site(client, sleep)
+def _collect(site: "_Api", released_after: date) -> Iterator[Collected]:
     contests = {
         contest.id: contest
-        for contest in site.api("contest.list", list[_Contest], gym="false")
+        for contest in site.call("contest.list", list[_Contest], gym="false")
         if contest.phase == "FINISHED"
         and contest.start_time_seconds is not None
         and contest.started > released_after
     }
-    listed = site.api("problemset.problems", _ProblemSet)
+    listed = site.call("problemset.problems", _ProblemSet)
     for problem in listed.problems:
         if problem.contest_id in contests:
             yield _read(site, problem, contests[problem.contest_id])
-
-
-@dataclass(frozen=True)
-class Page:
-    """What a problem's page says about it."""
-
-    statement: Statement
-    samples: list[Test]
-    time_seconds: float
-    memory_bytes: int
-    judge: DefaultJudge
 
 
 def read_page(html: str, title: str) -> Page:
@@ -158,7 +140,7 @@ def read_page(html: str, title: str) -> Page:
         time_seconds=float(_match(_SECONDS, header.get("time-limit", ""), "time limit")),
         memory_bytes=int(_match(_MEGABYTES, header.get("memory-limit", ""), "memory limit"))
         * 2**20,
-        judge=_judge(output),
+        judge=stated_judge(output),
     )
 
 
@@ -197,93 +179,50 @@ class _ProblemSet(_ApiModel):
     problems: tuple[_Problem, ...]
 
 
-class _Site:
-    """Codeforces, fetched ``REQUEST_SECONDS`` apart where its ``robots.txt`` allows."""
+class _Api:
+    """Codeforces's API, and its pages, on ``site``."""
 
-    def __init__(self, client: httpx.Client, sleep: Callable[[float], None]) -> None:
-        self._client = client
-        self._sleep = sleep
-        self._robots = Robots(SITE, client)
+    def __init__(self, site: Site) -> None:
+        self.site = site
 
-    def get(self, url: str, **params: str) -> httpx.Response:
-        self._robots.check(url)
-        self._sleep(REQUEST_SECONDS)
-        try:
-            response = self._client.get(url, params=params)
-            response.raise_for_status()
-        except httpx.HTTPError as error:
-            raise SourceError(f"cannot fetch {url}: {error}") from None
-        return response
-
-    def api[T](self, method: str, result: type[T], **params: str) -> T:
-        content = self.get(f"{SITE}/api/{method}", **params).content
-        try:
-            reply = _Reply.model_validate_json(content)
-        except ValidationError as error:
-            raise FormatError(f"{method} replied what is not an API reply: {error}") from None
+    def call[T](self, method: str, result: type[T], **params: str) -> T:
+        reply = self.site.read(f"{SITE}/api/{method}", _Reply, params)
         if reply.status != "OK":
             raise SourceError(f"{method} failed: {reply.comment}")
-        try:
-            return TypeAdapter(result).validate_python(reply.result)
-        except ValidationError as error:
-            raise FormatError(f"{method} does not hold what it should: {error}") from None
+        return validated(reply.result, result, method)
 
 
-def _read(site: _Site, problem: _Problem, contest: _Contest) -> Collected:
+def _read(site: _Api, problem: _Problem, contest: _Contest) -> Collected:
     problem_id = f"{SOURCE}-{problem.contest_id}-{problem.index}".lower()
-    reason = _refusal(problem)
-    if reason is not None:
-        return Exclusion(id=problem_id, reason=reason)
-    assert problem.rating is not None
+    return excluding(problem_id, lambda: _candidate(site, problem, contest, problem_id))
+
+
+def _candidate(site: _Api, problem: _Problem, contest: _Contest, problem_id: str) -> Collected:
+    rating = _rating(problem)
     url = f"{SITE}/problemset/problem/{problem.contest_id}/{problem.index}"
-    try:
-        page = read_page(site.get(url).text, problem.name)
-    except (SourceError, FormatError) as error:
-        return Exclusion(id=problem_id, reason=str(error))
-    candidate = Candidate(
-        id=problem_id,
+    page = read_page(site.site.get(url).text, problem.name)
+    return page.candidate(
+        problem_id=problem_id,
         source=SOURCE,
         contest=str(contest.id),
         name=problem.name,
-        date=contest.started,
-        difficulty=difficulty(problem.rating),
-        statement=page.statement.markdown,
-        figure=page.statement.figure,
-        tests=TestKind.GENERATED,
-        judge=page.judge,
-        memory_bytes=page.memory_bytes,
-        license=LICENSE,
-        credits=f"{contest.name}, problem {problem.index}: {url}",
-        source_time_seconds=page.time_seconds,
-        time_multiplier=1.0,
-        references=(),
+        started=contest.started,
+        difficulty=difficulty(rating, DIFFICULTIES),
+        licence=LICENSE,
+        credit=f"{contest.name}, problem {problem.index}: {url}",
     )
-    return candidate, page.samples
 
 
-def _refusal(problem: _Problem) -> str | None:
+def _rating(problem: _Problem) -> int:
+    """The problem's rating. Raises ``RefusedError`` when the set does not take it."""
     if problem.type != "PROGRAMMING":
-        return f"{problem.type.lower()} problem, not a programming one"
+        raise RefusedError(f"{problem.type.lower()} problem, not a programming one")
     for tag, reason in _EXCLUDED_TAGS.items():
         if tag in problem.tags:
-            return reason
-    return None if problem.rating is not None else "no rating yet, so no difficulty"
-
-
-def _judge(output: str) -> DefaultJudge:
-    """The default judge, with the float tolerance the output section ``output`` states."""
-    error = _ERROR.search(output.lower())
-    if error is None:
-        return DefaultJudge()
-    power = _POWER.search(output)
-    if power is None:
-        raise FormatError("states a float tolerance that is not a power of ten")
-    tolerance = math.pow(10, -int(power[1]))
-    kinds = {error[1], error[2]}
-    return DefaultJudge(
-        float_absolute_tolerance=tolerance if "absolute" in kinds else None,
-        float_relative_tolerance=tolerance if "relative" in kinds else None,
-    )
+            raise RefusedError(reason)
+    if problem.rating is None:
+        raise RefusedError("no rating yet, so no difficulty")
+    return problem.rating
 
 
 def _samples(block: JsonValue) -> list[Test]:
@@ -291,12 +230,7 @@ def _samples(block: JsonValue) -> list[Test]:
         [_content(code) for code in matching(matching(block, _div(part)), _code)]
         for part in ("input", "output")
     )
-    if not given or len(given) != len(answers):
-        raise FormatError(f"{len(given)} sample inputs and {len(answers)} outputs")
-    return [
-        Test(name=f"sample/{number}", input=text, answer=answer)
-        for number, (text, answer) in enumerate(zip(given, answers, strict=True), start=1)
-    ]
+    return sample_tests(given, answers)
 
 
 def _section(block: JsonValue) -> list[JsonValue]:
@@ -356,11 +290,10 @@ def _div(name: str) -> Callable[[JsonValue], bool]:
 
 
 def _content(code: JsonValue) -> str:
-    """A sample's text, ending in one newline. A page whose sample lines are divs keeps the text
+    """A sample's text. A page whose sample lines are divs keeps the text
     whole in the ``data-content`` attribute; others hold it as the block's own text."""
     pairs = dict(_pair(pair) for pair in elements(attributes(code)[2]))
-    content = pairs.get("data-content", str(parts(code)[1]))
-    return content.rstrip("\n") + "\n"
+    return pairs.get("data-content", str(parts(code)[1]))
 
 
 def _inlines(blocks: list[JsonValue]) -> list[JsonValue]:

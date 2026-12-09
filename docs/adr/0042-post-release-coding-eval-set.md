@@ -1,6 +1,6 @@
 # ADR-0042: A post-release coding eval set
 
-- **Status:** Accepted; the intermediate subset amended by [ADR-0048](0048-intermediate-eval-subset.md); figures, difficulty, time limits and publishing amended by [ADR-0049](0049-coding-eval-set-builder-as-built.md); Codeforces's licence, difficulty and fetching amended by [ADR-0052](0052-codeforces-source.md); what teachers write for generated tests amended by [ADR-0054](0054-generate-stage.md); when a generated test is kept amended by [ADR-0055](0055-agree-stage.md)
+- **Status:** Accepted; the intermediate subset amended by [ADR-0048](0048-intermediate-eval-subset.md); figures, difficulty, time limits and publishing amended by [ADR-0049](0049-coding-eval-set-builder-as-built.md); Codeforces's licence, difficulty and fetching amended by [ADR-0052](0052-codeforces-source.md); what teachers write for generated tests amended by [ADR-0054](0054-generate-stage.md); when a generated test is kept amended by [ADR-0055](0055-agree-stage.md); which AtCoder problems are read, how CodeChef is read, and caching amended by [ADR-0056](0056-atcoder-and-codechef-sources.md)
 - **Date:** 2026-12-07
 - **Amends:** ADR-0016 (its evaluation suites) and ADR-0017 (the size of the fixed subset).
 

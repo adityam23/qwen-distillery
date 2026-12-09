@@ -33,7 +33,6 @@ from distillery.core.testing import (
     stage_messages,
 )
 from distillery.core.testing.teacher import Reply
-from distillery.domains.coding.codeforces import REQUEST_SECONDS
 from distillery.domains.coding.generation import kit_prompt, solution_prompt
 from distillery.domains.coding.layout import SetFiles
 from distillery.domains.coding.records import (
@@ -78,6 +77,7 @@ from distillery.domains.coding.testing import (
     solution_answer,
     web_client,
 )
+from distillery.domains.coding.web import REQUEST_SECONDS
 
 SANDBOX: dict[str, JsonValue] = {"kind": "local"}
 

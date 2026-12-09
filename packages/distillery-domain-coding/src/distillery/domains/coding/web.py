@@ -1,13 +1,20 @@
 """Fetching from the sites problems come from, politely: one request at a time, under a generic
 user agent, and only where the site's ``robots.txt`` allows it (ADR-0042, ADR-0049)."""
 
+import json
+from collections.abc import Callable, Mapping
 from typing import Final
 from urllib.parse import urljoin
 from urllib.robotparser import RobotFileParser
 
 import httpx
+from pydantic import TypeAdapter, ValidationError
+
+from distillery.domains.coding.files import FormatError
 
 USER_AGENT: Final = "qwen-distillery"
+REQUEST_SECONDS: Final = 2.0
+"""The pause before each request a ``Site`` makes."""
 _TIMEOUT: Final = httpx.Timeout(30.0, read=300.0)
 
 
@@ -39,3 +46,43 @@ class Robots:
         """Raises ``SourceError`` unless ``url`` may be fetched."""
         if not self._rules.can_fetch(USER_AGENT, url):
             raise SourceError(f"{self._url} does not allow fetching {url}")
+
+
+class Site:
+    """A site whose pages are fetched ``REQUEST_SECONDS`` apart, where its ``robots.txt``
+    allows."""
+
+    def __init__(self, url: str, client: httpx.Client, sleep: Callable[[float], None]) -> None:
+        """Reads the ``robots.txt`` of the site ``url`` is on."""
+        self._client = client
+        self._sleep = sleep
+        self._robots = Robots(url, client)
+
+    def get(self, url: str, params: Mapping[str, str] | None = None) -> httpx.Response:
+        """The reply to a GET of ``url``. Raises ``SourceError`` when it fails."""
+        self._robots.check(url)
+        self._sleep(REQUEST_SECONDS)
+        try:
+            response = self._client.get(url, params=params)
+            response.raise_for_status()
+        except httpx.HTTPError as error:
+            raise SourceError(f"cannot fetch {url}: {error}") from None
+        return response
+
+    def read[T](self, url: str, shape: type[T], params: Mapping[str, str] | None = None) -> T:
+        """The JSON at ``url`` as ``shape``. Raises ``SourceError`` when the fetch fails, and
+        ``FormatError`` when the reply does not have that shape."""
+        try:
+            content = json.loads(self.get(url, params).content)
+        except ValueError:
+            raise FormatError(f"{url} does not reply JSON") from None
+        return validated(content, shape, url)
+
+
+def validated[T](value: object, shape: type[T], what: str) -> T:
+    """``value``, decoded from JSON, as ``shape``. Raises ``FormatError``, naming ``what`` the
+    value is, when it does not have that shape."""
+    try:
+        return TypeAdapter(shape).validate_python(value)
+    except ValidationError as error:
+        raise FormatError(f"{what} does not hold what it should: {error}") from None
