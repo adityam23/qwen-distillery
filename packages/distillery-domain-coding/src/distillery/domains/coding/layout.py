@@ -79,8 +79,12 @@ class SetFiles:
     def read_tests(self, problem_id: str) -> Iterator[Test]:
         return read_records(self.tests_file(problem_id), Test)
 
+    @property
+    def tests_dir(self) -> Path:
+        return self.root / "tests"
+
     def tests_file(self, problem_id: str) -> Path:
-        return self.root / "tests" / f"{problem_id}.jsonl.gz"
+        return self.tests_dir / f"{problem_id}.jsonl.gz"
 
     def write_excluded(self, exclusions: Iterable[Exclusion]) -> None:
         write_records(self.root / "excluded.jsonl.gz", exclusions)

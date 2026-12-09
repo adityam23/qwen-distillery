@@ -30,10 +30,13 @@ from distillery.domains.coding.layout import SetFiles, Subsets
 from distillery.domains.coding.records import (
     Candidate,
     DefaultJudge,
+    Generation,
     Judge,
     Language,
     Problem,
     ProblemBase,
+    Program,
+    Solution,
     Test,
     TestKind,
     ValidatorJudge,
@@ -74,6 +77,29 @@ INPUT_VALIDATOR: Final = "a, b = map(int, input().split())\n"
 
 SOLUTIONS: Final = {Language.PYTHON: SOLUTION, Language.CPP: CPP_SOLUTION}
 """A correct solution in each language."""
+
+
+SOLVERS: Final = ("teacher/a", "teacher/b")
+"""The teacher models that write solutions."""
+
+
+def python(source: str) -> Program:
+    return Program(language=Language.PYTHON, source=source)
+
+
+def sample_generation(*solutions: Solution) -> Generation:
+    """What ``generate`` writes for a problem: ``GENERATOR``, ``INPUT_VALIDATOR`` and
+    ``solutions``, by default those of ``SOLUTIONS`` from each of ``SOLVERS``."""
+    return Generation(
+        generator=GENERATOR,
+        input_validator=INPUT_VALIDATOR,
+        solutions=solutions
+        or tuple(
+            Solution(model=model, language=language, source=SOLUTIONS[language])
+            for model in SOLVERS
+            for language in Language
+        ),
+    )
 
 
 def kit_answer(*, any_answer: bool = False, checker: bool | None = None) -> str:

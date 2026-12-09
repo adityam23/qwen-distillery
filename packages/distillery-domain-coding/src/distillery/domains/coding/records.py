@@ -1,8 +1,9 @@
-"""The records of the coding eval set (ADR-0042, ADR-0049, ADR-0054).
+"""The records of the coding eval set (ADR-0042, ADR-0049, ADR-0054, ADR-0055).
 
 A ``Problem`` is what the set publishes; a ``Candidate`` is a problem as ``collect`` read it,
-and ``generate`` added to, with what ``filter`` needs to check and calibrate it. Tests are kept
-apart from both, one file per problem, since they make up nearly all of the set's size.
+and ``generate`` and ``agree`` added to, with what ``filter`` needs to check and calibrate it.
+Tests are kept apart from both, one file per problem, since they make up nearly all of the
+set's size.
 """
 
 from datetime import date
@@ -66,12 +67,17 @@ class Language(StrEnum):
     CPP = "cpp"
 
 
-class Solution(FrozenModel):
+class Program(FrozenModel):
+    """A program's source in its language."""
+
+    language: Language
+    source: str
+
+
+class Solution(Program):
     """A solution a teacher wrote."""
 
     model: str
-    language: Language
-    source: str
 
 
 class Generation(FrozenModel):
@@ -127,7 +133,8 @@ class Candidate(ProblemBase):
     """How far the slowest accepted solution may be from the limit, when the source states
     none (the ICPC package format's ``ac_to_time_limit``)."""
     references: tuple[str, ...]
-    """The source's accepted Python solutions."""
+    """The source's accepted Python solutions; for generated tests, the Python solutions
+    teachers wrote that ``agree`` kept as voters."""
     generation: Generation | None = None
     """What ``generate`` had teachers write to make the tests of a problem whose source
     publishes none; ``None`` until then, and for a problem with official tests."""

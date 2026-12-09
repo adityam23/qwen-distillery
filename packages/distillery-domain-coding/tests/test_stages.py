@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 from pydantic import JsonValue, ValidationError
@@ -43,9 +43,10 @@ from distillery.domains.coding.records import (
     Language,
     Problem,
     Solution,
+    Test,
     ValidatorJudge,
 )
-from distillery.domains.coding.stages import collect, generate, input_set, publish
+from distillery.domains.coding.stages import agree, collect, generate, input_set, publish
 from distillery.domains.coding.stages import filter as filter_stage
 from distillery.domains.coding.stages.filter import FilterParams, Judged, decide
 from distillery.domains.coding.stages.generate import BUDGET_SPENT, OUTSIDE_SAMPLE
@@ -57,12 +58,11 @@ from distillery.domains.coding.stages.publish import (
 )
 from distillery.domains.coding.testing import (
     CODEFORCES_ROBOTS,
-    GENERATOR,
-    INPUT_VALIDATOR,
+    CPP_SOLUTION,
     RELEASED_AFTER,
     SAMPLE,
     SOLUTION,
-    SOLUTIONS,
+    SOLVERS,
     TESTS,
     VALIDATOR,
     WRONG_SOLUTION,
@@ -73,6 +73,7 @@ from distillery.domains.coding.testing import (
     generated_candidate,
     kit_answer,
     sample_candidate,
+    sample_generation,
     sample_problem,
     solution_answer,
     web_client,
@@ -90,6 +91,7 @@ def _channel(stdout: io.StringIO, *, stopping: bool) -> StageChannel:
     [
         (StageKind.COLLECT, collect.PROGRAM),
         (StageKind.GENERATE, generate.PROGRAM),
+        (StageKind.AGREE, agree.PROGRAM),
         (StageKind.FILTER, filter_stage.PROGRAM),
         (StageKind.PUBLISH, publish.PROGRAM),
     ],
@@ -207,7 +209,6 @@ def test_each_source_is_a_different_one(source: dict[str, JsonValue]) -> None:
 
 
 KIT_MODEL = "teacher/kit"
-SOLVERS = ("teacher/a", "teacher/b")
 
 
 def _generated(problem_id: str, **changes: Any) -> Candidate:
@@ -305,15 +306,7 @@ def test_generates_what_makes_the_tests_of_problems_without_official_ones(
     assert code == 0
     kept = {candidate.id: candidate for candidate in files.read_problems(Candidate)}
     assert kept[official.id] == official
-    generation = Generation(
-        generator=GENERATOR,
-        input_validator=INPUT_VALIDATOR,
-        solutions=tuple(
-            Solution(model=model, language=language, source=SOLUTIONS[language])
-            for model in SOLVERS
-            for language in Language
-        ),
-    )
+    generation = sample_generation()
     assert kept[unique.id] == unique.model_copy(update={"generation": generation})
     assert kept[any_answer.id].judge == ValidatorJudge(sources={"checker.cpp": VALIDATOR})
     assert list(kept) == [unique.id, any_answer.id, official.id]
@@ -417,6 +410,127 @@ def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
     saved = stage_messages(stdout.getvalue())[-1]
     assert isinstance(saved, CheckpointSaved)
     assert saved.step == 5
+
+
+DISAGREES: Final = "a, b = map(int, input().split())\nprint(3 if a == 1 else a * b)\n"
+"""Passes the sample, and disagrees with ``SOLUTION`` on every generated input."""
+SLOW_ON_LARGE: Final = (
+    "import time\na, b = map(int, input().split())\nif a >= 25: time.sleep(3)\nprint(a + b)\n"
+)
+"""Passes the sample, and times out on the generated inputs of the largest indexes."""
+
+
+def _solutions(*sources: tuple[Language, str]) -> Generation:
+    return sample_generation(
+        *(
+            Solution(model=f"teacher/{number}", language=language, source=source)
+            for number, (language, source) in enumerate(sources)
+        )
+    )
+
+
+def _agree_input(tmp_path: Path, candidates: Sequence[Candidate]) -> Path:
+    given = SetFiles(tmp_path / "generated")
+    given.write_problems(sorted(candidates, key=lambda candidate: candidate.id))
+    for candidate in candidates:
+        given.write_tests(candidate.id, TESTS if candidate.generation is None else [SAMPLE])
+    given.write_excluded([Exclusion(id="codeforces-2290-z", reason="interactive problem")])
+    return given.root
+
+
+def _agree(
+    tmp_path: Path, given: Path, resume_from: Path | None = None, *, stopping: bool = False
+) -> tuple[int, SetFiles, list[StageMessage]]:
+    stdout = io.StringIO()
+    params: dict[str, JsonValue] = {"sandbox": SANDBOX}
+    context = stage_context(tmp_path, params, inputs={"generate": given}, resume_from=resume_from)
+    code = agree.run(context, _channel(stdout, stopping=stopping), SubprocessPool())
+    return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
+
+
+def _generated_tests(files: SetFiles, problem_id: str) -> list[Test]:
+    return [test for test in files.read_tests(problem_id) if test.name.startswith("generated-")]
+
+
+def test_keeps_the_generated_tests_the_solutions_agree_on(tmp_path: Path) -> None:
+    official = sample_candidate("icpc-fpc2026-addition")
+    agreeing = _generated("codeforces-2290-a", generation=sample_generation())
+    checked = _generated(
+        "codeforces-2290-b",
+        judge=ValidatorJudge(sources={"checker.cpp": VALIDATOR}),
+        generation=sample_generation(),
+    )
+    slow = _generated(
+        "codeforces-2290-c",
+        source_time_seconds=0.2,
+        generation=_solutions(
+            (Language.PYTHON, SLOW_ON_LARGE),
+            (Language.PYTHON, SOLUTION),
+            (Language.CPP, CPP_SOLUTION),
+        ),
+    )
+    candidates = [official, agreeing, checked, slow]
+    code, files, _ = _agree(tmp_path, _agree_input(tmp_path, candidates))
+    assert code == 0
+    kept = {candidate.id: candidate for candidate in files.read_problems(Candidate)}
+    assert list(kept) == [agreeing.id, checked.id, slow.id, official.id]
+    assert kept[official.id] == official
+    assert tuple(files.read_tests(official.id)) == TESTS
+    assert kept[agreeing.id].references == (SOLUTION, SOLUTION)
+    assert kept[slow.id].references == (SLOW_ON_LARGE, SOLUTION)
+    tests = list(files.read_tests(agreeing.id))
+    assert tests[0] == SAMPLE
+    assert len(tests) == 31
+    assert tests[5] == Test(name="generated-04", input="4 7\n", answer="11\n")
+    assert len(_generated_tests(files, checked.id)) == 30
+    assert len(_generated_tests(files, slow.id)) == 30
+    assert [e.id for e in files.read_excluded()] == ["codeforces-2290-z"]
+
+
+def test_excludes_problems_the_solutions_do_not_agree_on(tmp_path: Path) -> None:
+    candidates = [
+        _generated("codeforces-2290-a"),
+        _generated(
+            "codeforces-2290-b",
+            generation=_solutions((Language.PYTHON, SOLUTION), (Language.PYTHON, WRONG_SOLUTION)),
+        ),
+        _generated(
+            "codeforces-2290-c",
+            generation=_solutions(
+                (Language.PYTHON, SOLUTION),
+                (Language.CPP, CPP_SOLUTION),
+                (Language.PYTHON, DISAGREES),
+            ),
+        ),
+        _generated("codeforces-2290-d", source_time_seconds=None, generation=sample_generation()),
+    ]
+    code, files, _ = _agree(tmp_path, _agree_input(tmp_path, candidates))
+    assert code == 0
+    assert list(files.read_problems(Candidate)) == []
+    excluded = {exclusion.id: exclusion.reason for exclusion in files.read_excluded()}
+    assert excluded == {
+        "codeforces-2290-a": "no generated test kit",
+        "codeforces-2290-b": "fewer than 2 solutions pass the samples: "
+        "teacher/1 python: test 1: wrong answer: token 1 is '-1', expected '3'",
+        "codeforces-2290-c": "the solutions agree on 0 of 30 generated inputs, fewer than 20",
+        "codeforces-2290-d": "no stated time limit to run the generated solutions under",
+        "codeforces-2290-z": "interactive problem",
+    }
+
+
+def test_agree_resumes_from_the_problems_it_finished(tmp_path: Path) -> None:
+    candidates = [_generated(f"codeforces-2290-{n}", generation=sample_generation()) for n in "ab"]
+    given = _agree_input(tmp_path, candidates)
+    code, _, messages = _agree(tmp_path / "first", given, stopping=True)
+    assert code == EXIT_RESUMABLE
+    saved = messages[-1]
+    assert isinstance(saved, CheckpointSaved)
+    assert saved.step == 1
+    code, files, messages = _agree(tmp_path / "second", given, resume_from=saved.path)
+    assert code == 0
+    assert messages == [Progress(step=2)]
+    for candidate in candidates:
+        assert len(_generated_tests(files, candidate.id)) == 30
 
 
 def _judged(problem_id: str, seconds: float, passed: bool = True, number: int = 0) -> Judged:

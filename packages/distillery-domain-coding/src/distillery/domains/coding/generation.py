@@ -8,6 +8,7 @@ answer is read from its Markdown code blocks; one that does not hold what was as
 """
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final
 
@@ -27,10 +28,11 @@ _THIRD: Final = GENERATED_TESTS // 3
 _NAMES: Final = {Language.PYTHON: "Python 3", Language.CPP: "C++17"}
 FENCES: Final = {Language.PYTHON: "python", Language.CPP: "cpp"}
 """The info string of a code block in each language."""
-_ALIASES: Final = {
+ALIASES: Final = {
     Language.PYTHON: frozenset({"python", "python3", "py"}),
     Language.CPP: frozenset({"cpp", "c++", "cc", "cxx"}),
 }
+"""The info strings, lower case, that mark a code block in each language."""
 
 _PIECE: Final = re.compile(
     r"^```[ \t]*(?P<info>[^\n]*)\n(?P<code>.*?)^```[ \t]*$"
@@ -128,14 +130,19 @@ def read_kit(answer: str) -> Kit:
 def read_solution(answer: str, language: Language) -> str:
     """The program in a teacher's ``answer`` to ``solution_prompt``: its last code block in
     ``language``."""
-    blocks = [
-        piece["code"]
-        for piece in _PIECE.finditer(answer)
-        if piece["code"] is not None and _info(piece["info"]) in _ALIASES[language]
-    ]
+    blocks = [code for info, code in code_blocks(answer) if info in ALIASES[language]]
     if not blocks:
         raise FormatError(f"no {FENCES[language]} code block")
     return blocks[-1]
+
+
+def code_blocks(answer: str) -> Iterator[tuple[str, str]]:
+    """The fenced code blocks of a Markdown ``answer``, in order: each one's first word of its
+    info string, lower case and empty when there is none, and its code."""
+    for piece in _PIECE.finditer(answer):
+        if piece["code"] is not None:
+            words = piece["info"].split()
+            yield (words[0].lower() if words else ""), piece["code"]
 
 
 def _problem(candidate: Candidate) -> str:
@@ -162,8 +169,3 @@ def _file(files: dict[str, str], name: str) -> str:
     if name not in files:
         raise FormatError(f"no {name}")
     return files[name]
-
-
-def _info(info: str) -> str:
-    words = info.split()
-    return words[0].lower() if words else ""

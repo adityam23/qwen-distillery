@@ -1,6 +1,6 @@
 # ADR-0054: Generated tests: the generate stage
 
-- **Status:** Accepted
+- **Status:** Accepted; `filter`'s handling of generated candidates superseded by the `agree` stage of [ADR-0055](0055-agree-stage.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0042 (what teachers write for generated tests), ADR-0043 (the `generate` stage and its budget stop), ADR-0013 (when a stage persists its completions) and ADR-0052 (the tests of a Codeforces candidate).
 

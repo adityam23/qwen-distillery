@@ -23,6 +23,7 @@ packages = ["src/distillery"]
 [project.entry-points."distillery.stages"]
 collect = "distillery.domains.coding.stages.collect:PROGRAM"
 generate = "distillery.domains.coding.stages.generate:PROGRAM"
+agree = "distillery.domains.coding.stages.agree:PROGRAM"
 filter = "distillery.domains.coding.stages.filter:PROGRAM"
 publish = "distillery.domains.coding.stages.publish:PROGRAM"
 

@@ -35,7 +35,14 @@ from distillery.core.api import (
 )
 from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.judge import Judging, Limits, Submission
-from distillery.domains.coding.records import Candidate, Exclusion, Problem, ProblemBase
+from distillery.domains.coding.records import (
+    Candidate,
+    Exclusion,
+    Language,
+    Problem,
+    ProblemBase,
+    Program,
+)
 from distillery.domains.coding.stages import (
     BuilderParams,
     Done,
@@ -186,9 +193,13 @@ def _rejection(
 
 def _submissions(candidates: Iterable[Candidate], references: int) -> list[Submission]:
     return [
-        Submission(id=f"{candidate.id}#{number}", problem_id=candidate.id, program=program)
+        Submission(
+            id=f"{candidate.id}#{number}",
+            problem_id=candidate.id,
+            program=Program(language=Language.PYTHON, source=source),
+        )
         for candidate in candidates
-        for number, program in enumerate(candidate.references[:references])
+        for number, source in enumerate(candidate.references[:references])
     ]
 
 

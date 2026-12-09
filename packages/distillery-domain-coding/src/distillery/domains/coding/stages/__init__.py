@@ -1,10 +1,11 @@
-"""The stages that build the coding eval set: ``collect``, ``generate``, ``filter`` and
-``publish`` (ADR-0043, ADR-0049, ADR-0054), and what they share.
+"""The stages that build the coding eval set: ``collect``, ``generate``, ``agree``, ``filter``
+and ``publish`` (ADR-0043, ADR-0049, ADR-0054, ADR-0055), and what they share.
 
 ``collect`` reads the sources; the others read the set their one input holds. Each writes its
 own set in its output directory, in the layout of ``distillery.domains.coding.layout``.
-``generate`` and ``filter`` checkpoint the work they have done, as ``Done`` records, and do
-only the rest when they resume; ``collect`` and ``publish`` start over.
+``generate``, ``agree`` and ``filter`` checkpoint the work they have done, as ``Done`` records,
+with the tests ``agree`` has written, and do only the rest when they resume; ``collect`` and
+``publish`` start over.
 """
 
 import os
@@ -32,7 +33,7 @@ from distillery.core.api import (
 from distillery.core.api.program import StageChannel, read_context
 from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.layout import SetFiles, read_records, write_records
-from distillery.domains.coding.records import Exclusion, ProblemBase
+from distillery.domains.coding.records import Candidate, Exclusion, ProblemBase, TestKind
 
 
 class BuilderParams(FrozenModel):
@@ -84,17 +85,31 @@ class Done(FrozenModel):
     id: str
 
 
-def resumed[D: Done](context: StageContext, model: type[D]) -> dict[str, D]:
-    """The work done before the checkpoint the stage resumes from, by id."""
+def resumed[D: Done](
+    context: StageContext, model: type[D], written: SetFiles | None = None
+) -> dict[str, D]:
+    """The work done before the checkpoint the stage resumes from, by id. The tests the
+    checkpoint holds are restored to ``written``, when given."""
     if context.resume_from is None:
         return {}
+    if written is not None:
+        shutil.copytree(SetFiles(context.resume_from).tests_dir, written.tests_dir)
     return {done.id: done for done in read_records(context.resume_from / _DONE_FILE, model)}
 
 
-def checkpoint(context: StageContext, channel: StageChannel, done: Mapping[str, Done]) -> None:
-    """Save the work done in a checkpoint, whose step is how much there is, and report it."""
+def checkpoint(
+    context: StageContext,
+    channel: StageChannel,
+    done: Mapping[str, Done],
+    written: SetFiles | None = None,
+) -> None:
+    """Save the work done in a checkpoint, whose step is how much there is, and report it.
+    The tests the stage has written to ``written``, when given, are saved with it."""
     directory = context.checkpoint_dir / f"{len(done):012d}"
     write_records(directory / _DONE_FILE, [done[key] for key in sorted(done)])
+    if written is not None:
+        written.tests_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(written.tests_dir, SetFiles(directory).tests_dir)
     channel.report(CheckpointSaved(step=len(done), path=directory))
 
 
@@ -111,19 +126,36 @@ def balanced_order(problems: Iterable[ProblemBase], seed: int) -> list[str]:
     return [problem for problem in chain.from_iterable(turns) if problem is not None]
 
 
+def decide_generated(
+    candidates: Iterable[Candidate], decide: Callable[[Candidate], Candidate | str]
+) -> tuple[list[Candidate], list[Exclusion]]:
+    """The candidates kept and those excluded: each with official tests kept as it is, and each
+    other as ``decide`` gives it, or excluded for the reason it gives."""
+    kept: list[Candidate] = []
+    excluded: list[Exclusion] = []
+    for candidate in candidates:
+        made = candidate if candidate.tests is TestKind.OFFICIAL else decide(candidate)
+        if isinstance(made, str):
+            excluded.append(Exclusion(id=candidate.id, reason=made))
+        else:
+            kept.append(made)
+    return kept, excluded
+
+
 def write_set(
     given: SetFiles,
     output_dir: Path,
     problems: Sequence[ProblemBase],
     excluded: Iterable[Exclusion],
 ) -> None:
-    """Write ``problems``, in id order, with their tests from ``given``, and the problems
-    ``given`` excluded together with ``excluded``."""
+    """Write ``problems``, in id order, with their tests from ``given`` unless the stage wrote
+    them already, and the problems ``given`` excluded together with ``excluded``."""
     output = SetFiles(output_dir)
     output.write_problems(problems)
+    output.tests_dir.mkdir(parents=True, exist_ok=True)
     for problem in problems:
-        output.tests_file(problem.id).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(given.tests_file(problem.id), output.tests_file(problem.id))
+        if not output.tests_file(problem.id).exists():
+            shutil.copyfile(given.tests_file(problem.id), output.tests_file(problem.id))
     output.write_excluded(sorted([*given.read_excluded(), *excluded], key=lambda e: e.id))
 
 
