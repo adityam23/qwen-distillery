@@ -1,8 +1,9 @@
 """What teachers are asked to write to make a problem's tests, and reading their answers
-(ADR-0054, ADR-0057).
+(ADR-0054, ADR-0057, ADR-0059).
 
 One teacher writes the problem's test kit: a generator, an input validator, whether any valid
-answer is accepted and, if so, a checker. Others each write a solution in each language. An
+answer is accepted and, if so, a checker. Others each write a solution in each language. For a
+problem with official tests that needs a checker, teachers write only the checker. An
 answer is read from its Markdown code blocks; one that does not hold what was asked for raises
 ``FormatError``.
 """
@@ -48,6 +49,12 @@ _GIVEN: Final = {
     Language.CPP: "`#include <bits/stdc++.h>` and `using namespace std;`",
 }
 
+_CHECKER: Final = f"""`{CHECKER_FILE}`, a C++17 program using only the standard library, run as \
+`checker <input file> <answer file> <feedback dir>` with a contestant's output on standard \
+input. The answer file holds one correct output. The checker exits with status 42 if the \
+contestant's output is correct and 43 if not."""
+"""The checker teachers are asked for, in the test kit and on its own."""
+
 _ANSWERS: Final = re.compile(r"^\W*answers\W+(unique|any)\b", re.IGNORECASE | re.MULTILINE)
 
 
@@ -80,10 +87,7 @@ status 1 if not.
 3. Whether a correct output is unique. Answer `unique` if every correct program prints the same \
 output, numbers compared within any tolerance the statement allows. Answer `any` if the \
 statement accepts several different outputs, for example "print any of them".
-4. Only if you answered `any`: `{CHECKER_FILE}`, a C++17 program using only the standard \
-library, run as `checker <input file> <answer file> <feedback dir>` with a contestant's output \
-on standard input. The answer file holds one correct output. The checker exits with status 42 \
-if the contestant's output is correct and 43 if not.
+4. Only if you answered `any`: {_CHECKER}
 
 Reply in exactly this form:
 
@@ -104,6 +108,16 @@ ANSWERS: unique or any
 ...
 ```
 """
+
+
+def checker_prompt(candidate: Candidate) -> str:
+    """What a teacher that writes the checker of a problem with official tests is asked."""
+    return f"""The programming problem below accepts any of several correct outputs. Write \
+{_CHECKER}
+
+{_problem(candidate)}{_kit_format(candidate.call)}
+
+Reply with the complete program in one ```{FENCES[Language.CPP]} code block."""
 
 
 def solution_prompt(candidate: Candidate, language: Language) -> str:
@@ -151,9 +165,9 @@ def read_kit(answer: str) -> Kit:
     )
 
 
-def read_solution(answer: str, language: Language) -> str:
-    """The program in a teacher's ``answer`` to ``solution_prompt``: its last code block in
-    ``language``."""
+def read_program(answer: str, language: Language) -> str:
+    """The program in a teacher's ``answer`` to ``solution_prompt`` or ``checker_prompt``: its
+    last code block in ``language``."""
     blocks = [code for info, code in code_blocks(answer) if info in ALIASES[language]]
     if not blocks:
         raise FormatError(f"no {FENCES[language]} code block")

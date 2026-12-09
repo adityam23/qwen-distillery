@@ -33,7 +33,12 @@ from distillery.core.testing import (
     stage_messages,
 )
 from distillery.core.testing.teacher import Reply
-from distillery.domains.coding.generation import kit_prompt, solution_prompt
+from distillery.domains.coding.generation import (
+    CHECKER_FILE,
+    checker_prompt,
+    kit_prompt,
+    solution_prompt,
+)
 from distillery.domains.coding.layout import SetFiles
 from distillery.domains.coding.records import (
     Candidate,
@@ -60,6 +65,7 @@ from distillery.domains.coding.stages.publish import (
 from distillery.domains.coding.testing import (
     CODEFORCES_ROBOTS,
     CPP_SOLUTION,
+    NO_CHECKERS,
     RELEASED_AFTER,
     SAMPLE,
     SOLUTION,
@@ -213,9 +219,13 @@ def test_each_source_is_a_different_one(source: dict[str, JsonValue]) -> None:
 KIT_MODEL = "teacher/kit"
 
 
+def _statement(problem_id: str) -> str:
+    """A statement of its own for each problem, so that each is asked a prompt of its own."""
+    return f"# {problem_id}\n\nAdd two integers.\n"
+
+
 def _generated(problem_id: str, **changes: Any) -> Candidate:
-    statement = f"# {problem_id}\n\nAdd two integers.\n"
-    return generated_candidate(problem_id, statement=statement, **changes)
+    return generated_candidate(problem_id, statement=_statement(problem_id), **changes)
 
 
 def _script(
@@ -310,7 +320,9 @@ def test_generates_what_makes_the_tests_of_problems_without_official_ones(
     assert kept[official.id] == official
     generation = sample_generation()
     assert kept[unique.id] == unique.model_copy(update={"generation": generation})
-    assert kept[any_answer.id].judge == ValidatorJudge(sources={"checker.cpp": VALIDATOR})
+    assert kept[any_answer.id].judge == ValidatorJudge(
+        sources={CHECKER_FILE: VALIDATOR}, written_by=KIT_MODEL
+    )
     assert list(kept) == [unique.id, any_answer.id, official.id]
     assert tuple(files.read_tests(unique.id)) == (SAMPLE,)
     excluded = {exclusion.id: exclusion.reason for exclusion in files.read_excluded()}
@@ -414,6 +426,76 @@ def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
     assert saved.step == 5
 
 
+def _checker_script(candidate: Candidate, **replies: Reply) -> dict[tuple[str, str], Reply]:
+    """What the teachers answer when asked for ``candidate``'s checker: ``replies`` by model, and
+    ``VALIDATOR`` from every other model."""
+    return {
+        (model, checker_prompt(candidate)): replies.get(
+            model, solution_answer(Language.CPP, VALIDATOR)
+        )
+        for model in (KIT_MODEL, *SOLVERS)
+    }
+
+
+def _needs_checker(problem_id: str) -> Candidate:
+    return sample_candidate(problem_id, statement=_statement(problem_id), needs_checker=True)
+
+
+def test_asks_teachers_for_the_checkers_of_official_problems_that_need_one(
+    tmp_path: Path,
+) -> None:
+    written = _needs_checker("coci-2026-contest5-a")
+    unwritten = _needs_checker("coci-2026-contest5-b")
+    teacher = EchoTeacher(
+        {
+            **_checker_script(written, **{SOLVERS[0]: "No idea."}),
+            **_checker_script(
+                unwritten,
+                **{model: TeacherError("provider down") for model in (KIT_MODEL, *SOLVERS)},
+            ),
+        }
+    )
+    given = _generate_input(tmp_path, [written, unwritten])
+    code, files, _ = _generate(tmp_path, given, teacher, sample=1)
+    assert code == 0
+    [kept] = files.read_problems(Candidate)
+    assert kept == written.model_copy(
+        update={
+            "checkers": tuple(
+                ValidatorJudge(sources={CHECKER_FILE: VALIDATOR}, written_by=model)
+                for model in (KIT_MODEL, SOLVERS[1])
+            )
+        }
+    )
+    excluded = {exclusion.id: exclusion.reason for exclusion in files.read_excluded()}
+    assert excluded[unwritten.id] == (
+        "no checker written: teacher/kit: provider down; teacher/a: provider down; "
+        "teacher/b: provider down"
+    )
+
+
+def test_asks_each_model_for_one_checker_before_any_test_kit(tmp_path: Path) -> None:
+    checked = _needs_checker("coci-2026-contest5-a")
+    generated = _generated("codeforces-2290-a")
+    teacher = EchoTeacher({**_checker_script(checked), **_script(generated)})
+    given = _generate_input(tmp_path, [checked, generated])
+    code, files, _ = _generate(
+        tmp_path,
+        given,
+        teacher,
+        solvers=[KIT_MODEL, SOLVERS[0]],
+        budget_usd=str(2 * REPLY_COST),
+        concurrency=1,
+    )
+    assert code == 0
+    assert [(request.model, request.messages[-1].content) for request in teacher.requests] == [
+        (KIT_MODEL, checker_prompt(checked)),
+        (SOLVERS[0], checker_prompt(checked)),
+    ]
+    assert [candidate.id for candidate in files.read_problems(Candidate)] == [checked.id]
+    assert {e.id: e.reason for e in files.read_excluded()}[generated.id] == BUDGET_SPENT
+
+
 DISAGREES: Final = "a, b = map(int, input().split())\nprint(3 if a == 1 else a * b)\n"
 """Passes the sample, and disagrees with ``SOLUTION`` on every generated input."""
 SLOW_ON_LARGE: Final = (
@@ -459,7 +541,7 @@ def test_keeps_the_generated_tests_the_solutions_agree_on(tmp_path: Path) -> Non
     agreeing = _generated("codeforces-2290-a", generation=sample_generation())
     checked = _generated(
         "codeforces-2290-b",
-        judge=ValidatorJudge(sources={"checker.cpp": VALIDATOR}),
+        judge=ValidatorJudge(sources={CHECKER_FILE: VALIDATOR}),
         generation=sample_generation(),
     )
     slow = _generated(
@@ -532,6 +614,37 @@ def test_excludes_problems_the_solutions_do_not_agree_on(tmp_path: Path) -> None
         "teacher/1 python: test 1: wrong answer: token 1 is '-1', expected '3'",
         "codeforces-2290-z": "interactive problem",
     }
+
+
+REJECTS_ALL: Final = "int main() { return 43; }\n"
+"""A checker that rejects every answer."""
+
+
+def _checker(model: str, source: str) -> ValidatorJudge:
+    return ValidatorJudge(sources={CHECKER_FILE: source}, written_by=model)
+
+
+def test_judges_with_the_first_checker_that_accepts_every_official_answer(
+    tmp_path: Path,
+) -> None:
+    accepting = _checker(SOLVERS[0], VALIDATOR)
+    checked = sample_candidate(
+        "coci-2026-contest5-a",
+        needs_checker=True,
+        checkers=(_checker(KIT_MODEL, REJECTS_ALL), accepting, _checker(SOLVERS[1], VALIDATOR)),
+    )
+    rejected = sample_candidate(
+        "coci-2026-contest5-b", needs_checker=True, checkers=(_checker(KIT_MODEL, REJECTS_ALL),)
+    )
+    code, files, _ = _agree(tmp_path, _agree_input(tmp_path, [checked, rejected]))
+    assert code == 0
+    [kept] = files.read_problems(Candidate)
+    assert kept == checked.model_copy(update={"judge": accepting, **NO_CHECKERS})
+    assert tuple(files.read_tests(checked.id)) == TESTS
+    excluded = {exclusion.id: exclusion.reason for exclusion in files.read_excluded()}
+    assert excluded[rejected.id] == (
+        "no checker accepts every official answer: teacher/kit rejects sample/1: wrong answer: "
+    )
 
 
 def test_agree_resumes_from_the_problems_it_finished(tmp_path: Path) -> None:

@@ -1,5 +1,6 @@
 """The ``agree`` stage: runs what ``generate`` had teachers write, and keeps the generated tests
-the solutions agree on (ADR-0042, ADR-0055, ADR-0057).
+the solutions agree on, and the checker of each problem with official tests that needs one
+(ADR-0042, ADR-0055, ADR-0057, ADR-0059).
 
 For each problem whose tests are generated, one problem at a time:
 
@@ -19,8 +20,12 @@ For each problem whose tests are generated, one problem at a time:
 A problem is excluded when it has no generated kit, when fewer than
 ``MIN_SOLUTIONS`` solutions pass the samples, or when fewer than ``min_tests`` inputs become
 tests. A kept problem's tests are its samples and then its generated tests, and its references
-are its Python voters, which ``filter`` then calibrates its time limit with. A problem with
-official tests is passed on unchanged.
+are its Python voters, which ``filter`` then calibrates its time limit with.
+
+A problem with official tests that needs a checker gets as its judge the first checker
+``generate`` had written, in order, that compiles and accepts every official answer as an
+output; it is excluded when none does. Any other problem with official tests is passed on
+unchanged.
 
 Asked to stop, the stage checkpoints the problems it has finished, with the tests it wrote for
 them, and does only the rest when it resumes.
@@ -63,7 +68,7 @@ from distillery.domains.coding.records import (
     Program,
     Solution,
     Test,
-    TestKind,
+    ValidatorJudge,
     python,
 )
 from distillery.domains.coding.stages import (
@@ -108,6 +113,8 @@ class Agreed(Done):
 
     references: tuple[Program, ...]
     failure: str | None
+    checker: ValidatorJudge | None = None
+    """The checker kept as the judge of a problem with official tests that needs one."""
 
 
 def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | None = None) -> int:
@@ -119,7 +126,7 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
     candidates = list(given.read_problems(Candidate))
     agreed = resumed(context, Agreed, output)
     for candidate in candidates:
-        if candidate.tests is TestKind.OFFICIAL or candidate.id in agreed:
+        if not candidate.needs_teachers or candidate.id in agreed:
             continue
         agreeing = _Agreeing(Judging(sandbox), params, given, output)
         agreed[candidate.id] = agreeing.agree(candidate)
@@ -135,13 +142,17 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
 def decide(
     candidates: Sequence[Candidate], agreed: Mapping[str, Agreed]
 ) -> tuple[list[Candidate], list[Exclusion]]:
-    """The candidates kept, those with generated tests with their references, and those
-    excluded."""
+    """The candidates kept, those with generated tests with their references and those that
+    needed a checker with it as their judge, and those excluded."""
 
     def references(candidate: Candidate) -> Candidate | str:
         outcome = agreed[candidate.id]
         if outcome.failure is not None:
             return outcome.failure
+        if outcome.checker is not None:
+            return candidate.model_copy(
+                update={"judge": outcome.checker, "checkers": (), "needs_checker": False}
+            )
         return candidate.model_copy(update={"references": outcome.references})
 
     return decide_generated(candidates, references)
@@ -166,6 +177,8 @@ class _Agreeing:
 
     def agree(self, candidate: Candidate) -> Agreed:
         """Make the candidate's tests, write them, and say how it went."""
+        if candidate.needs_checker:
+            return self._checked(candidate)
         made = self._tests(candidate)
         if isinstance(made, str):
             return Agreed(id=candidate.id, references=(), failure=made)
@@ -173,6 +186,22 @@ class _Agreeing:
         self._output.write_tests(candidate.id, tests)
         references = tuple(python(v.source) for v in voters if v.language is Language.PYTHON)
         return Agreed(id=candidate.id, references=references, failure=None)
+
+    def _checked(self, candidate: Candidate) -> Agreed:
+        """The first of the candidate's checkers that accepts every official answer. Each checker
+        judges under a key of its own, so that each is compiled as a validator of its own."""
+        tests = list(self._given.read_tests(candidate.id))
+        failures: list[str] = []
+        for number, checker in enumerate(candidate.checkers):
+            key = f"{candidate.id}#{number}"
+            checks = [Check(test.name, key, test, test.answer.encode()) for test in tests]
+            verdicts = self._judging.check(checks, {key: checker})
+            rejected = next((f"{key}: {why}" for key, why in verdicts.items() if why), None)
+            if rejected is None:
+                return Agreed(id=candidate.id, references=(), failure=None, checker=checker)
+            failures.append(f"{checker.written_by} rejects {rejected}")
+        reason = f"no checker accepts every official answer: {'; '.join(failures)}"
+        return Agreed(id=candidate.id, references=(), failure=reason)
 
     def _tests(self, candidate: Candidate) -> tuple[list[Test], list[Program]] | str:
         """The candidate's tests and the solutions that voted on them, or why it is excluded."""

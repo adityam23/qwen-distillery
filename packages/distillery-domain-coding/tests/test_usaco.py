@@ -5,6 +5,7 @@ import pytest
 
 from distillery.domains.coding.records import Collected, DefaultJudge, Test, TestKind
 from distillery.domains.coding.testing import (
+    COLLECTED,
     CONTEST_DATE,
     RELEASED_AFTER,
     TESTS,
@@ -15,7 +16,6 @@ from distillery.domains.coding.testing import (
     usaco_site,
 )
 from distillery.domains.coding.usaco import (
-    ANY_ANSWER,
     LICENSE,
     MEMORY_BYTES,
     TIME_SECONDS,
@@ -91,9 +91,7 @@ def test_collects_a_problem_with_its_official_tests(tmp_path: Path) -> None:
             "https://usaco.org/index.php?page=viewproblem2&cpid=1602"
         ),
         "source_time_seconds": TIME_SECONDS,
-        "time_multiplier": 1.0,
-        "references": (),
-        "call": None,
+        **COLLECTED,
     }
     sample, secret = TESTS
     assert tests == [
@@ -134,15 +132,15 @@ def test_reads_the_limits_a_note_states(
     assert "Note:" not in read[0].statement
 
 
-def test_excludes_problems_the_set_does_not_take(tmp_path: Path) -> None:
-    problems = [
-        UsacoProblem(cpid=1, prose="This is an interactive problem."),
-        UsacoProblem(cpid=2, prose="If there are multiple solutions, print any."),
-    ]
-    assert outcomes(_collect(tmp_path, problems)) == [
-        ("usaco-1", "interactive problem"),
-        ("usaco-2", ANY_ANSWER),
-    ]
+def test_excludes_interactive_problems(tmp_path: Path) -> None:
+    problems = [UsacoProblem(prose="This is an interactive problem.")]
+    assert outcomes(_collect(tmp_path, problems)) == [("usaco-1602", "interactive problem")]
+
+
+def test_a_problem_that_accepts_any_answer_needs_a_checker(tmp_path: Path) -> None:
+    [read] = _collect(tmp_path, [UsacoProblem(prose="If there are multiple solutions, print any.")])
+    assert isinstance(read, tuple)
+    assert read[0].needs_checker
 
 
 def test_excludes_a_contest_before_the_release_without_fetching_it() -> None:

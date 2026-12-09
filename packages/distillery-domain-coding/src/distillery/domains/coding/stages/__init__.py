@@ -33,7 +33,7 @@ from distillery.core.api import (
 from distillery.core.api.program import StageChannel, read_context
 from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.layout import SetFiles, read_records, write_records
-from distillery.domains.coding.records import Candidate, Exclusion, ProblemBase, TestKind
+from distillery.domains.coding.records import Candidate, Exclusion, ProblemBase
 
 
 class BuilderParams(FrozenModel):
@@ -129,12 +129,12 @@ def balanced_order(problems: Iterable[ProblemBase], seed: int) -> list[str]:
 def decide_generated(
     candidates: Iterable[Candidate], decide: Callable[[Candidate], Candidate | str]
 ) -> tuple[list[Candidate], list[Exclusion]]:
-    """The candidates kept and those excluded: each with official tests kept as it is, and each
-    other as ``decide`` gives it, or excluded for the reason it gives."""
+    """The candidates kept and those excluded: each that teachers write nothing for kept as it
+    is, and each other as ``decide`` gives it, or excluded for the reason it gives."""
     kept: list[Candidate] = []
     excluded: list[Exclusion] = []
     for candidate in candidates:
-        made = candidate if candidate.tests is TestKind.OFFICIAL else decide(candidate)
+        made = decide(candidate) if candidate.needs_teachers else candidate
         if isinstance(made, str):
             excluded.append(Exclusion(id=candidate.id, reason=made))
         else:

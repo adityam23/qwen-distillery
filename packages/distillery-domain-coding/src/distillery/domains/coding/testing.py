@@ -98,6 +98,12 @@ SOLUTIONS: Final = {Language.PYTHON: SOLUTION, Language.CPP: CPP_SOLUTION}
 SOLVERS: Final = ("teacher/a", "teacher/b")
 """The teacher models that write solutions."""
 
+NO_CHECKERS: Final = {"needs_checker": False, "checkers": ()}
+"""What a candidate that needs no teacher-written checker holds."""
+COLLECTED: Final = {"time_multiplier": 1.0, "references": (), "call": None, **NO_CHECKERS}
+"""What a candidate ``collect`` reads holds when it is judged under its source's time limit,
+has no reference and no call, and needs no checker."""
+
 
 def sample_generation(*solutions: Solution) -> Generation:
     """What ``generate`` writes for a problem: ``GENERATOR``, ``INPUT_VALIDATOR`` and
