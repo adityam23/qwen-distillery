@@ -1,6 +1,6 @@
 # ADR-0058: COCI and USACO as sources with official tests
 
-- **Status:** Accepted
+- **Status:** Accepted; the exclusion of problems that accept any of several answers superseded by teacher-written checkers in [ADR-0059](0059-teacher-checkers-for-official-tests.md)
 - **Date:** 2026-12-09
 - **Amends:** ADR-0042 (which olympiad sources the set reads first, how their problems are graded and how hard they are) and ADR-0049 (what a source is given to collect with).
 

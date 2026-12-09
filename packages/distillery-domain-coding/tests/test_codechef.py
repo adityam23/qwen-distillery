@@ -4,6 +4,7 @@ from distillery.domains.coding import codechef
 from distillery.domains.coding.codechef import LICENSE, MEMORY_BYTES, CodeChefSource
 from distillery.domains.coding.records import Collected, DefaultJudge, TestKind
 from distillery.domains.coding.testing import (
+    COLLECTED,
     CONTEST_DATE,
     NOTED_SAMPLE_MARKDOWN,
     RELEASED_AFTER,
@@ -58,9 +59,7 @@ def test_collects_a_problem_of_a_division() -> None:
         "license": LICENSE,
         "credits": "Starters START300, problem ADDTWO: https://www.codechef.com/problems/ADDTWO",
         "source_time_seconds": 1.5,
-        "time_multiplier": 1.0,
-        "references": (),
-        "call": None,
+        **COLLECTED,
     }
     assert samples == [SAMPLE]
     assert sleeps == [REQUEST_SECONDS] * 5

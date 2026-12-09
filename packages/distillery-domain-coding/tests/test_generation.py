@@ -3,9 +3,10 @@ import pytest
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.generation import (
     Kit,
+    checker_prompt,
     kit_prompt,
     read_kit,
-    read_solution,
+    read_program,
     solution_prompt,
 )
 from distillery.domains.coding.records import Language
@@ -24,11 +25,24 @@ from distillery.domains.coding.testing import (
 
 def test_prompts_hold_the_statement_and_the_limits() -> None:
     candidate = generated_candidate(source_time_seconds=2.5)
-    for prompt in (kit_prompt(candidate), solution_prompt(candidate, Language.CPP)):
+    prompts = (
+        kit_prompt(candidate),
+        checker_prompt(candidate),
+        solution_prompt(candidate, Language.CPP),
+    )
+    for prompt in prompts:
         assert candidate.statement.strip() in prompt
         assert "Time limit: 2.5 seconds. Memory limit: 256 MB." in prompt
     assert "in C++17" in solution_prompt(candidate, Language.CPP)
     assert "```python code block" in solution_prompt(candidate, Language.PYTHON)
+
+
+def test_a_checker_prompt_asks_for_the_checker_the_kit_prompt_does() -> None:
+    candidate = generated_candidate()
+    spec = "`checker.cpp`, a C++17 program using only the standard library"
+    assert spec in kit_prompt(candidate)
+    assert spec in checker_prompt(candidate)
+    assert checker_prompt(candidate).endswith("in one ```cpp code block.")
 
 
 def test_prompts_for_a_function_call_problem_give_the_class_and_the_test_format() -> None:
@@ -90,14 +104,14 @@ def test_refuses_a_kit_without_what_was_asked_for(answer: str, match: str) -> No
 )
 def test_reads_the_last_solution_in_the_language(language: Language, source: str) -> None:
     draft = "```text\nnot code\n```\n\n```python\nprint('draft')\n```\n\n"
-    assert read_solution(draft + solution_answer(language), language) == source
+    assert read_program(draft + solution_answer(language), language) == source
 
 
 def test_reads_a_solution_whose_block_names_its_language_otherwise() -> None:
     answer = f"```C++ (GNU)\n{CPP_SOLUTION}```\n"
-    assert read_solution(answer, Language.CPP) == CPP_SOLUTION
+    assert read_program(answer, Language.CPP) == CPP_SOLUTION
 
 
 def test_refuses_an_answer_without_a_solution_in_the_language() -> None:
     with pytest.raises(FormatError, match="no cpp code block"):
-        read_solution(solution_answer(Language.PYTHON), Language.CPP)
+        read_program(solution_answer(Language.PYTHON), Language.CPP)

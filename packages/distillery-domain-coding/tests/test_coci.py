@@ -1,9 +1,10 @@
 from datetime import date
 from pathlib import Path
 
-from distillery.domains.coding.coci import ANY_ANSWER, LICENSE, CociSource
+from distillery.domains.coding.coci import LICENSE, CociSource
 from distillery.domains.coding.records import Collected, DefaultJudge, TestKind, python
 from distillery.domains.coding.testing import (
+    COLLECTED,
     CONTEST_DATE,
     RELEASED_AFTER,
     SOLUTION,
@@ -75,9 +76,8 @@ def test_collects_a_task_with_its_official_tests(tmp_path: Path) -> None:
         "license": LICENSE,
         "credits": "COCI 2026/2027, contest 1, task Addition: https://hsin.hr/coci/contest1_tasks.pdf",
         "source_time_seconds": 1.0,
-        "time_multiplier": 1.0,
+        **COLLECTED,
         "references": (python(SOLUTION).model_dump(),),
-        "call": None,
     }
     sample, secret = TESTS
     assert tests == [sample, secret.model_copy(update={"name": "secret/1a"})]
@@ -137,14 +137,19 @@ def test_excludes_a_contest_whose_files_cannot_be_fetched(tmp_path: Path) -> Non
 def test_excludes_tasks_the_set_does_not_take(tmp_path: Path) -> None:
     tasks = (
         CociTask(name="Game", prose="This is an interactive task."),
-        CociTask(name="Pairs", prose="If there are several solutions, output any of them."),
         CociTask(name="Missing", tests=False),
     )
     assert outcomes(_collect(tmp_path, [CociContest(tasks=tasks)])) == [
         (f"{FIRST}-game", "interactive problem"),
-        (f"{FIRST}-pairs", ANY_ANSWER),
         (f"{FIRST}-missing", "no test data for the problem"),
     ]
+
+
+def test_a_task_that_accepts_any_answer_needs_a_checker(tmp_path: Path) -> None:
+    task = CociTask(prose="If there are several solutions, output any of them.")
+    [read] = _collect(tmp_path, [CociContest(tasks=(task,))])
+    assert isinstance(read, tuple)
+    assert read[0].needs_checker
 
 
 def test_a_task_without_a_python_solution_has_no_reference(tmp_path: Path) -> None:

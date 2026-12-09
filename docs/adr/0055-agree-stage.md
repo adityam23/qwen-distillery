@@ -1,6 +1,6 @@
 # ADR-0055: Generated tests: the agree stage
 
-- **Status:** Accepted; who votes, and the time limit of a problem whose source states none, amended by [ADR-0057](0057-leetcode-source-and-function-call-problems.md)
+- **Status:** Accepted; who votes, and the time limit of a problem whose source states none, amended by [ADR-0057](0057-leetcode-source-and-function-call-problems.md); choosing a checker for problems with official tests added by [ADR-0059](0059-teacher-checkers-for-official-tests.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0042 (when a generated test is kept), ADR-0043 (which stage runs what teachers wrote) and ADR-0054 (what `filter` does with a generated candidate).
 

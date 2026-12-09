@@ -14,6 +14,7 @@ from distillery.domains.coding.contest_sites import RefusedError, difficulty
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Collected, DefaultJudge, TestKind
 from distillery.domains.coding.testing import (
+    COLLECTED,
     CONTEST_DATE,
     NOTED_SAMPLE_MARKDOWN,
     SAMPLE,
@@ -136,9 +137,7 @@ def test_collects_problems_first_published_after_the_release() -> None:
         "license": LICENSE,
         "credits": f"AtCoder Beginner Contest 450, problem C: {url}",
         "source_time_seconds": 2.0,
-        "time_multiplier": 1.0,
-        "references": (),
-        "call": None,
+        **COLLECTED,
     }
     assert samples == [SAMPLE]
     assert outcomes(others) == [

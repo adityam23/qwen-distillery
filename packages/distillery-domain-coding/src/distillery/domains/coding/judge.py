@@ -205,7 +205,7 @@ class Judging:
 
     def check(self, checks: Sequence[Check], judges: Mapping[str, Judge]) -> dict[str, str | None]:
         """Why each output of ``checks`` is wrong by its problem's judge, or ``None`` when it
-        is right, by key."""
+        is right, by key, in the order of ``checks``."""
         broken = self.compile_validators(
             {check.problem_id: judges[check.problem_id] for check in checks}
         )
@@ -230,7 +230,7 @@ class Judging:
                 verdicts[result.id] = f"wrong answer: {_tail(result.stdout)}"
             else:
                 verdicts[result.id] = f"validator failed ({_ending(result)})"
-        return verdicts
+        return {check.key: verdicts[check.key] for check in checks}
 
     def _rounds(
         self,

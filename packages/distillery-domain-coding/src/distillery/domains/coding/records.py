@@ -51,6 +51,8 @@ class ValidatorJudge(FrozenModel):
     sources: dict[str, str] = Field(min_length=1)
     """The validator's files by name relative to its directory, headers included."""
     arguments: tuple[str, ...] = ()
+    written_by: str | None = None
+    """The teacher model that wrote the validator, as a checker; ``None`` for the source's."""
 
 
 type Judge = Annotated[DefaultJudge | ValidatorJudge, Field(discriminator="kind")]
@@ -181,6 +183,17 @@ class Candidate(ProblemBase):
     generation: Generation | None = None
     """What ``generate`` had teachers write to make the tests of a problem whose source
     publishes none; ``None`` until then, and for a problem with official tests."""
+    needs_checker: bool = False
+    """The problem has official tests and accepts any of several answers, but its source
+    publishes no checker (ADR-0059): ``generate`` has teachers write ``checkers``, and ``agree``
+    makes the first that accepts every official answer its judge."""
+    checkers: tuple[ValidatorJudge, ...] = ()
+    """The checkers teachers wrote for a problem that needs one, in the order they are tried."""
+
+    @property
+    def needs_teachers(self) -> bool:
+        """Whether teachers write something for the problem: its tests, or its checker."""
+        return self.tests is TestKind.GENERATED or self.needs_checker
 
 
 class Exclusion(FrozenModel):

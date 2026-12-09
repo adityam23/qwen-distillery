@@ -57,8 +57,9 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |
 | [0052](0052-codeforces-source.md) | Codeforces as a source of the coding eval set | Accepted (amended by [0054](0054-generate-stage.md) and [0056](0056-atcoder-and-codechef-sources.md)) |
 | [0053](0053-teacher-costs-in-the-ledger.md) | Stages report teacher costs, and the supervisor books them in the ledger | Accepted |
-| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md) and [0057](0057-leetcode-source-and-function-call-problems.md)) |
-| [0055](0055-agree-stage.md) | Generated tests: the agree stage | Accepted (amended by [0057](0057-leetcode-source-and-function-call-problems.md)) |
+| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md), [0057](0057-leetcode-source-and-function-call-problems.md) and [0059](0059-teacher-checkers-for-official-tests.md)) |
+| [0055](0055-agree-stage.md) | Generated tests: the agree stage | Accepted (amended by [0057](0057-leetcode-source-and-function-call-problems.md) and [0059](0059-teacher-checkers-for-official-tests.md)) |
 | [0056](0056-atcoder-and-codechef-sources.md) | AtCoder and CodeChef as sources of the coding eval set | Accepted |
 | [0057](0057-leetcode-source-and-function-call-problems.md) | LeetCode as a source, and problems whose solution is a class | Accepted |
-| [0058](0058-coci-and-usaco-sources.md) | COCI and USACO as sources with official tests | Accepted |
+| [0058](0058-coci-and-usaco-sources.md) | COCI and USACO as sources with official tests | Accepted (amended by [0059](0059-teacher-checkers-for-official-tests.md)) |
+| [0059](0059-teacher-checkers-for-official-tests.md) | Teacher-written checkers for problems with official tests | Accepted |

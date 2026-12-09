@@ -10,8 +10,9 @@ note, a time or memory limit other than the default 2 seconds and 256 MB. The st
 its sections, without its samples and that note, and what follows a sample, which explains it,
 becomes the sample's note. Its tests are its test data, all of which an answer must pass. Its
 difficulty is its division's: Bronze easy, Silver medium, Gold medium-hard, and Platinum, or a
-contest of one division such as the US Open, hard. Interactive problems are excluded, as are
-problems that accept any of several answers, since USACO publishes no checkers.
+contest of one division such as the US Open, hard. Interactive problems are excluded. A
+problem that accepts any of several answers needs a checker, since USACO publishes none, which
+teachers write (ADR-0059).
 """
 
 import dataclasses
@@ -31,7 +32,6 @@ from distillery.core.api import FrozenModel
 from distillery.domains.coding.contest_sites import (
     Page,
     RefusedError,
-    accepts_any_answer,
     excluding,
     is_interactive,
     published_tests,
@@ -54,7 +54,6 @@ DIFFICULTIES: Final = {"Bronze": "easy", "Silver": "medium", "Gold": "medium-har
 ``hard``."""
 TIME_SECONDS: Final = 2.0
 MEMORY_BYTES: Final = 256 * 2**20
-ANY_ANSWER: Final = "accepts any of several answers, and the source publishes no checker"
 
 _STATEMENT: Final = '<span id="probtext-text" class="mathjax">'
 _CREDITS: Final = "Problem credits:"
@@ -175,8 +174,6 @@ def read_page(page: str, title: str) -> Page:
     statement = render(document, title=title, samples=samples)
     if is_interactive(statement.markdown):
         raise RefusedError("interactive problem")
-    if accepts_any_answer(statement.markdown):
-        raise RefusedError(ANY_ANSWER)
     return Page(
         statement=statement,
         samples=samples,

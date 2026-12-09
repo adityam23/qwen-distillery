@@ -12,8 +12,9 @@ memory limit and score, and a footer with the page's number. A task's statement 
 without them: its examples, which sit side by side, give way to the samples the test data holds,
 and their clarifications follow as notes. Its tests are the rest of its test data, all of which
 an answer must pass, and its reference is its Python solution, if it has one. Its difficulty is
-its position in its contest. Interactive tasks are excluded, as are tasks that accept any of
-several answers, since COCI publishes no checkers. COCI's ``robots.txt`` signals that its pages
+its position in its contest. Interactive tasks are excluded. A task that accepts any of several
+answers needs a checker, since COCI publishes none, which teachers write (ADR-0059). COCI's
+``robots.txt`` signals that its pages
 are not for training, so each task's licence says it is for evaluation only.
 """
 
@@ -32,7 +33,6 @@ from distillery.core.api import FrozenModel
 from distillery.domains.coding.contest_sites import (
     Page,
     RefusedError,
-    accepts_any_answer,
     excluding,
     is_interactive,
     published_tests,
@@ -54,7 +54,6 @@ LICENSE: Final = (
 DIFFICULTIES: Final = ("easy", "medium", "medium-hard")
 """The difficulty of a contest's first, second and third task; later ones are ``hard``."""
 
-ANY_ANSWER: Final = "accepts any of several answers, and the source publishes no checker"
 
 _SEASON: Final = re.compile(r"COCI (\d{4})/(\d{4})")
 _ARCHIVE: Final = re.compile(r'href="(archive/(\d{4})_(\d{4})/)"')
@@ -252,8 +251,6 @@ def _candidate(
     text = statement(task)
     if is_interactive(text):
         raise RefusedError("interactive problem")
-    if accepts_any_answer(text):
-        raise RefusedError(ANY_ANSWER)
     output = _OUTPUT.search(text)
     solution = directory / "solutions" / f"{folded}.py"
     page = Page(

@@ -29,6 +29,7 @@ from distillery.domains.coding.testing import (
     CONTEST_DATE,
     LEETCODE_CPP_SOLUTION,
     LEETCODE_SOLUTION,
+    NO_CHECKERS,
     RELEASED_AFTER,
     LeetCodeProblem,
     collect_from,
@@ -101,6 +102,7 @@ def test_collects_a_problem_with_its_solutions_and_examples(tmp_path: Path) -> N
         "/solution/add-two-integers%20problem/README_EN.md",
         "source_time_seconds": None,
         "time_multiplier": TIME_MULTIPLIER,
+        **NO_CHECKERS,
     }
     assert candidate.references == (
         python(LEETCODE_SOLUTION),

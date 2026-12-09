@@ -91,7 +91,9 @@ class Page:
         credit: str,
     ) -> Collected:
         """The problem as a candidate with its samples and the site's tests, which are official,
-        or, when the site publishes none, with its samples only, as tests to be generated."""
+        or, when the site publishes none, with its samples only, as tests to be generated. A
+        problem with official tests that accepts any of several answers needs a checker, since
+        no site publishes one."""
         candidate = Candidate(
             id=problem_id,
             source=source,
@@ -110,6 +112,7 @@ class Page:
             time_multiplier=self.time_multiplier,
             references=self.references,
             call=self.call,
+            needs_checker=bool(self.tests) and accepts_any_answer(self.statement.markdown),
         )
         return candidate, [*self.samples, *self.tests]
 
