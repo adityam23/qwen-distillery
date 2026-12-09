@@ -138,6 +138,7 @@ def test_collects_problems_first_published_after_the_release() -> None:
         "source_time_seconds": 2.0,
         "time_multiplier": 1.0,
         "references": (),
+        "call": None,
     }
     assert samples == [SAMPLE]
     assert outcomes(others) == [

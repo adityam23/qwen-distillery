@@ -1,5 +1,5 @@
 """What teachers are asked to write to make a problem's tests, and reading their answers
-(ADR-0054).
+(ADR-0054, ADR-0057).
 
 One teacher writes the problem's test kit: a generator, an input validator, whether any valid
 answer is accepted and, if so, a checker. Others each write a solution in each language. An
@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from typing import Final
 
 from distillery.domains.coding.files import FormatError
-from distillery.domains.coding.records import Candidate, Language
+from distillery.domains.coding.harness import kit_format
+from distillery.domains.coding.records import Call, Candidate, Language
 
 GENERATED_TESTS: Final = 30
 """How many inputs a generator is asked for: a third small, a third medium and a third as large
@@ -42,6 +43,11 @@ _PIECE: Final = re.compile(
 """A fenced code block, or a heading that names the file the next block holds. A heading
 inside a block is part of the block, since the block starts first."""
 
+_GIVEN: Final = {
+    Language.PYTHON: "LeetCode's imports from the standard library",
+    Language.CPP: "`#include <bits/stdc++.h>` and `using namespace std;`",
+}
+
 _ANSWERS: Final = re.compile(r"^\W*answers\W+(unique|any)\b", re.IGNORECASE | re.MULTILINE)
 
 
@@ -58,7 +64,7 @@ def kit_prompt(candidate: Candidate) -> str:
     """What the teacher that writes the problem's test kit is asked."""
     return f"""You are preparing test data for the programming problem below.
 
-{_problem(candidate)}
+{_problem(candidate)}{_kit_format(candidate.call)}
 
 Write the following.
 
@@ -102,13 +108,31 @@ ANSWERS: unique or any
 
 def solution_prompt(candidate: Candidate, language: Language) -> str:
     """What a teacher that writes a solution in ``language`` is asked."""
-    return f"""Solve the programming problem below in {_NAMES[language]}. The program reads \
-standard input and writes standard output, and must stay within the limits on the largest \
-inputs.
+    return f"""Solve the programming problem below in {_NAMES[language]}. \
+{how_called(candidate.call, language)} It must stay within the limits on the largest inputs.
 
-{_problem(candidate)}
+{_problem(candidate)}{starter(candidate.call, language)}
 
 Reply with the complete program in one ```{FENCES[language]} code block."""
+
+
+def how_called(call: Call | None, language: Language) -> str:
+    """How a solution in ``language`` gets a test's input and gives its answer."""
+    if call is None:
+        return "The program reads standard input and writes standard output."
+    return (
+        "The solution is a class that LeetCode's judge calls on each test; it reads and writes "
+        f"nothing. {_GIVEN[language]}, `TreeNode` and `ListNode` come before it, as on LeetCode."
+    )
+
+
+def starter(call: Call | None, language: Language) -> str:
+    """The code a solution in ``language`` starts from, after a blank line, or nothing for a
+    program that reads standard input."""
+    if call is None:
+        return ""
+    code = call.starters[language].strip()
+    return f"\n\nStart from this code:\n\n```{FENCES[language]}\n{code}\n```"
 
 
 def read_kit(answer: str) -> Kit:
@@ -150,6 +174,10 @@ def _problem(candidate: Candidate) -> str:
     if candidate.source_time_seconds is not None:
         limits.insert(0, f"Time limit: {candidate.source_time_seconds:g} seconds.")
     return f"{candidate.statement.strip()}\n\n{' '.join(limits)}"
+
+
+def _kit_format(call: Call | None) -> str:
+    return "" if call is None else f"\n\n{kit_format(call)}"
 
 
 def _files(answer: str) -> dict[str, str]:

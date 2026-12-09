@@ -1,5 +1,5 @@
 """The ``agree`` stage: runs what ``generate`` had teachers write, and keeps the generated tests
-the solutions agree on (ADR-0042, ADR-0055).
+the solutions agree on (ADR-0042, ADR-0055, ADR-0057).
 
 For each problem whose tests are generated, one problem at a time:
 
@@ -7,14 +7,16 @@ For each problem whose tests are generated, one problem at a time:
    the problem's id, under ``kit_seconds``. An index whose run fails gives no test.
 2. The input validator reads each input under ``kit_seconds``; an input it does not accept
    gives no test.
-3. Each solution runs on the problem's samples, under the source's time limit times the factor
-   of its language. Those that pass every sample vote.
+3. Each of the source's accepted solutions and each generated solution runs on the problem's
+   samples, under the source's time limit, or ``assumed_time_seconds`` when it states none,
+   times the factor of its language. Those that pass every sample vote. A function-call
+   problem's solutions run through the harness (``distillery.domains.coding.harness``).
 4. Each voter runs on each input, under the same limit. A voter that fails on an input, by
    timing out, crashing or writing too much, casts no answer for it.
 5. An input becomes a test when at least ``MIN_SOLUTIONS`` voters answered it and the problem's
    judge accepts every answer against the first voter's, which becomes the test's answer.
 
-A problem is excluded when it has no generated kit or no stated time limit, when fewer than
+A problem is excluded when it has no generated kit, when fewer than
 ``MIN_SOLUTIONS`` solutions pass the samples, or when fewer than ``min_tests`` inputs become
 tests. A kept problem's tests are its samples and then its generated tests, and its references
 are its Python voters, which ``filter`` then calibrates its time limit with. A problem with
@@ -42,6 +44,7 @@ from distillery.core.api import (
 )
 from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.generation import GENERATED_TESTS
+from distillery.domains.coding.harness import runnable
 from distillery.domains.coding.judge import (
     VALIDATE_LIMITS,
     Check,
@@ -61,6 +64,7 @@ from distillery.domains.coding.records import (
     Solution,
     Test,
     TestKind,
+    python,
 )
 from distillery.domains.coding.stages import (
     BuilderParams,
@@ -86,6 +90,8 @@ class AgreeParams(BuilderParams):
     """How many times the source's time limit a C++ solution may take per test."""
     python_time_factor: float = Field(default=5.0, gt=0)
     """How many times the source's time limit a Python solution may take per test."""
+    assumed_time_seconds: float = Field(default=2.0, gt=0)
+    """The time limit the factors multiply when the source states none."""
     kit_seconds: float = Field(default=10.0, gt=0)
     """How long the generator and the input validator may take per input."""
     min_tests: int = Field(default=20, ge=1, le=GENERATED_TESTS)
@@ -100,7 +106,7 @@ class Agreed(Done):
     """How one problem went: ``id`` is the problem's. ``failure`` says why it is excluded;
     when it is ``None``, the stage wrote its tests."""
 
-    references: tuple[str, ...]
+    references: tuple[Program, ...]
     failure: str | None
 
 
@@ -165,26 +171,30 @@ class _Agreeing:
             return Agreed(id=candidate.id, references=(), failure=made)
         tests, voters = made
         self._output.write_tests(candidate.id, tests)
-        references = tuple(v.source for v in voters if v.language is Language.PYTHON)
+        references = tuple(
+            Program(language=v.language, source=v.source)
+            for v in voters
+            if v.language is Language.PYTHON
+        )
         return Agreed(id=candidate.id, references=references, failure=None)
 
-    def _tests(self, candidate: Candidate) -> tuple[list[Test], list[Solution]] | str:
+    def _tests(self, candidate: Candidate) -> tuple[list[Test], list[Program]] | str:
         """The candidate's tests and the solutions that voted on them, or why it is excluded."""
         generation = candidate.generation
         if generation is None:
             return "no generated test kit"
-        if candidate.source_time_seconds is None:
-            return "no stated time limit to run the generated solutions under"
+        stated = candidate.source_time_seconds or self._params.assumed_time_seconds
         factors = {
             Language.CPP: self._params.cpp_time_factor,
             Language.PYTHON: self._params.python_time_factor,
         }
         limits = {
-            language: Limits(candidate.source_time_seconds * factor, candidate.memory_bytes)
+            language: Limits(stated * factor, candidate.memory_bytes)
             for language, factor in factors.items()
         }
         samples = list(self._given.read_tests(candidate.id))
-        voters = self._voters(candidate, generation.solutions, samples, limits)
+        solutions = (*candidate.references, *generation.solutions)
+        voters = self._voters(candidate, solutions, samples, limits)
         if isinstance(voters, str):
             return voters
         inputs = self._inputs(candidate.id, generation)
@@ -199,10 +209,10 @@ class _Agreeing:
     def _voters(
         self,
         candidate: Candidate,
-        solutions: Sequence[Solution],
+        solutions: Sequence[Program],
         samples: Sequence[Test],
         limits: Mapping[Language, Limits],
-    ) -> list[Solution] | str:
+    ) -> list[Program] | str:
         """The solutions that pass every sample, or why too few do."""
         submissions = [
             Submission(id=str(number), problem_id=candidate.id, program=solution)
@@ -210,7 +220,7 @@ class _Agreeing:
         ]
         outcomes = self._judging.judge(
             submissions,
-            {candidate.id: candidate.judge},
+            {candidate.id: candidate},
             lambda submission: limits[submission.program.language],
             lambda _: samples,
         )
@@ -221,7 +231,7 @@ class _Agreeing:
             if outcome.passed:
                 passed.add(int(submission.id))
             else:
-                failures.append(f"{solution.model} {solution.language}: {outcome.detail}")
+                failures.append(f"{_author(solution)} {solution.language}: {outcome.detail}")
         if len(passed) < MIN_SOLUTIONS:
             return (
                 f"fewer than {MIN_SOLUTIONS} solutions pass the samples: "
@@ -232,7 +242,7 @@ class _Agreeing:
     def _inputs(self, problem_id: str, generation: Generation) -> dict[int, str]:
         """The inputs the generator prints that the input validator accepts, by index."""
         kit = Limits(self._params.kit_seconds, VALIDATE_LIMITS.memory_bytes)
-        generator = Program(language=Language.PYTHON, source=generation.generator)
+        generator = python(generation.generator)
         printed = self._judging.run(
             [
                 Run(
@@ -251,7 +261,7 @@ class _Agreeing:
             for key, ran in printed.items()
             if ran.failure is None
         }
-        validator = Program(language=Language.PYTHON, source=generation.input_validator)
+        validator = python(generation.input_validator)
         validated = self._judging.run(
             [
                 Run(key=str(index), program=validator, limits=kit, input=text)
@@ -268,10 +278,11 @@ class _Agreeing:
         self,
         candidate: Candidate,
         inputs: Mapping[int, str],
-        voters: Sequence[Solution],
+        voters: Sequence[Program],
         limits: Mapping[Language, Limits],
     ) -> list[Test]:
         """The tests made of the ``inputs`` the voters agree on."""
+        harnessed = [runnable(candidate.call, voter) for voter in voters]
         ran = self._judging.run(
             [
                 Run(
@@ -282,7 +293,7 @@ class _Agreeing:
                     output_bytes=GENERATED_INPUT_BYTES,
                 )
                 for index, text in inputs.items()
-                for number, voter in enumerate(voters)
+                for number, voter in enumerate(harnessed)
             ]
         )
         tests: dict[int, Test] = {}
@@ -307,6 +318,11 @@ class _Agreeing:
             if verdict is not None:
                 tests.pop(int(key.split("#")[0]), None)
         return [tests[index] for index in sorted(tests)]
+
+
+def _author(solution: Program) -> str:
+    """Who wrote ``solution``: a teacher's model, or the source."""
+    return solution.model if isinstance(solution, Solution) else "source"
 
 
 def _key(index: int, voter: int) -> str:

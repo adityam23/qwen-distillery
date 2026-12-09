@@ -1,5 +1,5 @@
 """The coding eval suite: problems of a set, and Python answers judged on their tests
-(ADR-0042, ADR-0049)."""
+(ADR-0042, ADR-0049, ADR-0057)."""
 
 from collections.abc import Iterator, Sequence
 
@@ -11,10 +11,10 @@ from distillery.core.api import (
     Role,
     SandboxPool,
 )
-from distillery.domains.coding.generation import ALIASES, code_blocks
+from distillery.domains.coding.generation import ALIASES, code_blocks, how_called, starter
 from distillery.domains.coding.judge import Judging, Limits, Submission
 from distillery.domains.coding.layout import SetFiles
-from distillery.domains.coding.records import Language, Problem, Program
+from distillery.domains.coding.records import Language, Problem, python
 
 
 class CodingSuite:
@@ -43,11 +43,11 @@ class CodingSuite:
                 Submission(
                     id=key,
                     problem_id=answer.problem_id,
-                    program=Program(language=Language.PYTHON, source=program(answer.text)),
+                    program=python(program(answer.text)),
                 )
                 for key, answer in submissions.items()
             ],
-            {problem: self._problems[problem].judge for problem in self._problems},
+            self._problems,
             lambda submission: _limits(self._problems[submission.problem_id]),
             lambda problem: list(self._files.read_tests(problem)),
         )
@@ -71,10 +71,10 @@ def program(text: str) -> str:
 
 def prompt(problem: Problem) -> str:
     return (
-        "Solve the following programming problem in Python 3. The program reads standard "
-        "input and writes standard output, and must finish each test within "
+        "Solve the following programming problem in Python 3. "
+        f"{how_called(problem.call, Language.PYTHON)} It must finish each test within "
         f"{problem.time_seconds:g} seconds and {problem.memory_bytes // 2**20} MiB of memory."
-        f"\n\n{problem.statement}\n"
+        f"\n\n{problem.statement.rstrip()}{starter(problem.call, Language.PYTHON)}\n\n"
         "Answer with the complete program in one ```python code block."
     )
 

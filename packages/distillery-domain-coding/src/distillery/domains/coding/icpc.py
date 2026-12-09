@@ -26,9 +26,11 @@ from distillery.domains.coding.records import (
     DefaultJudge,
     Exclusion,
     Judge,
+    Program,
     Test,
     TestKind,
     ValidatorJudge,
+    python,
 )
 from distillery.domains.coding.statement import to_markdown
 
@@ -216,9 +218,9 @@ def _time_multiplier(limits: Mapping[str, Any], *, legacy: bool) -> float:
     return as_number(multipliers.get("ac_to_time_limit", DEFAULT_TIME_MULTIPLIER["2025-09"]))
 
 
-def _references(directory: Path) -> tuple[str, ...]:
+def _references(directory: Path) -> tuple[Program, ...]:
     accepted = directory / "submissions" / "accepted"
-    return tuple(read_text(path) for path in sorted(accepted.glob("*.py")))
+    return tuple(python(read_text(path)) for path in sorted(accepted.glob("*.py")))
 
 
 def _name(config: Mapping[str, Any], fallback: str) -> str:

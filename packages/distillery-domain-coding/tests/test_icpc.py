@@ -10,6 +10,7 @@ from distillery.domains.coding.records import (
     Exclusion,
     Test,
     ValidatorJudge,
+    python,
 )
 from distillery.domains.coding.statement import FIGURE_MARKER
 from distillery.domains.coding.testing import SOLUTION, TESTS, VALIDATOR, Package
@@ -47,7 +48,7 @@ def test_reads_a_2025_09_package(tmp_path: Path) -> None:
     assert candidate.source_time_seconds == 1.0
     assert candidate.time_multiplier == 2.0
     assert candidate.memory_bytes == 2048 * 2**20
-    assert candidate.references == (SOLUTION,)
+    assert candidate.references == (python(SOLUTION),)
     assert not candidate.figure
     assert candidate.statement.startswith("# Addition\n")
     assert "## Sample 1" in candidate.statement

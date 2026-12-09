@@ -17,6 +17,7 @@ from distillery.domains.coding.testing import (
     VALIDATOR,
     generated_candidate,
     kit_answer,
+    leetcode_call,
     solution_answer,
 )
 
@@ -28,6 +29,18 @@ def test_prompts_hold_the_statement_and_the_limits() -> None:
         assert "Time limit: 2.5 seconds. Memory limit: 256 MB." in prompt
     assert "in C++17" in solution_prompt(candidate, Language.CPP)
     assert "```python code block" in solution_prompt(candidate, Language.PYTHON)
+
+
+def test_prompts_for_a_function_call_problem_give_the_class_and_the_test_format() -> None:
+    candidate = generated_candidate(call=leetcode_call())
+    kit = kit_prompt(candidate)
+    assert "each as one line of JSON, in this order:\n\n- `a` (int)\n- `b` (int)" in kit
+    cpp = solution_prompt(candidate, Language.CPP)
+    assert "`#include <bits/stdc++.h>` and `using namespace std;`, `TreeNode`" in cpp
+    assert "Start from this code:\n\n```cpp\nclass Solution {" in cpp
+    python = solution_prompt(candidate, Language.PYTHON)
+    assert "LeetCode's imports from the standard library" in python
+    assert "```python\nclass Solution:\n    def sum(self, a: int, b: int) -> int:\n```" in python
 
 
 def test_a_prompt_states_no_time_limit_the_source_does_not() -> None:

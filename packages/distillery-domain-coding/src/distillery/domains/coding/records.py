@@ -1,4 +1,4 @@
-"""The records of the coding eval set (ADR-0042, ADR-0049, ADR-0054, ADR-0055).
+"""The records of the coding eval set (ADR-0042, ADR-0049, ADR-0054, ADR-0055, ADR-0057).
 
 A ``Problem`` is what the set publishes; a ``Candidate`` is a problem as ``collect`` read it,
 and ``generate`` and ``agree`` added to, with what ``filter`` needs to check and calibrate it.
@@ -74,10 +74,50 @@ class Program(FrozenModel):
     source: str
 
 
+def python(source: str) -> Program:
+    """The Python program ``source``."""
+    return Program(language=Language.PYTHON, source=source)
+
+
 class Solution(Program):
     """A solution a teacher wrote."""
 
     model: str
+
+
+class Parameter(FrozenModel):
+    """A parameter of a method a function-call problem's solution has."""
+
+    name: str = Field(pattern=r"^[A-Za-z_]\w*$")
+    type: str
+    """Its type: ``int``, ``long``, ``double``, ``bool``, ``char``, ``string``, ``TreeNode``,
+    ``ListNode``, or ``list[T]`` of one of those."""
+
+
+class Method(FrozenModel):
+    """A method a function-call problem's solution has."""
+
+    name: str = Field(pattern=r"^[A-Za-z_]\w*$")
+    parameters: tuple[Parameter, ...]
+    returns: str
+    """Its return type, as a parameter's type, or ``void``."""
+
+
+class Call(FrozenModel):
+    """How a function-call problem's solution is called, as LeetCode calls it (ADR-0057).
+
+    A test's input is LeetCode's: each argument of the one method of ``Solution`` as a line of
+    JSON or, for a design problem, a line naming the calls, the constructor first, and a line
+    with each call's arguments. Its answer is the return value, or the list of each call's,
+    written as ``distillery.domains.coding.harness`` writes values."""
+
+    class_name: str = Field(pattern=r"^[A-Za-z_]\w*$")
+    constructor: tuple[Parameter, ...] | None
+    """The parameters of a design problem's constructor; ``None`` for a ``Solution``."""
+    methods: tuple[Method, ...] = Field(min_length=1)
+    """The methods tests call; a ``Solution`` has one."""
+    starters: dict[Language, str]
+    """The code a solution starts from, in each language."""
 
 
 class Generation(FrozenModel):
@@ -111,6 +151,9 @@ class ProblemBase(FrozenModel):
     memory_bytes: int = Field(gt=0)
     license: str
     credits: str
+    call: Call | None = None
+    """How a solution is called, for a function-call problem; ``None`` for a program that
+    reads standard input and writes standard output."""
 
 
 class Problem(ProblemBase):
@@ -132,9 +175,9 @@ class Candidate(ProblemBase):
     time_multiplier: float = Field(gt=0)
     """How far the slowest accepted solution may be from the limit, when the source states
     none (the ICPC package format's ``ac_to_time_limit``)."""
-    references: tuple[str, ...]
-    """The source's accepted Python solutions; for generated tests, the Python solutions
-    teachers wrote that ``agree`` kept as voters."""
+    references: tuple[Program, ...]
+    """The source's accepted solutions, which vote in ``agree`` when the tests are generated;
+    after ``agree``, its Python voters. ``filter`` runs the Python ones."""
     generation: Generation | None = None
     """What ``generate`` had teachers write to make the tests of a problem whose source
     publishes none; ``None`` until then, and for a problem with official tests."""

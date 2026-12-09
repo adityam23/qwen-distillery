@@ -1,5 +1,5 @@
-"""What the contest sites that publish statements and samples but no tests share: Codeforces,
-AtCoder and CodeChef (ADR-0052, ADR-0056).
+"""What the sites that publish statements and samples but no tests share: Codeforces, AtCoder,
+CodeChef and LeetCode (ADR-0052, ADR-0056, ADR-0057).
 
 A site's problem is read into a ``Page``, which becomes a candidate whose tests are generated,
 with its samples as its only tests until then. Its difficulty is the band its rating or score
@@ -17,10 +17,12 @@ from typing import Final
 
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import (
+    Call,
     Candidate,
     Collected,
     DefaultJudge,
     Exclusion,
+    Program,
     Test,
     TestKind,
 )
@@ -54,9 +56,14 @@ class Page:
 
     statement: Statement
     samples: list[Test]
-    time_seconds: float
+    time_seconds: float | None
+    """``None`` when the site states none."""
     memory_bytes: int
     judge: DefaultJudge
+    time_multiplier: float = 1.0
+    """How far the slowest reference may be from the limit, when the site states none."""
+    call: Call | None = None
+    references: tuple[Program, ...] = ()
 
     def candidate(
         self,
@@ -86,8 +93,9 @@ class Page:
             license=licence,
             credits=credit,
             source_time_seconds=self.time_seconds,
-            time_multiplier=1.0,
-            references=(),
+            time_multiplier=self.time_multiplier,
+            references=self.references,
+            call=self.call,
         )
         return candidate, self.samples
 

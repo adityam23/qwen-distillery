@@ -19,6 +19,7 @@ from distillery.domains.coding.records import (
     Program,
     Test,
     ValidatorJudge,
+    python,
 )
 from distillery.domains.coding.testing import (
     CPP_SOLUTION,
@@ -29,7 +30,7 @@ from distillery.domains.coding.testing import (
     TESTS,
     VALIDATOR,
     WRONG_SOLUTION,
-    python,
+    sample_problem,
 )
 
 DEFAULT = DefaultJudge()
@@ -90,7 +91,7 @@ def _judge(
         for name, p in programs.items()
     ]
     outcomes = Judging(SubprocessPool()).judge(
-        submissions, {"p": judge}, lambda _: limits, lambda _: tests
+        submissions, {"p": sample_problem("p", judge)}, lambda _: limits, lambda _: tests
     )
     return {submission.id: outcome for submission, outcome in outcomes}
 
@@ -215,7 +216,7 @@ def test_judges_problems_a_few_at_a_time() -> None:
         return TESTS
 
     outcomes = Judging(SubprocessPool(concurrency=2)).judge(
-        submissions, dict.fromkeys("abc", DEFAULT), lambda _: LIMITS, tests
+        submissions, {p: sample_problem(p) for p in "abc"}, lambda _: LIMITS, tests
     )
     assert all(outcome.passed for _, outcome in outcomes)
     assert held == ["a", "b", "c"]

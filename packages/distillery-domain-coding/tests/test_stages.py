@@ -41,9 +41,11 @@ from distillery.domains.coding.records import (
     Generation,
     Language,
     Problem,
+    Program,
     Solution,
     Test,
     ValidatorJudge,
+    python,
 )
 from distillery.domains.coding.stages import agree, collect, generate, input_set, publish
 from distillery.domains.coding.stages import filter as filter_stage
@@ -469,15 +471,23 @@ def test_keeps_the_generated_tests_the_solutions_agree_on(tmp_path: Path) -> Non
             (Language.CPP, CPP_SOLUTION),
         ),
     )
-    candidates = [official, agreeing, checked, slow]
+    unstated = _generated(
+        "codeforces-2290-d",
+        source_time_seconds=None,
+        references=(python(SOLUTION), python(WRONG_SOLUTION)),
+        generation=_solutions((Language.CPP, CPP_SOLUTION), (Language.CPP, CPP_SOLUTION)),
+    )
+    candidates = [official, agreeing, checked, slow, unstated]
     code, files, _ = _agree(tmp_path, _agree_input(tmp_path, candidates))
     assert code == 0
     kept = {candidate.id: candidate for candidate in files.read_problems(Candidate)}
-    assert list(kept) == [agreeing.id, checked.id, slow.id, official.id]
+    assert list(kept) == [agreeing.id, checked.id, slow.id, unstated.id, official.id]
     assert kept[official.id] == official
     assert tuple(files.read_tests(official.id)) == TESTS
-    assert kept[agreeing.id].references == (SOLUTION, SOLUTION)
-    assert kept[slow.id].references == (SLOW_ON_LARGE, SOLUTION)
+    assert kept[agreeing.id].references == (python(SOLUTION), python(SOLUTION))
+    assert kept[slow.id].references == (python(SLOW_ON_LARGE), python(SOLUTION))
+    assert kept[unstated.id].references == (python(SOLUTION),)
+    assert len(_generated_tests(files, unstated.id)) == 30
     tests = list(files.read_tests(agreeing.id))
     assert tests[0] == SAMPLE
     assert len(tests) == 31
@@ -502,7 +512,11 @@ def test_excludes_problems_the_solutions_do_not_agree_on(tmp_path: Path) -> None
                 (Language.PYTHON, DISAGREES),
             ),
         ),
-        _generated("codeforces-2290-d", source_time_seconds=None, generation=sample_generation()),
+        _generated(
+            "codeforces-2290-d",
+            references=(python(WRONG_SOLUTION),),
+            generation=_solutions((Language.PYTHON, SOLUTION), (Language.PYTHON, WRONG_SOLUTION)),
+        ),
     ]
     code, files, _ = _agree(tmp_path, _agree_input(tmp_path, candidates))
     assert code == 0
@@ -513,7 +527,9 @@ def test_excludes_problems_the_solutions_do_not_agree_on(tmp_path: Path) -> None
         "codeforces-2290-b": "fewer than 2 solutions pass the samples: "
         "teacher/1 python: test 1: wrong answer: token 1 is '-1', expected '3'",
         "codeforces-2290-c": "the solutions agree on 0 of 30 generated inputs, fewer than 20",
-        "codeforces-2290-d": "no stated time limit to run the generated solutions under",
+        "codeforces-2290-d": "fewer than 2 solutions pass the samples: "
+        "source python: test 1: wrong answer: token 1 is '-1', expected '3'; "
+        "teacher/1 python: test 1: wrong answer: token 1 is '-1', expected '3'",
         "codeforces-2290-z": "interactive problem",
     }
 
@@ -621,9 +637,17 @@ def _filter_input(tmp_path: Path) -> Path:
     given = SetFiles(tmp_path / "collected")
     candidates = [
         sample_candidate("a-right"),
-        sample_candidate("b-wrong", references=(WRONG_SOLUTION,)),
+        sample_candidate("b-wrong", references=(python(WRONG_SOLUTION),)),
         sample_candidate("c-broken", judge=ValidatorJudge(sources={"validate.cpp": "int main( {"})),
-        sample_candidate("d-legacy", source_time_seconds=None, references=(SOLUTION, SOLUTION)),
+        sample_candidate(
+            "d-legacy",
+            source_time_seconds=None,
+            references=(
+                python(SOLUTION),
+                Program(language=Language.CPP, source=CPP_SOLUTION),
+                python(SOLUTION),
+            ),
+        ),
     ]
     given.write_problems(candidates)
     for candidate in candidates:
