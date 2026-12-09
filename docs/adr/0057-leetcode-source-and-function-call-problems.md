@@ -44,7 +44,7 @@ A `leetcode` source takes the doocs commit (`revision`, a full SHA-1 or SHA-256 
 
 ### Git checkouts
 
-A git source now checks out only the paths it reads, fetching their files as it checks them out (`git.py`): a sparse checkout at depth 1 with no blobs fetched up front. The ICPC git source of ADR-0049 uses the same checkout.
+The sparse checkout the ICPC git source of ADR-0049 makes (depth 1, no blobs fetched up front, only the paths it reads) moves into `git.py`, which the LeetCode source shares. It adds checking out more files into an existing checkout, so the LeetCode source fetches only the READMEs of the problems it reads.
 
 ### Generation and agreement
 
