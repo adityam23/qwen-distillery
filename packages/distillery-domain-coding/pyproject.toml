@@ -9,6 +9,7 @@ dependencies = [
     "distillery-core",
     "httpx>=0.28",
     "huggingface-hub>=1.0",
+    "pdfminer.six>=20260107",
     "pydantic>=2.10",
     "pyyaml>=6.0",
 ]

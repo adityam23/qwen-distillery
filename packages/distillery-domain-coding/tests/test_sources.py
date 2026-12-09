@@ -8,15 +8,15 @@ import pytest
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.layout import SHARD_SIZE, SetFiles, Subsets
 from distillery.domains.coding.records import Exclusion, Problem
-from distillery.domains.coding.sources import ArchiveSource, GitSource, fetch
+from distillery.domains.coding.sources import ArchiveSource, GitSource
 from distillery.domains.coding.testing import (
     CONTEST_DATE,
     TESTS,
     Package,
     contest_archive,
+    fetching_from,
     git_commit,
     sample_problem,
-    web_client,
 )
 from distillery.domains.coding.web import SourceError, http_client
 
@@ -46,7 +46,7 @@ def test_an_empty_set_has_one_empty_shard(tmp_path: Path) -> None:
 
 def test_fetches_a_contest_archive(tmp_path: Path) -> None:
     archive = contest_archive([Package(name="addition"), Package(name="sum")])
-    fetched = fetch(ARCHIVE, tmp_path, web_client({ARCHIVE.url: archive}))
+    fetched = ARCHIVE.fetch(fetching_from({ARCHIVE.url: archive}, tmp_path))
     assert fetched.contest.date == CONTEST_DATE
     assert fetched.contest.time_limits == {"addition": 2.0, "sum": 2.0}
     assert sorted(fetched.packages) == ["addition", "sum"]
@@ -54,21 +54,21 @@ def test_fetches_a_contest_archive(tmp_path: Path) -> None:
 
 
 def test_refuses_what_robots_txt_disallows(tmp_path: Path) -> None:
-    client = web_client(
-        {ARCHIVE.url: contest_archive([])}, robots="User-agent: *\nDisallow: /archive/\n"
+    fetching = fetching_from(
+        {ARCHIVE.url: contest_archive([])}, tmp_path, robots="User-agent: *\nDisallow: /archive/\n"
     )
     with pytest.raises(SourceError, match="does not allow"):
-        fetch(ARCHIVE, tmp_path, client)
+        ARCHIVE.fetch(fetching)
 
 
 def test_a_failed_download_raises(tmp_path: Path) -> None:
     with pytest.raises(SourceError, match="cannot download"):
-        fetch(ARCHIVE, tmp_path, web_client({}))
+        ARCHIVE.fetch(fetching_from({}, tmp_path))
 
 
 def test_an_archive_that_is_not_a_zip_raises(tmp_path: Path) -> None:
-    with pytest.raises(SourceError, match="is not a zip"):
-        fetch(ARCHIVE, tmp_path, web_client({ARCHIVE.url: b"not a zip"}))
+    with pytest.raises(FormatError, match="is not a zip"):
+        ARCHIVE.fetch(fetching_from({ARCHIVE.url: b"not a zip"}, tmp_path))
 
 
 def test_an_archive_without_a_start_time_raises(tmp_path: Path) -> None:
@@ -76,7 +76,7 @@ def test_an_archive_without_a_start_time_raises(tmp_path: Path) -> None:
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("contest.yaml", "name: x\n")
     with pytest.raises(FormatError, match="no start_time"):
-        fetch(ARCHIVE, tmp_path, web_client({ARCHIVE.url: buffer.getvalue()}))
+        ARCHIVE.fetch(fetching_from({ARCHIVE.url: buffer.getvalue()}, tmp_path))
 
 
 def test_the_http_client_names_itself() -> None:
@@ -98,7 +98,7 @@ def test_fetches_packages_from_a_git_repository(tmp_path: Path) -> None:
     )
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    fetched = fetch(source, checkout, web_client({}))
+    fetched = source.fetch(fetching_from({}, checkout))
     assert fetched.contest.date == date(2026, 6, 20)
     assert fetched.contest.time_limits == {}
     assert list(fetched.packages) == ["addition"]
@@ -115,4 +115,4 @@ def test_a_missing_git_revision_raises(tmp_path: Path) -> None:
         date=date(2026, 6, 20),
     )
     with pytest.raises(SourceError, match="git fetch failed"):
-        fetch(source, tmp_path, web_client({}))
+        source.fetch(fetching_from({}, tmp_path))

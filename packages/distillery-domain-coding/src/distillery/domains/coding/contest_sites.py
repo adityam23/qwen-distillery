@@ -1,11 +1,13 @@
-"""What the sites that publish statements and samples but no tests share: Codeforces, AtCoder,
-CodeChef and LeetCode (ADR-0052, ADR-0056, ADR-0057).
+"""What the contest sites share: Codeforces, AtCoder, CodeChef and LeetCode, which publish
+statements and samples but no tests, and COCI and USACO, which publish their tests too
+(ADR-0052, ADR-0056, ADR-0057, ADR-0058).
 
-A site's problem is read into a ``Page``, which becomes a candidate whose tests are generated,
-with its samples as its only tests until then. Its difficulty is the band its rating or score
-falls in, and its judge the default one, with the float tolerance its output section states. A
-problem that cannot be fetched or read, or that the set does not take, is excluded with the
-reason.
+A site's problem is read into a ``Page``, which becomes a candidate. When the site publishes its
+tests, they are the candidate's official tests, after its samples; when it does not, the tests
+are generated, with the samples as the only tests until then. Its difficulty is the band its
+rating or score falls in, and its judge the default one, with the float tolerance its output
+section states. A problem that cannot be fetched or read, or that the set does not take, is
+excluded with the reason.
 """
 
 import math
@@ -13,9 +15,10 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Final
 
-from distillery.domains.coding.files import FormatError
+from distillery.domains.coding.files import FormatError, read_text
 from distillery.domains.coding.records import (
     Call,
     Candidate,
@@ -35,6 +38,13 @@ type Bands = tuple[tuple[int, str], ...]
 _ERROR: Final = re.compile(r"(absolute|relative)(?:\s+or\s+(absolute|relative))?\s+error")
 _POWER: Final = re.compile(r"10\s*\^\s*\{?\s*-\s*(\d+)\s*\}?")
 _INTERACTIVE: Final = re.compile(r"\binteractive (?:problem|task)\b", re.IGNORECASE)
+_ANY_ANSWER: Final = re.compile(
+    r"\b(?:multiple|several|many|more than one)\s+(?:possible\s+|valid\s+|correct\s+)?"
+    r"(?:solutions?|answers?)\b[^.]*?\b(?:output|print|write)\s+any\b",
+    re.IGNORECASE,
+)
+_SPAN: Final = re.compile(r"<(/?)span\b")
+_NUMBER: Final = re.compile(r"(\d+)")
 
 
 class RefusedError(Exception):
@@ -64,6 +74,9 @@ class Page:
     """How far the slowest reference may be from the limit, when the site states none."""
     call: Call | None = None
     references: tuple[Program, ...] = ()
+    tests: tuple[Test, ...] = ()
+    """The tests the site publishes, which make the candidate's tests official; none when they
+    are to be generated."""
 
     def candidate(
         self,
@@ -77,7 +90,8 @@ class Page:
         licence: str,
         credit: str,
     ) -> Collected:
-        """The problem as a candidate whose tests are generated, with its samples."""
+        """The problem as a candidate with its samples and the site's tests, which are official,
+        or, when the site publishes none, with its samples only, as tests to be generated."""
         candidate = Candidate(
             id=problem_id,
             source=source,
@@ -87,7 +101,7 @@ class Page:
             difficulty=difficulty,
             statement=self.statement.markdown,
             figure=self.statement.figure,
-            tests=TestKind.GENERATED,
+            tests=TestKind.OFFICIAL if self.tests else TestKind.GENERATED,
             judge=self.judge,
             memory_bytes=self.memory_bytes,
             license=licence,
@@ -97,7 +111,7 @@ class Page:
             references=self.references,
             call=self.call,
         )
-        return candidate, self.samples
+        return candidate, [*self.samples, *self.tests]
 
 
 def difficulty(value: float, bands: Bands) -> str:
@@ -127,6 +141,27 @@ def is_interactive(statement: str) -> bool:
     return _INTERACTIVE.search(statement) is not None
 
 
+def accepts_any_answer(statement: str) -> bool:
+    """Whether ``statement`` says any of several answers is accepted."""
+    return _ANY_ANSWER.search(statement) is not None
+
+
+def span_contents(html: str, opening: str, what: str) -> str:
+    """What the span that opens with the tag ``opening`` in ``html`` holds: ``what``, such as
+    the statement. Raises ``FormatError`` when ``html`` has no such span, or it does not
+    end."""
+    start = html.find(opening)
+    if start < 0:
+        raise FormatError(f"no {what}")
+    start += len(opening)
+    depth = 1
+    for tag in _SPAN.finditer(html, start):
+        depth += -1 if tag[1] else 1
+        if depth == 0:
+            return html[start : tag.start()]
+    raise FormatError(f"the {what} does not end")
+
+
 def sample_tests(inputs: Sequence[str], outputs: Sequence[str]) -> list[Test]:
     """The samples with these inputs and outputs, in turn, each ending in one newline. Raises
     ``FormatError`` when there are none, or not as many outputs as inputs."""
@@ -140,3 +175,28 @@ def sample_tests(inputs: Sequence[str], outputs: Sequence[str]) -> list[Test]:
         )
         for number, (given, answer) in enumerate(zip(inputs, outputs, strict=True), start=1)
     ]
+
+
+def published_tests(directory: Path, named: Callable[[str], tuple[str, str] | None]) -> list[Test]:
+    """The tests in the test data ``directory``, in the natural order of their names. ``named``
+    gives a file's test name and the name of its answer file, or ``None`` when the file is not a
+    test's input. Raises ``FormatError`` when the directory holds no tests, or a test has no
+    answer."""
+    if not directory.is_dir():
+        raise FormatError("no test data for the problem")
+    tests: list[Test] = []
+    for given in directory.iterdir():
+        found = named(given.name)
+        if found is not None:
+            name, answer = found
+            tests.append(
+                Test(name=name, input=read_text(given), answer=read_text(directory / answer))
+            )
+    if not tests:
+        raise FormatError("no tests in the problem's test data")
+    return sorted(tests, key=lambda test: _natural(test.name))
+
+
+def _natural(name: str) -> list[tuple[int, str]]:
+    """``name`` ordered as its numbers count, so that ``2`` comes before ``10``."""
+    return [(int(part), "") if part.isdigit() else (-1, part) for part in _NUMBER.split(name)]

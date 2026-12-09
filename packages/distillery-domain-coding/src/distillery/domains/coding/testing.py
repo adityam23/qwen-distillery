@@ -1,6 +1,6 @@
 """Stand-ins for the coding domain's tests: tiny ICPC packages in both versions of the format,
-contest archives, and Codeforces, AtCoder and CodeChef served over a fake transport, doocs/leetcode
-in a local git repository, teachers' answers, and sample records.
+contest archives, PDFs, and Codeforces, AtCoder, CodeChef, COCI and USACO served over a fake
+transport, doocs/leetcode in a local git repository, teachers' answers, and sample records.
 
 Every problem is the same: print the sum of two integers.
 """
@@ -14,13 +14,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import httpx
 import yaml
 
 from distillery.domains.coding.atcoder import LISTS as ATCODER_LISTS
 from distillery.domains.coding.atcoder import SITE as ATCODER_SITE
+from distillery.domains.coding.coci import SITE as COCI_SITE
 from distillery.domains.coding.codechef import API as CODECHEF_API
 from distillery.domains.coding.codeforces import SITE
 from distillery.domains.coding.generation import (
@@ -50,6 +51,8 @@ from distillery.domains.coding.records import (
     python,
 )
 from distillery.domains.coding.sources import Source, collect
+from distillery.domains.coding.usaco import SITE as USACO_SITE
+from distillery.domains.coding.web import Fetching
 
 SOLUTION: Final = "a, b = map(int, input().split())\nprint(a + b)\n"
 SLOW_SOLUTION: Final = "import time\ntime.sleep(3)\n" + SOLUTION
@@ -330,6 +333,23 @@ def codeforces_site(problems: Sequence[CodeforcesProblem]) -> dict[str, bytes]:
 
 def _reply(result: Any) -> bytes:
     return json.dumps({"status": "OK", "result": result}).encode()
+
+
+def fetching_from(
+    pages: Mapping[str, bytes],
+    directory: Path,
+    robots: str | None = None,
+    sleeps: list[float] | None = None,
+) -> Fetching:
+    """Fetching from ``pages`` after ``RELEASED_AFTER`` into ``directory``, with each pause
+    appended to ``sleeps``."""
+    paused = [] if sleeps is None else sleeps
+    return Fetching(
+        directory=directory,
+        client=web_client(pages, robots),
+        sleep=paused.append,
+        released_after=RELEASED_AFTER,
+    )
 
 
 def collect_from(
@@ -644,6 +664,318 @@ def git_commit(repository: Path) -> str:
     git(repository, "add", ".")
     git(repository, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x")
     return git(repository, "rev-parse", "HEAD")
+
+
+@dataclass(frozen=True)
+class PdfText:
+    """A line of text to set on a page of a test PDF, from ``left``, ``bottom`` points from the
+    page's bottom left corner, with ``script`` after it, set smaller and raised by ``rise``
+    points, or lowered when ``rise`` is negative."""
+
+    left: float
+    bottom: float
+    text: str
+    size: float = 10.0
+    font: Literal["regular", "bold", "mono"] = "regular"
+    script: str = ""
+    rise: float = 4.0
+
+
+@dataclass(frozen=True)
+class PdfImage:
+    """A square image to draw on a page of a test PDF, from ``left``, ``bottom``."""
+
+    left: float
+    bottom: float
+    size: float = 40.0
+
+
+type PdfItem = PdfText | PdfImage
+
+_PDF_FONTS: Final = {
+    "regular": "/BaseFont /Helvetica /Encoding /WinAnsiEncoding",
+    "bold": "/BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding",
+    "mono": "/BaseFont /LiberationMono /FirstChar 32 /LastChar 126 /Widths ["
+    + " ".join(["600"] * 95)
+    + "] /FontDescriptor << /Type /FontDescriptor /FontName /LiberationMono /Flags 33 "
+    "/FontBBox [0 -200 600 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 "
+    "/StemV 80 >>",
+}
+"""Each font a test PDF sets text in; the monospaced one is not a standard font, so it states
+its widths and metrics."""
+
+
+def pdf_document(pages: Sequence[Sequence[PdfItem]]) -> bytes:
+    """A PDF of A4 pages, each holding the text and images ``pages`` gives it."""
+    first_page = 4 + len(_PDF_FONTS)
+    fonts = " ".join(f"/F{name} {number} 0 R" for number, name in enumerate(_PDF_FONTS, start=3))
+    resources = f"<< /Font << {fonts} >> /XObject << /Im {first_page - 1} 0 R >> >>"
+    kids = " ".join(f"{first_page + 2 * index} 0 R" for index in range(len(pages)))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode(),
+        *(f"<< /Type /Font /Subtype /Type1 {font} >>".encode() for font in _PDF_FONTS.values()),
+        _pdf_stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray "
+            "/BitsPerComponent 8",
+            b"\x80",
+        ),
+    ]
+    for index, items in enumerate(pages):
+        contents = first_page + 2 * index + 1
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources {resources} "
+            f"/Contents {contents} 0 R >>".encode()
+        )
+        objects.append(_pdf_stream("", "\n".join(map(_pdf_drawn, items)).encode("cp1252")))
+    document = io.BytesIO()
+    document.write(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(document.tell())
+        document.write(f"{number} 0 obj\n".encode() + body + b"\nendobj\n")
+    table = document.tell()
+    document.write(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    document.write("".join(f"{offset:010d} 00000 n \n" for offset in offsets).encode())
+    document.write(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n".encode()
+    )
+    return document.getvalue()
+
+
+def _pdf_stream(dictionary: str, content: bytes) -> bytes:
+    return (
+        f"<< {dictionary} /Length {len(content)} >>\nstream\n".encode() + content + b"\nendstream"
+    )
+
+
+def _pdf_drawn(item: PdfItem) -> str:
+    if isinstance(item, PdfImage):
+        return f"q {item.size} 0 0 {item.size} {item.left} {item.bottom} cm /Im Do Q"
+    script = (
+        f" /F{item.font} 7 Tf {item.rise} Ts ({_pdf_escaped(item.script)}) Tj 0 Ts"
+        if item.script
+        else ""
+    )
+    return (
+        f"BT /F{item.font} {item.size} Tf {item.left} {item.bottom} Td "
+        f"({_pdf_escaped(item.text)}) Tj{script} ET"
+    )
+
+
+def _pdf_escaped(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+COCI_SEASON: Final = "2026/2027"
+COCI_ARCHIVE: Final = "2025_2026"
+
+
+@dataclass(frozen=True)
+class CociTask:
+    """A COCI task to serve: its statement in the contest's tasks PDF, its test data and,
+    when ``solution``, its Python solution."""
+
+    name: str = "Addition"
+    prose: str = "Add two integers A and B."
+    time: str = "1 second"
+    figure: bool = False
+    tests: bool = True
+    solution: bool = True
+
+
+@dataclass(frozen=True)
+class CociContest:
+    """A COCI contest to serve, in the current season or, when ``archived``, the season
+    before."""
+
+    number: int = 1
+    held: date = CONTEST_DATE
+    tasks: tuple[CociTask, ...] = (CociTask(),)
+    published: bool = True
+    """Whether the season page links its tasks and test data yet."""
+    archived: bool = False
+
+
+def coci_site(contests: Sequence[CociContest]) -> dict[str, bytes]:
+    """COCI's front page, its archive page for the season before, and the files of
+    ``contests``, by URL."""
+    seasons = {False: (COCI_SITE, COCI_SEASON), True: (_coci_archive(), "2025/2026")}
+    site: dict[str, bytes] = {}
+    for archived, (page, season) in seasons.items():
+        listed = [contest for contest in contests if contest.archived == archived]
+        cells = "".join(_coci_cell(contest) for contest in listed)
+        archive = "" if archived else f'<a href="archive/{COCI_ARCHIVE}/">COCI 2025/2026</a>'
+        site[page] = (
+            f"<html><body><h1>COCI {season}</h1><table><tr>{cells}</tr></table>{archive}"
+            "</body></html>"
+        ).encode()
+        for contest in listed:
+            prefix = f"{page}contest{contest.number}"
+            site[f"{prefix}_tasks.pdf"] = coci_tasks(contest.tasks)
+            site[f"{prefix}_testdata.zip"] = _zip(
+                {
+                    f"{_coci_name(task)}/{_coci_name(task)}.{name}": content
+                    for task in contest.tasks
+                    if task.tests
+                    for name, content in _coci_tests().items()
+                }
+            )
+            site[f"{prefix}_solutions.zip"] = _zip(
+                {
+                    f"{_coci_name(task)}.{'py' if task.solution else 'cpp'}": (
+                        SOLUTION if task.solution else CPP_SOLUTION
+                    ).encode()
+                    for task in contest.tasks
+                }
+            )
+    return site
+
+
+def coci_tasks(tasks: Sequence[CociTask]) -> bytes:
+    """A contest's tasks PDF: a cover and then a page for each of ``tasks``."""
+    cover: list[PdfItem] = [
+        PdfText(131, 563.6, "Croatian Open Competition in Informatics", 17.2, "bold")
+    ]
+    pages = [cover, *(_coci_page(task, number, len(tasks)) for number, task in enumerate(tasks, 1))]
+    return pdf_document(pages)
+
+
+def _coci_page(task: CociTask, number: int, pages: int) -> list[PdfItem]:
+    items: list[PdfItem] = [
+        PdfText(100, 791.8, "Croatian Open Competition in Informatics"),
+        PdfText(466, 791.8, f"Task {task.name}", font="bold"),
+        PdfText(100, 781, "Round 1"),
+        PdfText(390, 781, f"{task.time} / 512 MiB / 50 points"),
+        PdfText(71, 749.7, f"Task {task.name}", 14.3, "bold"),
+        PdfText(71, 723.1, task.prose),
+        PdfText(71, 710.7, "Each is at most 10", script="9", rise=4),
+        PdfText(71, 684, "Input", 12, "bold"),
+        PdfText(71, 662.6, "The only line holds A and B."),
+        PdfText(71, 636, "Output", 12, "bold"),
+        PdfText(71, 614.6, "Print A+B."),
+        PdfText(71, 588, "Examples", 12, "bold"),
+        PdfText(71, 566.6, "input", font="bold"),
+        PdfText(300, 566.6, "output", font="bold"),
+        PdfText(71, 554.2, "1 2", font="mono"),
+        PdfText(300, 554.2, "3", font="mono"),
+        PdfText(71, 528, "Clarification of the first example:", font="bold"),
+        PdfText(71, 515.6, "1+2=3."),
+        PdfText(282, 63.2, f"{number} of {pages}"),
+    ]
+    if task.figure:
+        items += [PdfImage(400, 700), PdfImage(119, 650)]
+    return items
+
+
+def _coci_tests() -> dict[str, bytes]:
+    sample, secret = TESTS
+    return {
+        "dummy.in.1": sample.input.encode(),
+        "dummy.out.1": sample.answer.encode(),
+        "in.1a": secret.input.encode(),
+        "out.1a": secret.answer.encode(),
+    }
+
+
+def _coci_name(task: CociTask) -> str:
+    return task.name.lower()
+
+
+def _coci_archive() -> str:
+    return f"{COCI_SITE}archive/{COCI_ARCHIVE}/"
+
+
+def _coci_cell(contest: CociContest) -> str:
+    links = (
+        f'<a href="contest{contest.number}_tasks.pdf"><strong>Tasks</strong></a> '
+        f'<a href="contest{contest.number}_testdata.zip"><strong>Test data</strong></a> '
+        f'<a href="contest{contest.number}_solutions.zip"><strong>Solutions</strong></a>'
+    )
+    held = f"{contest.held.day}.{contest.held.month}.{contest.held.year}."
+    return (
+        f"<td><b>CONTEST #{contest.number}</b><br>{held}<br>"
+        f"{links if contest.published else ''}</td>"
+    )
+
+
+@dataclass(frozen=True)
+class UsacoProblem:
+    """A USACO problem to serve: where its contest's results page lists it, and its page and
+    test data."""
+
+    cpid: int = 1602
+    name: str = "Addition"
+    division: str = "Bronze"
+    """Its division's name, or the empty string for a contest of one division."""
+    prose: str = "Add two integers $A$ and $B$."
+    note: str = ""
+    """A note on the problem's limits, such as ``The time limit for this problem is 4s.``"""
+
+
+USACO_CONTEST: Final = "season26open"
+
+
+def usaco_site(problems: Sequence[UsacoProblem], page: str = USACO_CONTEST) -> dict[str, bytes]:
+    """The results page ``page`` that lists ``problems``, and their pages and test data, by
+    URL."""
+    sections: dict[str, list[UsacoProblem]] = {}
+    for problem in problems:
+        sections.setdefault(problem.division, []).append(problem)
+    results = "".join(
+        f'<h2><img src="current/images/medal.png"/> USACO 2026 Contest'
+        f"{f', {division}' if division else ''}</h2>"
+        + "".join(_usaco_listed(position, problem) for position, problem in enumerate(listed, 1))
+        for division, listed in sections.items()
+    )
+    site = {
+        f"{USACO_SITE}index.php?page={page}": (
+            f"<html><body><h2> USACO 2026 Contest -- Final Results </h2>{results}"
+            "<h3>Final Remarks</h3></body></html>"
+        ).encode()
+    }
+    for problem in problems:
+        site[f"{USACO_SITE}index.php?page=viewproblem2&cpid={problem.cpid}"] = _usaco_page(
+            problem
+        ).encode()
+        sample, secret = TESTS
+        site[f"{USACO_SITE}current/data/prob{problem.cpid}.zip"] = _zip(
+            {
+                "1.in": sample.input.encode(),
+                "1.out": sample.answer.encode(),
+                "2.in": secret.input.encode(),
+                "2.out": secret.answer.encode(),
+            }
+        )
+    return site
+
+
+def _usaco_listed(position: int, problem: UsacoProblem) -> str:
+    return (
+        f"<div><h1 style='display:inline;'>{position}</h1></div><div><b>{problem.name}</b><br/>\n"
+        f"      <a href='index.php?page=viewproblem2&cpid={problem.cpid}'>View problem</a>"
+        f"&nbsp | &nbsp <a href='current/data/prob{problem.cpid}.zip'>Test data</a> &nbsp | "
+        f"&nbsp <a href='current/data/sol_prob{problem.cpid}.html'>Solution</a> </div>"
+    )
+
+
+def _usaco_page(problem: UsacoProblem) -> str:
+    note = f"<p><strong>**Note: {problem.note}**</strong>\n" if problem.note else ""
+    return (
+        f"<html><body><h2> USACO 2026 Contest </h2><h2> Problem 1. {problem.name} </h2>"
+        '<span id="probtext-text" class="mathjax">'
+        f"<p>{problem.prose}\n{note}"
+        "<p><div class='prob-in-spec'><h4>INPUT FORMAT (input arrives from the terminal / "
+        "stdin):</h4>\n<p>The only line holds $A$ and $B$.\n</div>\n"
+        "<p><div class='prob-out-spec'><h4>OUTPUT FORMAT (print output to the terminal / "
+        "stdout):</h4>\n<p>Print $A+B$.\n</div>\n"
+        "<p><h4>SAMPLE INPUT:</h4><pre class='in'>\n1 2\n</pre>"
+        "<h4>SAMPLE OUTPUT:</h4> <pre class='out'>\n3\n</pre>\n"
+        "<p>$1+2=3$.\n"
+        "<div class='prob-section'><h4>SCORING:</h4>\n<p><ul><li>Input 2: no additional "
+        "constraints.</li></ul></div>\n"
+        "<p>Problem credits: Ada\n</span></body></html>"
+    )
 
 
 def sample_problem(
