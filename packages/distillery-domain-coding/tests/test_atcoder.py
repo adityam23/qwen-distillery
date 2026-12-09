@@ -91,7 +91,7 @@ def test_refuses_a_page_it_cannot_judge_by(page: str, match: str) -> None:
         (400, RATING_DIFFICULTIES, "easy"),
         (1200, RATING_DIFFICULTIES, "medium"),
         (2000, RATING_DIFFICULTIES, "medium-hard"),
-        (2001, RATING_DIFFICULTIES, "hard"),
+        (2000.4, RATING_DIFFICULTIES, "hard"),
         (200, SCORE_DIFFICULTIES, "easy"),
         (300, SCORE_DIFFICULTIES, "medium"),
         (400, SCORE_DIFFICULTIES, "medium-hard"),
@@ -99,7 +99,7 @@ def test_refuses_a_page_it_cannot_judge_by(page: str, match: str) -> None:
     ],
 )
 def test_difficulty_follows_the_estimate_or_the_score(
-    value: int, bands: tuple[tuple[int, str], ...], name: str
+    value: float, bands: tuple[tuple[int, str], ...], name: str
 ) -> None:
     assert difficulty(value, bands) == name
 
@@ -111,7 +111,7 @@ def _collect(problems: list[AtCoderProblem], sleeps: list[float]) -> list[Collec
 def test_collects_problems_first_published_after_the_release() -> None:
     sleeps: list[float] = []
     problems = [
-        AtCoderProblem(estimate=2000.4),
+        AtCoderProblem(estimate=1999.6),
         AtCoderProblem(index="D", task="abc450_d", estimate=None),
         AtCoderProblem(index="E", task="abc450_e", estimate=None, page=atcoder_page(score=None)),
         AtCoderProblem(index="G", task="abc450_g", page=None),

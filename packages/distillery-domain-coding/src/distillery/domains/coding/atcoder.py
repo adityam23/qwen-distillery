@@ -35,7 +35,14 @@ from distillery.domains.coding.contest_sites import (
     sample_tests,
     stated_judge,
 )
-from distillery.domains.coding.document import children, is_element, parts, splice, text
+from distillery.domains.coding.document import (
+    children,
+    elements,
+    is_element,
+    parts,
+    splice,
+    text,
+)
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Collected
 from distillery.domains.coding.statement import parse, render
@@ -143,7 +150,7 @@ def read_page(html: str, title: str) -> AtCoderPage:
     english = _VAR.sub(lambda var: f"${var[1].strip()}$", english)
     document = parse(english, "html+tex_math_dollars")
     task = _Task()
-    for block in _blocks(splice(document["blocks"], _unwrap)):
+    for block in elements(splice(document["blocks"], _unwrap)):
         task.add(block)
     if is_interactive(text(task.body)):
         raise RefusedError("interactive problem")
@@ -202,7 +209,7 @@ def _candidate(
     url = f"{SITE}/contests/{contest.id}/tasks/{use.problem_id}"
     page = read_page(site.get(url, {"lang": "en"}).text, title)
     if estimate is not None:
-        level = difficulty(round(estimate), RATING_DIFFICULTIES)
+        level = difficulty(estimate, RATING_DIFFICULTIES)
     elif page.score is not None:
         level = difficulty(page.score, SCORE_DIFFICULTIES)
     else:
@@ -237,11 +244,6 @@ def _english(html: str) -> str:
 def _unwrap(node: JsonValue) -> list[JsonValue] | None:
     """Replaces a Div, which each part and section of the page is, by its blocks."""
     return children(node) if is_element(node, "Div") else None
-
-
-def _blocks(blocks: JsonValue) -> list[JsonValue]:
-    assert isinstance(blocks, list)
-    return blocks
 
 
 class _Task:

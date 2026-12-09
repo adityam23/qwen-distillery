@@ -92,7 +92,7 @@ class Page:
         return candidate, self.samples
 
 
-def difficulty(value: int, bands: Bands) -> str:
+def difficulty(value: float, bands: Bands) -> str:
     """The difficulty of a problem rated or scored ``value``."""
     return next((name for highest, name in bands if value <= highest), "hard")
 

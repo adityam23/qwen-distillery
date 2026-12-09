@@ -88,7 +88,7 @@ class CodeforcesSource(FrozenModel):
     ) -> Iterator[Collected]:
         """Each problem of the contests that started after ``released_after``. Raises
         ``SourceError`` or ``FormatError`` when the API cannot be read."""
-        return _collect(_Api(Site(SITE, client, sleep)), released_after)
+        return _collect(_Api(SITE, client, sleep), released_after)
 
 
 def _collect(site: "_Api", released_after: date) -> Iterator[Collected]:
@@ -179,14 +179,11 @@ class _ProblemSet(_ApiModel):
     problems: tuple[_Problem, ...]
 
 
-class _Api:
-    """Codeforces's API, and its pages, on ``site``."""
-
-    def __init__(self, site: Site) -> None:
-        self.site = site
+class _Api(Site):
+    """Codeforces's site, whose API it also calls."""
 
     def call[T](self, method: str, result: type[T], **params: str) -> T:
-        reply = self.site.read(f"{SITE}/api/{method}", _Reply, params)
+        reply = self.read(f"{SITE}/api/{method}", _Reply, params)
         if reply.status != "OK":
             raise SourceError(f"{method} failed: {reply.comment}")
         return validated(reply.result, result, method)
@@ -200,7 +197,7 @@ def _read(site: _Api, problem: _Problem, contest: _Contest) -> Collected:
 def _candidate(site: _Api, problem: _Problem, contest: _Contest, problem_id: str) -> Collected:
     rating = _rating(problem)
     url = f"{SITE}/problemset/problem/{problem.contest_id}/{problem.index}"
-    page = read_page(site.site.get(url).text, problem.name)
+    page = read_page(site.get(url).text, problem.name)
     return page.candidate(
         problem_id=problem_id,
         source=SOURCE,
