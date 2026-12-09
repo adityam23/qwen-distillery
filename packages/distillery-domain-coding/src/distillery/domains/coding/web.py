@@ -3,6 +3,9 @@ user agent, and only where the site's ``robots.txt`` allows it (ADR-0042, ADR-00
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
 from typing import Final
 from urllib.parse import urljoin
 from urllib.robotparser import RobotFileParser
@@ -69,6 +72,20 @@ class Site:
             raise SourceError(f"cannot fetch {url}: {error}") from None
         return response
 
+    def download(self, url: str, path: Path) -> None:
+        """Writes the file at ``url`` to ``path`` as it arrives. Raises ``SourceError`` when
+        the download fails."""
+        self._robots.check(url)
+        self._sleep(REQUEST_SECONDS)
+        try:
+            with self._client.stream("GET", url) as response:
+                response.raise_for_status()
+                with path.open("wb") as file:
+                    for chunk in response.iter_bytes():
+                        file.write(chunk)
+        except httpx.HTTPError as error:
+            raise SourceError(f"cannot download {url}: {error}") from None
+
     def read[T](self, url: str, shape: type[T], params: Mapping[str, str] | None = None) -> T:
         """The JSON at ``url`` as ``shape``. Raises ``SourceError`` when the fetch fails, and
         ``FormatError`` when the reply does not have that shape."""
@@ -86,3 +103,20 @@ def validated[T](value: object, shape: type[T], what: str) -> T:
         return TypeAdapter(shape).validate_python(value)
     except ValidationError as error:
         raise FormatError(f"{what} does not hold what it should: {error}") from None
+
+
+@dataclass(frozen=True)
+class Fetching:
+    """What a source collects its problems with."""
+
+    directory: Path
+    """An empty directory of the source's own, for the files it downloads."""
+    client: httpx.Client
+    sleep: Callable[[float], None]
+    """How a ``Site`` pauses between requests."""
+    released_after: date
+    """Problems of contests that started on or before this day are excluded."""
+
+    def site(self, url: str) -> Site:
+        """The site ``url`` is on."""
+        return Site(url, self.client, self.sleep)

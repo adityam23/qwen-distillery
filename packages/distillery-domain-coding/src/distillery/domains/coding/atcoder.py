@@ -16,12 +16,11 @@ training data, so each problem's licence says it is for evaluation only.
 """
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Final, Literal
 
-import httpx
 from pydantic import BaseModel, JsonValue
 
 from distillery.core.api import FrozenModel
@@ -33,6 +32,7 @@ from distillery.domains.coding.contest_sites import (
     excluding,
     is_interactive,
     sample_tests,
+    span_contents,
     stated_judge,
 )
 from distillery.domains.coding.document import (
@@ -46,7 +46,7 @@ from distillery.domains.coding.document import (
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Collected
 from distillery.domains.coding.statement import parse, render
-from distillery.domains.coding.web import Site
+from distillery.domains.coding.web import Fetching, Site
 
 SOURCE: Final = "atcoder"
 SITE: Final = "https://atcoder.jp"
@@ -73,7 +73,6 @@ _SCORE: Final = re.compile(r"^Score\s*:\s*(\d+)\s*(?:pts|points?)\b")
 _SAMPLE: Final = re.compile(r"^Sample (Input|Output) (\d+)$")
 _VAR: Final = re.compile(r"<var>(.*?)</var>", re.DOTALL)
 _PRE: Final = re.compile(r"<pre\b.*?</pre>", re.DOTALL)
-_SPAN: Final = re.compile(r"<(/?)span\b")
 
 
 class AtCoderSource(FrozenModel):
@@ -86,12 +85,10 @@ class AtCoderSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(
-        self, client: httpx.Client, released_after: date, sleep: Callable[[float], None]
-    ) -> Iterator[Collected]:
-        """Each problem first published in a contest that started after ``released_after``.
-        Raises ``SourceError`` or ``FormatError`` when the lists cannot be read."""
-        lists = Site(LISTS, client, sleep)
+    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+        """Each problem first published in a contest that started after the release. Raises
+        ``SourceError`` or ``FormatError`` when the lists cannot be read."""
+        lists = fetching.site(LISTS)
         contests = {
             contest.id: contest for contest in lists.read(f"{LISTS}/contests.json", list[_Contest])
         }
@@ -101,9 +98,9 @@ class AtCoderSource(FrozenModel):
             for problem in lists.read(f"{LISTS}/problems.json", list[_Problem])
         }
         estimates = lists.read(f"{LISTS}/problem-models.json", dict[str, _Estimate])
-        site = Site(SITE, client, sleep)
+        site = fetching.site(SITE)
         for contest, use in _first_uses(contests, used):
-            if contest.started > released_after:
+            if contest.started > fetching.released_after:
                 yield _read(site, contest, use, names.get(use.problem_id), estimates)
 
 
@@ -145,7 +142,7 @@ def read_page(html: str, title: str) -> AtCoderPage:
     limits = _LIMITS.search(html)
     if limits is None:
         raise FormatError("no time and memory limits on the page")
-    english = _english(html)
+    english = span_contents(html, _ENGLISH, "English statement")
     english = _PRE.sub(lambda pre: _VAR.sub(r"\1", pre[0]), english)
     english = _VAR.sub(lambda var: f"${var[1].strip()}$", english)
     document = parse(english, "html+tex_math_dollars")
@@ -224,21 +221,6 @@ def _candidate(
         licence=LICENSE,
         credit=f"{contest.title}, problem {use.problem_index}: {url}",
     )
-
-
-def _english(html: str) -> str:
-    """The English statement in the page ``html``: the contents of its ``lang-en`` span. Raises
-    ``FormatError`` when it has none."""
-    start = html.find(_ENGLISH)
-    if start < 0:
-        raise FormatError("no English statement")
-    start += len(_ENGLISH)
-    depth = 1
-    for tag in _SPAN.finditer(html, start):
-        depth += -1 if tag[1] else 1
-        if depth == 0:
-            return html[start : tag.start()]
-    raise FormatError("the English statement does not end")
 
 
 def _unwrap(node: JsonValue) -> list[JsonValue] | None:

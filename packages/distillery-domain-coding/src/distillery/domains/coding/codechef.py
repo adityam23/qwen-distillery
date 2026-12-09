@@ -14,11 +14,10 @@ memory limit, which is CodeChef's usual one. CodeChef's ``robots.txt`` disallows
 pages, so each problem's licence says it is for evaluation only.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import Final, Literal, cast
 
-import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from distillery.core.api import FrozenModel
@@ -35,7 +34,7 @@ from distillery.domains.coding.contest_sites import (
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Collected
 from distillery.domains.coding.statement import parse, render
-from distillery.domains.coding.web import Site
+from distillery.domains.coding.web import Fetching, Site
 
 SOURCE: Final = "codechef"
 SITE: Final = "https://www.codechef.com"
@@ -59,13 +58,11 @@ class CodeChefSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(
-        self, client: httpx.Client, released_after: date, sleep: Callable[[float], None]
-    ) -> Iterator[Collected]:
-        """Each problem first used by a contest that started after ``released_after``, and
-        added after it. Raises ``SourceError`` or ``FormatError`` when the contests cannot be
-        read."""
-        site = Site(SITE, client, sleep)
+    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+        """Each problem first used by a contest that started after the release, and added
+        after it. Raises ``SourceError`` or ``FormatError`` when the contests cannot be read."""
+        site = fetching.site(SITE)
+        released_after = fetching.released_after
         seen: set[str] = set()
         for listed in reversed(_contests(site, released_after)):
             for division, code in _problems(site, listed.contest_code):

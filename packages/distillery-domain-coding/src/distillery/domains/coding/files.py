@@ -1,5 +1,6 @@
 """Reading the text and YAML files of downloaded problem sources, which are untrusted."""
 
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -18,6 +19,16 @@ def read_text(path: Path) -> str:
         raise FormatError(f"missing {path.name}") from None
     except UnicodeDecodeError:
         raise FormatError(f"{path.name} is not UTF-8") from None
+
+
+def extract(archive: Path, destination: Path) -> None:
+    """Extract the zip ``archive`` into ``destination``; ``zipfile`` keeps every member inside
+    it."""
+    try:
+        with zipfile.ZipFile(archive) as opened:
+            opened.extractall(destination)
+    except zipfile.BadZipFile as error:
+        raise FormatError(f"{archive.name} is not a zip: {error}") from None
 
 
 def read_yaml(path: Path) -> Any:

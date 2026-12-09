@@ -44,6 +44,7 @@ from distillery.domains.coding.records import (
     Test,
 )
 from distillery.domains.coding.statement import parse, render
+from distillery.domains.coding.web import Fetching
 
 SOURCE: Final = "leetcode"
 SOLUTIONS_SITE: Final = "https://github.com/doocs/leetcode"
@@ -93,15 +94,16 @@ class LeetCodeSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(self, directory: Path, released_after: date) -> Iterator[Collected]:
-        """Each problem of a contest that started after ``released_after``, read in
-        ``directory``, which must be empty. Raises ``SourceError`` or ``FormatError`` when the
-        repository cannot be read."""
+    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+        """Each problem of a contest that started after the release, read in the fetching's
+        directory. Raises ``SourceError`` or ``FormatError`` when the repository cannot be
+        read."""
+        directory = fetching.directory
         checkout(directory, self.repository, self.revision, [f"/{_CONTESTS}", f"/{_PROBLEMS}"])
         contests = _read(directory / _CONTESTS, list[_Contest])
         problems = {p.slug: p for p in _read(directory / _PROBLEMS, list[_Problem])}
         later = sorted(
-            (contest for contest in contests if contest.started > released_after),
+            (contest for contest in contests if contest.started > fetching.released_after),
             key=lambda contest: contest.start_time,
         )
         check_out_files(

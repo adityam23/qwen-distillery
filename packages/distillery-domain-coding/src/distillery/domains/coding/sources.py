@@ -1,37 +1,57 @@
-"""Where problems are collected from (ADR-0042, ADR-0049, ADR-0052, ADR-0056, ADR-0057).
+"""Where problems are collected from (ADR-0042, ADR-0049, ADR-0052, ADR-0056, ADR-0057,
+ADR-0058).
 
 An ``ArchiveSource`` is an ICPC contest archive: one zip holding a zip per problem, with the
 contest's ``problems.yaml`` and ``contest.yaml``, as the Delft contests publish them. A
 ``GitSource`` is a directory of ICPC problem packages in a git repository at a fixed commit, as
-``mzuenni/kattis-export`` holds GCPC. A ``CodeforcesSource``, an ``AtCoderSource`` and a
-``CodeChefSource`` are every contest of their site (``distillery.domains.coding.codeforces``,
-``atcoder`` and ``codechef``), and each collects its problems itself. A ``LeetCodeSource`` is
-every LeetCode contest, as doocs/leetcode keeps it at a fixed commit
-(``distillery.domains.coding.leetcode``).
+``mzuenni/kattis-export`` holds GCPC. A ``CodeforcesSource``, an ``AtCoderSource``, a
+``CodeChefSource``, a ``CociSource`` and a ``UsacoSource`` are every contest of their site
+(``distillery.domains.coding.codeforces``, ``atcoder``, ``codechef``, ``coci`` and ``usaco``).
+A ``LeetCodeSource`` is every LeetCode contest, as doocs/leetcode keeps it at a fixed commit
+(``distillery.domains.coding.leetcode``). Every source collects its problems itself, with the
+same ``Fetching``.
 """
 
-import zipfile
+from abc import abstractmethod
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, override
 
 import httpx
 from pydantic import Field
 
 from distillery.core.api import FrozenModel
 from distillery.domains.coding.atcoder import AtCoderSource
+from distillery.domains.coding.coci import CociSource
 from distillery.domains.coding.codechef import CodeChefSource
 from distillery.domains.coding.codeforces import CodeforcesSource
-from distillery.domains.coding.files import FormatError, as_list, as_mapping, as_number, read_yaml
+from distillery.domains.coding.files import (
+    FormatError,
+    as_list,
+    as_mapping,
+    as_number,
+    extract,
+    read_yaml,
+)
 from distillery.domains.coding.git import Repository, Revision, checkout
 from distillery.domains.coding.icpc import SOURCE, Contest, problem_id_of, read_package
 from distillery.domains.coding.leetcode import LeetCodeSource
 from distillery.domains.coding.records import Collected, Exclusion
-from distillery.domains.coding.web import Robots, SourceError
+from distillery.domains.coding.usaco import UsacoSource
+from distillery.domains.coding.web import Fetching, SourceError
 
 _PACKAGE: Final = "problem.yaml"
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """A fetched contest and the directories of its problem packages."""
+
+    contest: Contest
+    packages: dict[str, Path]
+    """Each problem's package directory, by the problem's short name."""
 
 
 class _IcpcSource(FrozenModel):
@@ -46,12 +66,56 @@ class _IcpcSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return f"{SOURCE}-{self.contest}"
 
+    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+        """Each problem of the contest, or its exclusion when the contest started on or before
+        the release. Raises ``SourceError`` or ``FormatError`` when the contest cannot be
+        fetched."""
+        fetched = self.fetch(fetching)
+        contest = fetched.contest
+        released_after = fetching.released_after
+        for name, package in fetched.packages.items():
+            if contest.date <= released_after:
+                reason = f"contest started on {contest.date}, not after {released_after}"
+                yield Exclusion(id=problem_id_of(contest, name), reason=reason)
+            else:
+                yield read_package(package, name, contest)
+
+    @abstractmethod
+    def fetch(self, fetching: Fetching) -> Fetched:
+        """Fetch the contest into the fetching's directory, which must be empty. Raises
+        ``SourceError`` or ``FormatError``."""
+
 
 class ArchiveSource(_IcpcSource):
     """A contest archive zip at ``url``."""
 
     kind: Literal["archive"] = "archive"
     url: str = Field(pattern=r"^https://")
+
+    @override
+    def fetch(self, fetching: Fetching) -> Fetched:
+        directory = fetching.directory
+        archive = directory / "archive.zip"
+        fetching.site(self.url).download(self.url, archive)
+        contents = directory / "contents"
+        extract(archive, contents)
+        contest_yaml = as_mapping(read_yaml(contents / "contest.yaml"))
+        if "start_time" not in contest_yaml:
+            raise FormatError("contest.yaml has no start_time")
+        started = contest_yaml["start_time"]
+        listed = _problem_list(contents)
+        contest = Contest(
+            name=self.contest,
+            date=started.date() if isinstance(started, datetime) else _date(str(started)),
+            difficulty=self.difficulty,
+            time_limits=_time_limits(listed),
+        )
+        packages: dict[str, Path] = {}
+        for name in sorted(_short_name(problem) for problem in listed):
+            extracted = directory / "problems" / name
+            extract(contents / f"{name}.zip", extracted)
+            packages[name] = _package_root(extracted)
+        return Fetched(contest=contest, packages=packages)
 
 
 class GitSource(_IcpcSource):
@@ -64,20 +128,32 @@ class GitSource(_IcpcSource):
     date: date
     """When the contest started: the repository does not say."""
 
+    @override
+    def fetch(self, fetching: Fetching) -> Fetched:
+        directory = fetching.directory
+        checkout(directory, self.repository, self.revision, [f"/{self.path.strip('/')}/"])
+        root = directory / self.path
+        if not root.is_dir():
+            raise SourceError(f"{self.path} is not a directory at {self.revision}")
+        limits = _time_limits(_problem_list(root)) if (root / "problems.yaml").is_file() else {}
+        contest = Contest(
+            name=self.contest, date=self.date, difficulty=self.difficulty, time_limits=limits
+        )
+        packages = {path.parent.name: path.parent for path in sorted(root.glob(f"*/{_PACKAGE}"))}
+        return Fetched(contest=contest, packages=packages)
+
 
 type Source = Annotated[
-    ArchiveSource | GitSource | CodeforcesSource | AtCoderSource | CodeChefSource | LeetCodeSource,
+    ArchiveSource
+    | GitSource
+    | CodeforcesSource
+    | AtCoderSource
+    | CodeChefSource
+    | LeetCodeSource
+    | CociSource
+    | UsacoSource,
     Field(discriminator="kind"),
 ]
-
-
-@dataclass(frozen=True)
-class Fetched:
-    """A fetched contest and the directories of its problem packages."""
-
-    contest: Contest
-    packages: dict[str, Path]
-    """Each problem's package directory, by the problem's short name."""
 
 
 def collect(
@@ -91,90 +167,13 @@ def collect(
     Problems of contests that started on or before ``released_after`` are excluded. When the
     source cannot be fetched, the last record is an exclusion under the source's name that says
     why."""
+    fetching = Fetching(
+        directory=directory, client=client, sleep=sleep, released_after=released_after
+    )
     try:
-        if isinstance(source, ArchiveSource | GitSource):
-            yield from _collect_packages(source, directory, client, released_after)
-        elif isinstance(source, LeetCodeSource):
-            yield from source.collect(directory, released_after)
-        else:
-            yield from source.collect(client, released_after, sleep)
+        yield from source.collect(fetching)
     except (SourceError, FormatError) as error:
         yield Exclusion(id=source.name, reason=f"source not fetched: {error}")
-
-
-def fetch(source: ArchiveSource | GitSource, directory: Path, client: httpx.Client) -> Fetched:
-    """Fetch ``source`` into ``directory``, which must be empty. Raises ``SourceError`` or
-    ``FormatError``."""
-    if isinstance(source, ArchiveSource):
-        return _fetch_archive(source, directory, client)
-    return _fetch_git(source, directory)
-
-
-def _collect_packages(
-    source: ArchiveSource | GitSource, directory: Path, client: httpx.Client, released_after: date
-) -> Iterator[Collected]:
-    fetched = fetch(source, directory, client)
-    contest = fetched.contest
-    for name, package in fetched.packages.items():
-        if contest.date <= released_after:
-            reason = f"contest started on {contest.date}, not after {released_after}"
-            yield Exclusion(id=problem_id_of(contest, name), reason=reason)
-        else:
-            yield read_package(package, name, contest)
-
-
-def _fetch_archive(source: ArchiveSource, directory: Path, client: httpx.Client) -> Fetched:
-    Robots(source.url, client).check(source.url)
-    archive = directory / "archive.zip"
-    try:
-        with client.stream("GET", source.url) as response:
-            response.raise_for_status()
-            with archive.open("wb") as file:
-                for chunk in response.iter_bytes():
-                    file.write(chunk)
-    except httpx.HTTPError as error:
-        raise SourceError(f"cannot download {source.url}: {error}") from None
-    contents = directory / "contents"
-    _extract(archive, contents)
-    contest_yaml = as_mapping(read_yaml(contents / "contest.yaml"))
-    if "start_time" not in contest_yaml:
-        raise FormatError("contest.yaml has no start_time")
-    started = contest_yaml["start_time"]
-    listed = _problem_list(contents)
-    contest = Contest(
-        name=source.contest,
-        date=started.date() if isinstance(started, datetime) else _date(str(started)),
-        difficulty=source.difficulty,
-        time_limits=_time_limits(listed),
-    )
-    packages: dict[str, Path] = {}
-    for name in sorted(_short_name(problem) for problem in listed):
-        extracted = directory / "problems" / name
-        _extract(contents / f"{name}.zip", extracted)
-        packages[name] = _package_root(extracted)
-    return Fetched(contest=contest, packages=packages)
-
-
-def _fetch_git(source: GitSource, directory: Path) -> Fetched:
-    checkout(directory, source.repository, source.revision, [f"/{source.path.strip('/')}/"])
-    root = directory / source.path
-    if not root.is_dir():
-        raise SourceError(f"{source.path} is not a directory at {source.revision}")
-    limits = _time_limits(_problem_list(root)) if (root / "problems.yaml").is_file() else {}
-    contest = Contest(
-        name=source.contest, date=source.date, difficulty=source.difficulty, time_limits=limits
-    )
-    packages = {path.parent.name: path.parent for path in sorted(root.glob(f"*/{_PACKAGE}"))}
-    return Fetched(contest=contest, packages=packages)
-
-
-def _extract(archive: Path, destination: Path) -> None:
-    """Extract ``archive``; ``zipfile`` keeps every member inside ``destination``."""
-    try:
-        with zipfile.ZipFile(archive) as opened:
-            opened.extractall(destination)
-    except zipfile.BadZipFile as error:
-        raise SourceError(f"{archive.name} is not a zip: {error}") from None
 
 
 def _package_root(extracted: Path) -> Path:

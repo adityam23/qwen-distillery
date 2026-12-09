@@ -18,7 +18,6 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, date, datetime
 from typing import Final, Literal
 
-import httpx
 from pydantic import BaseModel, ConfigDict, JsonValue
 from pydantic.alias_generators import to_camel
 
@@ -46,7 +45,7 @@ from distillery.domains.coding.document import (
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Collected, Test
 from distillery.domains.coding.statement import parse, render
-from distillery.domains.coding.web import Site, SourceError, validated
+from distillery.domains.coding.web import Fetching, Site, SourceError, validated
 
 SOURCE: Final = "codeforces"
 SITE: Final = "https://codeforces.com"
@@ -83,23 +82,21 @@ class CodeforcesSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(
-        self, client: httpx.Client, released_after: date, sleep: Callable[[float], None]
-    ) -> Iterator[Collected]:
-        """Each problem of the contests that started after ``released_after``. Raises
+    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+        """Each problem of the contests that started after the release. Raises
         ``SourceError`` or ``FormatError`` when the API cannot be read."""
-        return _collect(_Api(SITE, client, sleep), released_after)
+        return _collect(fetching.site(SITE), fetching.released_after)
 
 
-def _collect(site: "_Api", released_after: date) -> Iterator[Collected]:
+def _collect(site: Site, released_after: date) -> Iterator[Collected]:
     contests = {
         contest.id: contest
-        for contest in site.call("contest.list", list[_Contest], gym="false")
+        for contest in _call(site, "contest.list", list[_Contest], gym="false")
         if contest.phase == "FINISHED"
         and contest.start_time_seconds is not None
         and contest.started > released_after
     }
-    listed = site.call("problemset.problems", _ProblemSet)
+    listed = _call(site, "problemset.problems", _ProblemSet)
     for problem in listed.problems:
         if problem.contest_id in contests:
             yield _read(site, problem, contests[problem.contest_id])
@@ -179,22 +176,20 @@ class _ProblemSet(_ApiModel):
     problems: tuple[_Problem, ...]
 
 
-class _Api(Site):
-    """Codeforces's site, whose API it also calls."""
-
-    def call[T](self, method: str, result: type[T], **params: str) -> T:
-        reply = self.read(f"{SITE}/api/{method}", _Reply, params)
-        if reply.status != "OK":
-            raise SourceError(f"{method} failed: {reply.comment}")
-        return validated(reply.result, result, method)
+def _call[T](site: Site, method: str, result: type[T], **params: str) -> T:
+    """The ``result`` of the Codeforces API ``method``. Raises ``SourceError`` when it fails."""
+    reply = site.read(f"{SITE}/api/{method}", _Reply, params)
+    if reply.status != "OK":
+        raise SourceError(f"{method} failed: {reply.comment}")
+    return validated(reply.result, result, method)
 
 
-def _read(site: _Api, problem: _Problem, contest: _Contest) -> Collected:
+def _read(site: Site, problem: _Problem, contest: _Contest) -> Collected:
     problem_id = f"{SOURCE}-{problem.contest_id}-{problem.index}".lower()
     return excluding(problem_id, lambda: _candidate(site, problem, contest, problem_id))
 
 
-def _candidate(site: _Api, problem: _Problem, contest: _Contest, problem_id: str) -> Collected:
+def _candidate(site: Site, problem: _Problem, contest: _Contest, problem_id: str) -> Collected:
     rating = _rating(problem)
     url = f"{SITE}/problemset/problem/{problem.contest_id}/{problem.index}"
     page = read_page(site.get(url).text, problem.name)
