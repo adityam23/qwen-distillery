@@ -23,6 +23,7 @@ from distillery.domains.coding.records import (
     Program,
     Test,
     TestKind,
+    python,
 )
 from distillery.domains.coding.testing import (
     CONTEST_DATE,
@@ -102,7 +103,7 @@ def test_collects_a_problem_with_its_solutions_and_examples(tmp_path: Path) -> N
         "time_multiplier": TIME_MULTIPLIER,
     }
     assert candidate.references == (
-        Program(language=Language.PYTHON, source=LEETCODE_SOLUTION),
+        python(LEETCODE_SOLUTION),
         Program(language=Language.CPP, source=LEETCODE_CPP_SOLUTION),
     )
     assert candidate.call is not None

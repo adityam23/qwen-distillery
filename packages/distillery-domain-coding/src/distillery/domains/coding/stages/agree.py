@@ -171,11 +171,7 @@ class _Agreeing:
             return Agreed(id=candidate.id, references=(), failure=made)
         tests, voters = made
         self._output.write_tests(candidate.id, tests)
-        references = tuple(
-            Program(language=v.language, source=v.source)
-            for v in voters
-            if v.language is Language.PYTHON
-        )
+        references = tuple(python(v.source) for v in voters if v.language is Language.PYTHON)
         return Agreed(id=candidate.id, references=references, failure=None)
 
     def _tests(self, candidate: Candidate) -> tuple[list[Test], list[Program]] | str:
