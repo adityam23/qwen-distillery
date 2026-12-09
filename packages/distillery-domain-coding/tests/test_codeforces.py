@@ -1,18 +1,17 @@
 import json
 from datetime import date
-from pathlib import Path
 
 import pytest
 
 from distillery.domains.coding import codeforces
 from distillery.domains.coding.codeforces import (
+    DIFFICULTIES,
     LICENSE,
-    REQUEST_SECONDS,
     SITE,
     CodeforcesSource,
-    difficulty,
     read_page,
 )
+from distillery.domains.coding.contest_sites import difficulty
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import (
     Candidate,
@@ -21,19 +20,19 @@ from distillery.domains.coding.records import (
     Exclusion,
     TestKind,
 )
-from distillery.domains.coding.sources import collect
 from distillery.domains.coding.testing import (
     CODEFORCES_ROBOTS,
     CONTEST_DATE,
-    RELEASED_AFTER,
     SAMPLE,
+    SAMPLE_MARKDOWN,
     CodeforcesProblem,
     codeforces_page,
     codeforces_site,
-    web_client,
+    collect_from,
 )
+from distillery.domains.coding.web import REQUEST_SECONDS
 
-STATEMENT = """# Addition
+STATEMENT = f"""# Addition
 
 Add **two** integers $a$ and $b$.
 
@@ -51,20 +50,7 @@ Print $a+b$.
 
 $1+2=3$.
 
-## Sample 1
-
-Input:
-
-```
-1 2
-```
-
-Output:
-
-```
-3
-```
-"""
+{SAMPLE_MARKDOWN}"""
 
 
 def test_reads_a_page_without_what_it_hides() -> None:
@@ -132,14 +118,13 @@ def test_refuses_a_page_it_cannot_judge_by(page: str, match: str) -> None:
     ],
 )
 def test_difficulty_follows_the_rating(rating: int, name: str) -> None:
-    assert difficulty(rating) == name
+    assert difficulty(rating, DIFFICULTIES) == name
 
 
 def _collect(
     site: dict[str, bytes], sleeps: list[float], robots: str = CODEFORCES_ROBOTS
 ) -> list[Collected]:
-    client = web_client(site, robots)
-    return list(collect(CodeforcesSource(), Path(), client, RELEASED_AFTER, sleeps.append))
+    return collect_from(CodeforcesSource(), site, sleeps, robots)
 
 
 def test_collects_problems_of_contests_finished_after_the_release() -> None:
@@ -202,7 +187,10 @@ def test_a_reply_that_is_not_the_api_excludes_the_source() -> None:
     site[f"{SITE}/api/problemset.problems"] = b"<html>busy</html>"
     [exclusion] = _collect(site, [])
     assert isinstance(exclusion, Exclusion)
-    assert exclusion.reason.startswith("source not fetched: problemset.problems replied")
+    assert (
+        exclusion.reason
+        == f"source not fetched: {SITE}/api/problemset.problems does not reply JSON"
+    )
 
 
 def test_only_fetches_what_robots_txt_allows() -> None:

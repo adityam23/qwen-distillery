@@ -1,6 +1,6 @@
 """Stand-ins for the coding domain's tests: tiny ICPC packages in both versions of the format,
-contest archives and Codeforces served over a fake transport, teachers' answers, and sample
-records.
+contest archives, and Codeforces, AtCoder and CodeChef served over a fake transport, teachers'
+answers, and sample records.
 
 Every problem is the same: print the sum of two integers.
 """
@@ -19,6 +19,9 @@ from typing import Any, Final
 import httpx
 import yaml
 
+from distillery.domains.coding.atcoder import LISTS as ATCODER_LISTS
+from distillery.domains.coding.atcoder import SITE as ATCODER_SITE
+from distillery.domains.coding.codechef import API as CODECHEF_API
 from distillery.domains.coding.codeforces import SITE
 from distillery.domains.coding.generation import (
     CHECKER_FILE,
@@ -29,7 +32,9 @@ from distillery.domains.coding.generation import (
 from distillery.domains.coding.layout import SetFiles, Subsets
 from distillery.domains.coding.records import (
     Candidate,
+    Collected,
     DefaultJudge,
+    Exclusion,
     Generation,
     Judge,
     Language,
@@ -41,6 +46,7 @@ from distillery.domains.coding.records import (
     TestKind,
     ValidatorJudge,
 )
+from distillery.domains.coding.sources import Source, collect
 
 SOLUTION: Final = "a, b = map(int, input().split())\nprint(a + b)\n"
 SLOW_SOLUTION: Final = "import time\ntime.sleep(3)\n" + SOLUTION
@@ -48,6 +54,10 @@ WRONG_SOLUTION: Final = "a, b = map(int, input().split())\nprint(a - b)\n"
 
 SAMPLE: Final = Test(name="sample/1", input="1 2\n", answer="3\n")
 TESTS: Final = (SAMPLE, Test(name="secret/1", input="5 7\n", answer="12\n"))
+SAMPLE_MARKDOWN: Final = "## Sample 1\n\nInput:\n\n```\n1 2\n```\n\nOutput:\n\n```\n3\n```\n"
+"""How a statement ends with ``SAMPLE``."""
+NOTED_SAMPLE_MARKDOWN: Final = "## Note\n\n**Sample 1:**\n\n$1+2=3$.\n\n" + SAMPLE_MARKDOWN
+"""How a statement ends with ``SAMPLE`` and a note that explains it."""
 
 VALIDATOR: Final = """#include <fstream>
 #include <iostream>
@@ -293,9 +303,7 @@ def codeforces_site(problems: Sequence[CodeforcesProblem]) -> dict[str, bytes]:
             "id": problem.contest_id,
             "name": f"Codeforces Round {problem.contest_id}",
             "phase": "FINISHED" if problem.finished else "CODING",
-            "startTimeSeconds": int(
-                datetime.combine(problem.started, time(12), tzinfo=UTC).timestamp()
-            ),
+            "startTimeSeconds": int(_started(problem.started).timestamp()),
         }
         for problem in problems
     }
@@ -323,6 +331,215 @@ def codeforces_site(problems: Sequence[CodeforcesProblem]) -> dict[str, bytes]:
 
 def _reply(result: Any) -> bytes:
     return json.dumps({"status": "OK", "result": result}).encode()
+
+
+def collect_from(
+    source: Source, pages: Mapping[str, bytes], sleeps: list[float], robots: str | None = None
+) -> list[Collected]:
+    """What ``source`` collects from ``pages`` after ``RELEASED_AFTER``, with each pause it
+    takes appended to ``sleeps``."""
+    client = web_client(pages, robots)
+    return list(collect(source, Path(), client, RELEASED_AFTER, sleeps.append))
+
+
+def outcomes(collected: Sequence[Collected]) -> list[tuple[str, str]]:
+    """Each record's id, and the candidate's difficulty or why the problem is excluded, up to
+    any detail of the HTTP client's."""
+    return [
+        (record.id, record.reason.partition(": Client")[0])
+        if isinstance(record, Exclusion)
+        else (record[0].id, record[0].difficulty)
+        for record in collected
+    ]
+
+
+def _started(day: date) -> datetime:
+    return datetime.combine(day, time(12), tzinfo=UTC)
+
+
+def atcoder_page(
+    *,
+    statement: str = "Add <strong>two</strong> integers <var>A</var> and <var>B</var>.",
+    output: str = "Print <var>A+B</var>.",
+    score: int | None = 300,
+    english: bool = True,
+) -> str:
+    """A task page as AtCoder serves it, for the problem of ``SAMPLE``: the statement in
+    Japanese and, if ``english``, in English, with the score, if any, rules between parts, the
+    input format in a ``pre``, and a note after the sample's output."""
+    parts = [
+        f"<p>Score : <var>{score}</var> points</p>" if score is not None else "",
+        f"<div class='part'><section><h3>Problem Statement</h3><p>{statement}</p></section></div>",
+        "<div class='part'><section><h3>Constraints</h3><ul><li><var>1 \\leq A, B \\leq 10^9</var>"
+        "</li></ul></section></div><hr />",
+        "<div class='io-style'><div class='part'><section><h3>Input</h3>"
+        "<p>The input is given in the following format:</p><pre><var>A</var> <var>B</var>\n</pre>"
+        "</section></div>",
+        f"<div class='part'><section><h3>Output</h3><p>{output}</p></section></div></div><hr />",
+        "<div class='part'><section><h3>Sample Input 1</h3>"
+        f"<pre>{html.escape(SAMPLE.input)}</pre></section></div>",
+        "<div class='part'><section><h3>Sample Output 1</h3>"
+        f"<pre>{html.escape(SAMPLE.answer)}</pre>"
+        "<p><span class='hint'><var>1+2=3</var></span>.</p></section></div>",
+    ]
+    english_part = f'<span class="lang-en">{"".join(parts)}</span>' if english else ""
+    return (
+        "<html><body><p>Time Limit: 2 sec / Memory Limit: 1024 MiB</p>"
+        '<span class="lang"><span class="lang-ja"><p>二つの整数を足す。</p></span>'
+        f"{english_part}</span></body></html>"
+    )
+
+
+@dataclass(frozen=True)
+class AtCoderProblem:
+    """An AtCoder problem to serve: how AtCoder Problems lists it, and its task page."""
+
+    contest: str = "abc450"
+    index: str = "C"
+    task: str = "abc450_c"
+    title: str = "AtCoder Beginner Contest 450"
+    started: date = CONTEST_DATE
+    estimate: float | None = 800.0
+    """``None`` gives the problem no estimated difficulty."""
+    page: str | None = field(default_factory=atcoder_page)
+    """``None`` serves no page."""
+
+
+def atcoder_site(problems: Sequence[AtCoderProblem]) -> dict[str, bytes]:
+    """AtCoder Problems's lists of ``problems`` and their contests, and the task pages, by
+    URL."""
+    contests = {
+        problem.contest: {
+            "id": problem.contest,
+            "start_epoch_second": int(_started(problem.started).timestamp()),
+            "title": problem.title,
+        }
+        for problem in problems
+    }
+    uses = [
+        {"contest_id": p.contest, "problem_id": p.task, "problem_index": p.index} for p in problems
+    ]
+    lists = {
+        "contests.json": list(contests.values()),
+        "contest-problem.json": uses,
+        "problems.json": [{"id": problem.task, "name": "Addition"} for problem in problems],
+        "problem-models.json": {
+            p.task: {} if p.estimate is None else {"difficulty": p.estimate} for p in problems
+        },
+    }
+    site = {f"{ATCODER_LISTS}/{name}": json.dumps(data).encode() for name, data in lists.items()}
+    for problem in problems:
+        if problem.page is not None:
+            url = f"{ATCODER_SITE}/contests/{problem.contest}/tasks/{problem.task}?lang=en"
+            site[url] = problem.page.encode()
+    return site
+
+
+@dataclass(frozen=True)
+class CodeChefProblem:
+    """A CodeChef problem to serve: the contest that uses it, and what the API says of it."""
+
+    code: str = "ADDTWO"
+    contest: str = "START300"
+    division: str | None = "D"
+    """What the code of the division's contest that lists the problem adds to the contest's,
+    or ``None`` when the contest itself lists it."""
+    started: date = CONTEST_DATE
+    added: date = CONTEST_DATE
+    rating: int = 1500
+    tags: tuple[str, ...] = ()
+    output_format: str = "Print $A+B$."
+    explained: bool = True
+    """Whether the sample has an explanation."""
+    components: bool = True
+    """Whether the API gives the statement's parts."""
+    served: bool = True
+
+
+def codechef_site(problems: Sequence[CodeChefProblem]) -> dict[str, bytes]:
+    """CodeChef's API replies that list the contests of ``problems``, newest first and one per
+    page, those contests' problems, and the problems, by URL."""
+    started = {problem.contest: problem.started for problem in problems}
+    newest = sorted(started, key=lambda code: (started[code], code), reverse=True)
+    site: dict[str, bytes] = {}
+    for offset in range(len(newest) + 1):
+        listed = [
+            {
+                "contest_code": code,
+                "contest_name": f"Starters {code}",
+                "contest_start_date_iso": _started(started[code]).isoformat(),
+            }
+            for code in newest[offset : offset + 1]
+        ]
+        query = f"sort_by=START&sorting_order=desc&offset={offset}&mode=all"
+        site[f"{CODECHEF_API}/list/contests/past?{query}"] = json.dumps(
+            {"contests": listed}
+        ).encode()
+    for code in newest:
+        own = [problem for problem in problems if problem.contest == code]
+        divisions = sorted({_listed_by(p) for p in own if p.division is not None})
+        listed_by = {
+            division: [p for p in own if _listed_by(p) == division] for division in divisions
+        }
+        site[f"{CODECHEF_API}/contests/{code}"] = _codechef_contest(
+            [p for p in own if p.division is None],
+            {f"div_{number}": d for number, d in enumerate(divisions, start=2)},
+        )
+        for division, listed_problems in listed_by.items():
+            site[f"{CODECHEF_API}/contests/{division}"] = _codechef_contest(listed_problems, {})
+    for problem in problems:
+        if problem.served:
+            url = f"{CODECHEF_API}/contests/{_listed_by(problem)}/problems/{problem.code}"
+            site[url] = json.dumps(_codechef_problem(problem)).encode()
+    return site
+
+
+def _listed_by(problem: CodeChefProblem) -> str:
+    return problem.contest + (problem.division or "")
+
+
+def _codechef_contest(problems: Sequence[CodeChefProblem], children: Mapping[str, str]) -> bytes:
+    """A contest as the API gives it: an empty list, or an object, of problems and of
+    divisions."""
+    return json.dumps(
+        {
+            "status": "success",
+            "problems": {p.code: {"code": p.code} for p in problems} or [],
+            "child_contests": {
+                key: {"div": {"code": key}, "contest_code": code} for key, code in children.items()
+            }
+            or [],
+        }
+    ).encode()
+
+
+def _codechef_problem(problem: CodeChefProblem) -> dict[str, Any]:
+    explanation = "$1+2=3$." if problem.explained else ""
+    components = {
+        "statement": "Add **two** integers $A$ and $B$.",
+        "inputFormat": "The only line holds $A$ and $B$.",
+        "inputFormatState": "True",
+        "outputFormat": problem.output_format,
+        "outputFormatState": "True",
+        "constraints": "- $1 \\leq A, B \\leq 10^9$",
+        "constraintsState": "True",
+        "subtasks": "- **Subtask 1 (100 points):** none",
+        "subtasksState": "False",
+        "sampleTestCases": [
+            {"input": SAMPLE.input, "output": SAMPLE.answer, "explanation": explanation},
+            {"input": "4 4\n", "output": "9\n", "explanation": "", "isDeleted": True},
+        ],
+    }
+    return {
+        "status": "success",
+        "problem_name": "Addition",
+        "date_added": f"{problem.added.day}-{problem.added.month}-{problem.added.year}",
+        "max_timelimit": "1.5",
+        "difficulty_rating": str(problem.rating),
+        "user_tags": list(problem.tags),
+        "computed_tags": [],
+        **({"problemComponents": components} if problem.components else {}),
+    }
 
 
 def sample_problem(

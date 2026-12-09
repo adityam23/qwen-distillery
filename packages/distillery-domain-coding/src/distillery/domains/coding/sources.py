@@ -1,10 +1,11 @@
-"""Where problems are collected from (ADR-0042, ADR-0049, ADR-0052).
+"""Where problems are collected from (ADR-0042, ADR-0049, ADR-0052, ADR-0056).
 
 An ``ArchiveSource`` is an ICPC contest archive: one zip holding a zip per problem, with the
 contest's ``problems.yaml`` and ``contest.yaml``, as the Delft contests publish them. A
 ``GitSource`` is a directory of ICPC problem packages in a git repository at a fixed commit, as
-``mzuenni/kattis-export`` holds GCPC. A ``CodeforcesSource`` is every Codeforces contest
-(``distillery.domains.coding.codeforces``).
+``mzuenni/kattis-export`` holds GCPC. A ``CodeforcesSource``, an ``AtCoderSource`` and a
+``CodeChefSource`` are every contest of their site (``distillery.domains.coding.codeforces``,
+``atcoder`` and ``codechef``), and each collects its problems itself.
 """
 
 import subprocess
@@ -19,7 +20,8 @@ import httpx
 from pydantic import Field
 
 from distillery.core.api import FrozenModel
-from distillery.domains.coding import codeforces
+from distillery.domains.coding.atcoder import AtCoderSource
+from distillery.domains.coding.codechef import CodeChefSource
 from distillery.domains.coding.codeforces import CodeforcesSource
 from distillery.domains.coding.files import FormatError, as_list, as_mapping, as_number, read_yaml
 from distillery.domains.coding.icpc import SOURCE, Contest, problem_id_of, read_package
@@ -60,7 +62,10 @@ class GitSource(_IcpcSource):
     """When the contest started: the repository does not say."""
 
 
-type Source = Annotated[ArchiveSource | GitSource | CodeforcesSource, Field(discriminator="kind")]
+type Source = Annotated[
+    ArchiveSource | GitSource | CodeforcesSource | AtCoderSource | CodeChefSource,
+    Field(discriminator="kind"),
+]
 
 
 @dataclass(frozen=True)
@@ -84,10 +89,10 @@ def collect(
     source cannot be fetched, the last record is an exclusion under the source's name that says
     why."""
     try:
-        if isinstance(source, CodeforcesSource):
-            yield from codeforces.collect(client, released_after, sleep)
-        else:
+        if isinstance(source, ArchiveSource | GitSource):
             yield from _collect_packages(source, directory, client, released_after)
+        else:
+            yield from source.collect(client, released_after, sleep)
     except (SourceError, FormatError) as error:
         yield Exclusion(id=source.name, reason=f"source not fetched: {error}")
 
