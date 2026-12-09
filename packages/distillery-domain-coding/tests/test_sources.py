@@ -1,5 +1,4 @@
 import io
-import subprocess
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -15,6 +14,7 @@ from distillery.domains.coding.testing import (
     TESTS,
     Package,
     contest_archive,
+    git_commit,
     sample_problem,
     web_client,
 )
@@ -84,25 +84,13 @@ def test_the_http_client_names_itself() -> None:
         assert client.headers["User-Agent"] == "qwen-distillery"
 
 
-def _git(directory: Path, *arguments: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(directory), *arguments], capture_output=True, text=True, check=True
-    )
-    return done.stdout.strip()
-
-
 def test_fetches_packages_from_a_git_repository(tmp_path: Path) -> None:
     repository = tmp_path / "repository"
     Package(name="addition", legacy=True).write(repository / "gcpc2026" / "addition")
     Package(name="other", legacy=True).write(repository / "nwerc2026" / "other")
-    _git(tmp_path, "init", "--quiet", str(repository))
-    for setting in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
-        _git(repository, "config", setting, "true")
-    _git(repository, "add", ".")
-    _git(repository, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x")
     source = GitSource(
+        revision=git_commit(repository),
         repository=repository.as_uri(),
-        revision=_git(repository, "rev-parse", "HEAD"),
         path="gcpc2026",
         contest="gcpc2026",
         difficulty="medium-hard",

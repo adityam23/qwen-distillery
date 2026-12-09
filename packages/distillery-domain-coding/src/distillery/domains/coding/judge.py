@@ -1,7 +1,9 @@
-"""Running programs and judging their outputs in a sandbox (ADR-0042, ADR-0049, ADR-0055).
+"""Running programs and judging their outputs in a sandbox (ADR-0042, ADR-0049, ADR-0055,
+ADR-0057).
 
 Programs are Python or C++; C++ is compiled in the sandbox once per source. Each run of a
-program is one execution. Judging runs each program's tests in rounds over every program being
+program is one execution. A solution of a function-call problem is judged as the program the
+harness makes of it. Judging runs each program's tests in rounds over every program being
 judged, so the sandbox stays busy, and a program stops at its first failing test. Outputs are
 checked outside the sandbox by the ICPC default validator, or inside it by the problem's own
 validator, compiled there once per problem.
@@ -20,10 +22,12 @@ from pathlib import Path
 from typing import Final
 
 from distillery.core.api import ExecLimits, ExecRequest, ExecResult, SandboxPool
+from distillery.domains.coding.harness import runnable
 from distillery.domains.coding.records import (
     DefaultJudge,
     Judge,
     Language,
+    ProblemBase,
     Program,
     Test,
     ValidatorJudge,
@@ -140,11 +144,11 @@ class Judging:
     def judge(
         self,
         submissions: Sequence[Submission],
-        judges: Mapping[str, Judge],
+        problems: Mapping[str, ProblemBase],
         limits: Callable[[Submission], Limits],
         tests: Callable[[str], Sequence[Test]],
     ) -> Iterator[tuple[Submission, Outcome]]:
-        """Judge ``submissions`` by the ``judges`` and ``tests`` of their problems, each under
+        """Judge ``submissions`` by the judges and ``tests`` of their ``problems``, each under
         its ``limits``, and yield each one's outcome as it is known.
 
         Problems are judged a few at a time, so only their tests are held at once."""
@@ -154,10 +158,15 @@ class Judging:
         concurrency = self._sandbox.capabilities.concurrency
         per_problem = max(1, math.ceil(len(submissions) / max(1, len(by_problem))))
         chunk = max(1, math.ceil(2 * concurrency / per_problem))
-        for problems in batched(by_problem, chunk):
-            self.compile_validators({problem: judges[problem] for problem in problems})
-            held = {problem: tests(problem) for problem in problems}
-            chosen = [s for problem in problems for s in by_problem[problem]]
+        judges = {problem: problems[problem].judge for problem in by_problem}
+        for chosen_problems in batched(by_problem, chunk):
+            self.compile_validators({problem: judges[problem] for problem in chosen_problems})
+            held = {problem: tests(problem) for problem in chosen_problems}
+            chosen = {
+                s.id: (s, runnable(problems[problem].call, s.program))
+                for problem in chosen_problems
+                for s in by_problem[problem]
+            }
             yield from self._rounds(chosen, judges, limits, held)
 
     def compile_validators(self, judges: Mapping[str, Judge]) -> dict[str, str]:
@@ -225,13 +234,14 @@ class Judging:
 
     def _rounds(
         self,
-        submissions: Sequence[Submission],
+        submissions: Mapping[str, tuple[Submission, Program]],
         judges: Mapping[str, Judge],
         limits: Callable[[Submission], Limits],
         tests: Mapping[str, Sequence[Test]],
     ) -> Iterator[tuple[Submission, Outcome]]:
+        """Judge each submission by running the program it is paired with, by its id."""
         running: dict[str, _Progress] = {}
-        for submission in submissions:
+        for submission, _ in submissions.values():
             validator = self._validators.get(submission.problem_id)
             if isinstance(validator, str):
                 yield submission, Outcome(False, f"validator does not compile: {validator}", 0)
@@ -246,7 +256,7 @@ class Judging:
                 [
                     Run(
                         key=key,
-                        program=progress.submission.program,
+                        program=submissions[key][1],
                         limits=limits(progress.submission),
                         input=current[key].input,
                         output_bytes=max(MIN_OUTPUT_BYTES, 2 * len(current[key].answer.encode())),

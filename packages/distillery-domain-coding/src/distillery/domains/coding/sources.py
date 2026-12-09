@@ -1,14 +1,15 @@
-"""Where problems are collected from (ADR-0042, ADR-0049, ADR-0052, ADR-0056).
+"""Where problems are collected from (ADR-0042, ADR-0049, ADR-0052, ADR-0056, ADR-0057).
 
 An ``ArchiveSource`` is an ICPC contest archive: one zip holding a zip per problem, with the
 contest's ``problems.yaml`` and ``contest.yaml``, as the Delft contests publish them. A
 ``GitSource`` is a directory of ICPC problem packages in a git repository at a fixed commit, as
 ``mzuenni/kattis-export`` holds GCPC. A ``CodeforcesSource``, an ``AtCoderSource`` and a
 ``CodeChefSource`` are every contest of their site (``distillery.domains.coding.codeforces``,
-``atcoder`` and ``codechef``), and each collects its problems itself.
+``atcoder`` and ``codechef``), and each collects its problems itself. A ``LeetCodeSource`` is
+every LeetCode contest, as doocs/leetcode keeps it at a fixed commit
+(``distillery.domains.coding.leetcode``).
 """
 
-import subprocess
 import zipfile
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -24,7 +25,9 @@ from distillery.domains.coding.atcoder import AtCoderSource
 from distillery.domains.coding.codechef import CodeChefSource
 from distillery.domains.coding.codeforces import CodeforcesSource
 from distillery.domains.coding.files import FormatError, as_list, as_mapping, as_number, read_yaml
+from distillery.domains.coding.git import Repository, Revision, checkout
 from distillery.domains.coding.icpc import SOURCE, Contest, problem_id_of, read_package
+from distillery.domains.coding.leetcode import LeetCodeSource
 from distillery.domains.coding.records import Collected, Exclusion
 from distillery.domains.coding.web import Robots, SourceError
 
@@ -55,15 +58,15 @@ class GitSource(_IcpcSource):
     """The problem packages in ``path`` of ``repository`` at ``revision``."""
 
     kind: Literal["git"] = "git"
-    repository: str = Field(pattern=r"^(https|file)://")
-    revision: str = Field(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+    repository: Repository
+    revision: Revision
     path: str = Field(min_length=1)
     date: date
     """When the contest started: the repository does not say."""
 
 
 type Source = Annotated[
-    ArchiveSource | GitSource | CodeforcesSource | AtCoderSource | CodeChefSource,
+    ArchiveSource | GitSource | CodeforcesSource | AtCoderSource | CodeChefSource | LeetCodeSource,
     Field(discriminator="kind"),
 ]
 
@@ -91,6 +94,8 @@ def collect(
     try:
         if isinstance(source, ArchiveSource | GitSource):
             yield from _collect_packages(source, directory, client, released_after)
+        elif isinstance(source, LeetCodeSource):
+            yield from source.collect(directory, released_after)
         else:
             yield from source.collect(client, released_after, sleep)
     except (SourceError, FormatError) as error:
@@ -151,15 +156,7 @@ def _fetch_archive(source: ArchiveSource, directory: Path, client: httpx.Client)
 
 
 def _fetch_git(source: GitSource, directory: Path) -> Fetched:
-    commands = [
-        ["init", "--quiet"],
-        ["remote", "add", "origin", source.repository],
-        ["sparse-checkout", "set", "--no-cone", f"/{source.path.strip('/')}/"],
-        ["fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", source.revision],
-        ["checkout", "--quiet", "FETCH_HEAD"],
-    ]
-    for command in commands:
-        _git(directory, command)
+    checkout(directory, source.repository, source.revision, [f"/{source.path.strip('/')}/"])
     root = directory / source.path
     if not root.is_dir():
         raise SourceError(f"{source.path} is not a directory at {source.revision}")
@@ -169,21 +166,6 @@ def _fetch_git(source: GitSource, directory: Path) -> Fetched:
     )
     packages = {path.parent.name: path.parent for path in sorted(root.glob(f"*/{_PACKAGE}"))}
     return Fetched(contest=contest, packages=packages)
-
-
-def _git(directory: Path, arguments: list[str]) -> None:
-    try:
-        subprocess.run(
-            ["git", "-C", str(directory), *arguments],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=600,
-        )
-    except subprocess.CalledProcessError as error:
-        raise SourceError(f"git {arguments[0]} failed: {error.stderr.strip()}") from None
-    except subprocess.TimeoutExpired:
-        raise SourceError(f"git {arguments[0]} timed out") from None
 
 
 def _extract(archive: Path, destination: Path) -> None:

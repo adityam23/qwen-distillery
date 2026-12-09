@@ -87,8 +87,7 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
     given = input_set(context)
     candidates = list(given.read_problems(Candidate))
     judging = Judging(sandbox)
-    judges = {candidate.id: candidate.judge for candidate in candidates}
-    broken = judging.compile_validators(judges)
+    broken = judging.compile_validators({c.id: c.judge for c in candidates})
     judged = resumed(context, Judged)
     pending = [
         submission
@@ -98,7 +97,7 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
     memory = {candidate.id: candidate.memory_bytes for candidate in candidates}
     outcomes = judging.judge(
         pending,
-        judges,
+        {candidate.id: candidate for candidate in candidates},
         lambda submission: Limits(params.reference_seconds, memory[submission.problem_id]),
         lambda problem: list(given.read_tests(problem)),
     )
@@ -196,11 +195,15 @@ def _submissions(candidates: Iterable[Candidate], references: int) -> list[Submi
         Submission(
             id=f"{candidate.id}#{number}",
             problem_id=candidate.id,
-            program=Program(language=Language.PYTHON, source=source),
+            program=program,
         )
         for candidate in candidates
-        for number, source in enumerate(candidate.references[:references])
+        for number, program in enumerate(_python(candidate.references)[:references])
     ]
+
+
+def _python(programs: Iterable[Program]) -> list[Program]:
+    return [program for program in programs if program.language is Language.PYTHON]
 
 
 if __name__ == "__main__":

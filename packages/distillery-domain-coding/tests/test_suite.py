@@ -5,11 +5,15 @@ import pytest
 from distillery.core.api import EvalAnswer, EvalProblem, EvalSuite, SandboxPool
 from distillery.core.testing import SubprocessPool
 from distillery.core.testing.contracts import EvalSuiteContract, Solver
+from distillery.domains.coding.layout import SetFiles
+from distillery.domains.coding.records import Test
 from distillery.domains.coding.suite import CodingSuite, program, prompt
 from distillery.domains.coding.testing import (
     FIXED,
+    LEETCODE_SOLUTION,
     SOLUTION,
     WRONG_SOLUTION,
+    leetcode_call,
     sample_problem,
     sample_set,
 )
@@ -78,6 +82,25 @@ def test_reports_why_an_answer_fails(tmp_path: Path) -> None:
 )
 def test_takes_the_last_python_block_of_an_answer(text: str, code: str) -> None:
     assert program(text) == code
+
+
+def test_judges_a_function_call_problem_s_answers_through_the_harness(tmp_path: Path) -> None:
+    files = SetFiles(tmp_path)
+    problem = sample_problem("leetcode-weekly-contest-500-q1", call=leetcode_call())
+    files.write_problems([problem])
+    files.write_tests(problem.id, [Test(name="secret/1", input="1\n2\n", answer="3\n")])
+    suite = CodingSuite(files, [problem.id])
+    wrong = LEETCODE_SOLUTION.replace("a + b", "a - b")
+    answers = [
+        EvalAnswer(problem_id=problem.id, sample=sample, text=_fenced(text))
+        for sample, text in enumerate([LEETCODE_SOLUTION, wrong])
+    ]
+    verdicts = {verdict.sample: verdict for verdict in suite.score(answers, SubprocessPool())}
+    assert verdicts[0].passed
+    assert verdicts[1].detail == "test 1: wrong answer: token 1 is '-1', expected '3'"
+    text = prompt(problem)
+    assert "The solution is a class that LeetCode's judge calls on each test" in text
+    assert "def sum(self, a: int, b: int) -> int:\n```\n\nAnswer with" in text
 
 
 def test_prompts_with_the_limits_and_the_statement() -> None:

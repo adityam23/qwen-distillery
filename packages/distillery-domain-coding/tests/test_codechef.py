@@ -60,6 +60,7 @@ def test_collects_a_problem_of_a_division() -> None:
         "source_time_seconds": 1.5,
         "time_multiplier": 1.0,
         "references": (),
+        "call": None,
     }
     assert samples == [SAMPLE]
     assert sleeps == [REQUEST_SECONDS] * 5
