@@ -3,6 +3,7 @@
 !uv.lock
 !packages/
 !images/entrypoint.sh
+!tools/install_pandoc.py
 **/__pycache__
 **/.pytest_cache
 **/*.egg-info
