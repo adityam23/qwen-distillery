@@ -152,7 +152,7 @@ def test_runs_programs_with_arguments_and_without_input() -> None:
     assert (ran["crash"].failure or "").startswith("runtime error (exit 1)")
 
 
-def test_checks_outputs_by_each_problem_judge() -> None:
+def test_checks_outputs_by_each_problem_judge_in_order() -> None:
     verdicts = Judging(SubprocessPool()).check(
         [
             Check("default-right", "d", SAMPLE, b"3\n"),
@@ -162,12 +162,12 @@ def test_checks_outputs_by_each_problem_judge() -> None:
         ],
         {"d": DEFAULT, "v": VALIDATED},
     )
-    assert verdicts == {
-        "default-right": None,
-        "default-wrong": "wrong answer: token 1 is '4', expected '3'",
-        "validated-right": None,
-        "validated-wrong": "wrong answer: expected 3",
-    }
+    assert list(verdicts.items()) == [
+        ("default-right", None),
+        ("default-wrong", "wrong answer: token 1 is '4', expected '3'"),
+        ("validated-right", None),
+        ("validated-wrong", "wrong answer: expected 3"),
+    ]
 
 
 def test_a_slow_program_exceeds_the_time_limit() -> None:
