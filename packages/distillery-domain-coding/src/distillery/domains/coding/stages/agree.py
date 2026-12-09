@@ -111,11 +111,11 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
     given = input_set(context)
     output = SetFiles(context.output_dir)
     candidates = list(given.read_problems(Candidate))
-    agreeing = _Agreeing(sandbox, params, given, output)
     agreed = resumed(context, Agreed, output)
     for candidate in candidates:
         if candidate.tests is TestKind.OFFICIAL or candidate.id in agreed:
             continue
+        agreeing = _Agreeing(Judging(sandbox), params, given, output)
         agreed[candidate.id] = agreeing.agree(candidate)
         channel.report(Progress(step=len(agreed)))
         if channel.stop_requested():
@@ -147,21 +147,19 @@ def _seed(problem_id: str) -> int:
 
 
 class _Agreeing:
-    """Makes each problem's tests with a ``Judging`` of its own, so the programs compiled for one
-    problem are not held through the others."""
+    """Makes one problem's tests with ``judging``, which is the problem's own, so the programs
+    compiled for one problem are not held through the others."""
 
     def __init__(
-        self, sandbox: SandboxPool, params: AgreeParams, given: SetFiles, output: SetFiles
+        self, judging: Judging, params: AgreeParams, given: SetFiles, output: SetFiles
     ) -> None:
-        self._sandbox = sandbox
-        self._judging = Judging(sandbox)
+        self._judging = judging
         self._params = params
         self._given = given
         self._output = output
 
     def agree(self, candidate: Candidate) -> Agreed:
         """Make the candidate's tests, write them, and say how it went."""
-        self._judging = Judging(self._sandbox)
         made = self._tests(candidate)
         if isinstance(made, str):
             return Agreed(id=candidate.id, references=(), failure=made)

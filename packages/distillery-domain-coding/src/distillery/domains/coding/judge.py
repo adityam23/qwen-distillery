@@ -137,10 +137,6 @@ class Judging:
         self._binaries: dict[str, bytes | str] = {}
         """Each C++ program's binary by the digest of its source, or why it did not compile."""
 
-    @property
-    def concurrency(self) -> int:
-        return self._sandbox.capabilities.concurrency
-
     def judge(
         self,
         submissions: Sequence[Submission],
@@ -155,8 +151,9 @@ class Judging:
         by_problem: dict[str, list[Submission]] = {}
         for submission in submissions:
             by_problem.setdefault(submission.problem_id, []).append(submission)
+        concurrency = self._sandbox.capabilities.concurrency
         per_problem = max(1, math.ceil(len(submissions) / max(1, len(by_problem))))
-        chunk = max(1, math.ceil(2 * self.concurrency / per_problem))
+        chunk = max(1, math.ceil(2 * concurrency / per_problem))
         for problems in batched(by_problem, chunk):
             self.compile_validators({problem: judges[problem] for problem in problems})
             held = {problem: tests(problem) for problem in problems}
