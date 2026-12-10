@@ -14,8 +14,8 @@ from distillery.core.api import (
     EXIT_RESUMABLE,
     CheckpointSaved,
     GenerationResult,
+    ModuleProgram,
     Progress,
-    StageChannel,
     StageKind,
     StageMessage,
     StageProgram,
@@ -26,9 +26,9 @@ from distillery.core.api import (
 from distillery.core.testing import (
     REPLY_COST,
     EchoTeacher,
-    StoppingChannel,
     SubprocessPool,
     check_stage_entry_point,
+    stage_channel,
     stage_context,
     stage_messages,
 )
@@ -90,10 +90,6 @@ from distillery.domains.coding.web import REQUEST_SECONDS
 SANDBOX: dict[str, JsonValue] = {"kind": "local"}
 
 
-def _channel(stdout: io.StringIO, *, stopping: bool) -> StageChannel:
-    return StoppingChannel(stdout) if stopping else StageChannel(io.StringIO(), stdout)
-
-
 @pytest.mark.parametrize(
     ("kind", "program"),
     [
@@ -109,9 +105,29 @@ def test_installs_the_builder_stages(kind: StageKind, program: StageProgram) -> 
 
 
 def test_a_builder_stage_reads_exactly_one_input(tmp_path: Path) -> None:
-    context = stage_context(tmp_path, inputs={"a": tmp_path / "a", "b": tmp_path / "b"})
-    with pytest.raises(ValueError, match="expected one input stage"):
-        input_set(context)
+    with pytest.raises(ValueError, match="expected one input stage, got none"):
+        input_set(stage_context(tmp_path))
+    two = stage_context(tmp_path, inputs={"a": tmp_path / "a", "b": tmp_path / "b"})
+    with pytest.raises(ValueError, match="expected at most one input stage"):
+        input_set(two)
+
+
+@pytest.mark.parametrize(
+    ("program", "takes", "refused"),
+    [
+        (collect.PROGRAM, [], StageKind.COLLECT),
+        (generate.PROGRAM, [StageKind.COLLECT], StageKind.AGREE),
+        (agree.PROGRAM, [StageKind.GENERATE], StageKind.COLLECT),
+        (filter_stage.PROGRAM, [StageKind.AGREE], StageKind.GENERATE),
+        (publish.PROGRAM, [StageKind.FILTER], StageKind.AGREE),
+    ],
+)
+def test_each_builder_stage_takes_the_set_of_the_stage_before_it(
+    program: ModuleProgram[Any], takes: list[StageKind], refused: StageKind
+) -> None:
+    program.inputs.check(takes)
+    with pytest.raises(ValueError, match=rf"cannot take the outputs of {refused}|at most 0"):
+        program.inputs.check([refused])
 
 
 def _url(contest: str) -> str:
@@ -142,7 +158,7 @@ def _collect(
         "released_after": RELEASED_AFTER.isoformat(),
     }
     context = stage_context(tmp_path, params)
-    channel = _channel(stdout, stopping=stopping)
+    channel = stage_channel(stdout, stopping=stopping)
     code = collect.run(
         context,
         channel,
@@ -275,7 +291,7 @@ def _generate(
     context = stage_context(
         tmp_path, {**defaults, **params}, inputs={"collect": given}, resume_from=resume_from
     )
-    code = generate.run(context, _channel(stdout, stopping=stopping), teacher)
+    code = generate.run(context, stage_channel(stdout, stopping=stopping), teacher)
     return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
 
 
@@ -387,15 +403,13 @@ def test_generate_resumes_from_the_completions_it_received(tmp_path: Path) -> No
     saved = messages[-1]
     assert isinstance(saved, CheckpointSaved)
     assert saved.step == 1
-    [completions] = saved.path.iterdir()
+    [completions] = saved.path.rglob("*.jsonl.gz")
     assert b"Thinking" not in gzip.decompress(completions.read_bytes())
-    code, files, messages = _generate(
-        tmp_path / "second", given, teacher, resume_from=saved.path, checkpoint_every=4
-    )
+    code, files, messages = _generate(tmp_path / "second", given, teacher, resume_from=saved.path)
     assert code == 0
     assert len(teacher.requests) == 10
     assert len(list(files.read_problems(Candidate))) == 2
-    assert [m.step for m in messages if isinstance(m, CheckpointSaved)] == [4, 8]
+    assert not [m for m in messages if isinstance(m, CheckpointSaved)]
     assert sum(_costs(messages).values()) == 9 * REPLY_COST
 
 
@@ -420,7 +434,7 @@ def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
         inputs={"collect": given},
     )
     with pytest.raises(TeacherRejectedError, match="credit spent"):
-        generate.run(context, _channel(stdout, stopping=False), teacher)
+        generate.run(context, stage_channel(stdout), teacher)
     saved = stage_messages(stdout.getvalue())[-1]
     assert isinstance(saved, CheckpointSaved)
     assert saved.step == 5
@@ -528,7 +542,7 @@ def _agree(
     stdout = io.StringIO()
     params: dict[str, JsonValue] = {"sandbox": SANDBOX}
     context = stage_context(tmp_path, params, inputs={"generate": given}, resume_from=resume_from)
-    code = agree.run(context, _channel(stdout, stopping=stopping), SubprocessPool())
+    code = agree.run(context, stage_channel(stdout, stopping=stopping), SubprocessPool())
     return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
 
 
@@ -776,7 +790,7 @@ def _filter(
     context = stage_context(
         tmp_path, {"sandbox": SANDBOX}, inputs={"collect": given}, resume_from=resume_from
     )
-    code = filter_stage.run(context, _channel(stdout, stopping=stopping), SubprocessPool())
+    code = filter_stage.run(context, stage_channel(stdout, stopping=stopping), SubprocessPool())
     return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
 
 
@@ -863,7 +877,7 @@ def _publish(
         return "c" * 40
 
     return publish.run(
-        context, _channel(io.StringIO(), stopping=stopping), upload
+        context, stage_channel(io.StringIO(), stopping=stopping), upload
     ), context.output_dir
 
 

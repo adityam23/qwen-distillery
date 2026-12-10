@@ -14,7 +14,7 @@ ADR-0037).
 """
 
 import argparse
-import queue
+import os
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -22,13 +22,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 from enum import StrEnum
+from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Final, Literal, Protocol, TextIO
 
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 
-from distillery.core.api._model import ApiModel
-from distillery.core.api.stage import StageKind
+from distillery.core.api._model import ApiModel, FrozenModel
+from distillery.core.api.stage import NonSemantic, StageKind
 
 EXIT_RESUMABLE: Final = 75
 """``EX_TEMPFAIL``: the stage saved a checkpoint and exited because it was asked to."""
@@ -45,6 +46,22 @@ class StageContext(ApiModel):
     """Where the stage saves checkpoints, one subdirectory per checkpoint."""
     resume_from: Path | None = None
     """A checkpoint directory to continue from."""
+
+    def only_input(self) -> Path | None:
+        """The outputs of the one stage this one needs, or ``None`` when it needs none. The
+        planner has checked the count against the program's ``StageInputs``; more than one
+        raises ``ValueError``."""
+        if len(self.inputs) > 1:
+            raise ValueError(f"expected at most one input stage, got {sorted(self.inputs)}")
+        return next(iter(self.inputs.values()), None)
+
+
+def new_checkpoint(context: StageContext, step: int) -> Path:
+    """A new, empty directory for the stage's checkpoint of ``step``, which the stage then
+    reports in a ``CheckpointSaved``."""
+    directory = context.checkpoint_dir / f"{step:012d}"
+    directory.mkdir(parents=True)
+    return directory
 
 
 class CommandName(StrEnum):
@@ -88,6 +105,36 @@ def parse_message(line: str | bytes) -> StageMessage:
     return _MESSAGE.validate_json(line)
 
 
+@dataclass(frozen=True, slots=True)
+class StageInputs:
+    """Which stages a stage of a kind may need, whose outputs are its inputs: how many, and of
+    which kinds."""
+
+    kinds: frozenset[StageKind] = frozenset()
+    least: int = 0
+    most: int | None = 0
+    """``None`` for any number."""
+
+    def check(self, kinds: Sequence[StageKind]) -> None:
+        """Raises ``ValueError`` unless a stage may need stages of ``kinds``."""
+        if len(kinds) < self.least or (self.most is not None and len(kinds) > self.most):
+            most = "any number of" if self.most is None else f"at most {self.most}"
+            raise ValueError(
+                f"needs {len(kinds)} stages; it takes at least {self.least} and {most}"
+            )
+        if wrong := sorted({str(kind) for kind in kinds if kind not in self.kinds}):
+            allowed = ", ".join(sorted(self.kinds)) or "none"
+            raise ValueError(f"cannot take the outputs of {', '.join(wrong)} (takes {allowed})")
+
+
+NO_INPUTS: Final = StageInputs()
+
+
+def one_input(kind: StageKind) -> StageInputs:
+    """Exactly one stage of ``kind``."""
+    return StageInputs(frozenset({kind}), least=1, most=1)
+
+
 class StageProgram(Protocol):
     """How the core plans a stage kind and starts its process on a node."""
 
@@ -107,6 +154,11 @@ class StageProgram(Protocol):
         """How long the stage is expected to run with ``params``, without node start-up."""
         ...
 
+    def check(self, params: BaseModel, inputs: Sequence[StageKind]) -> None:
+        """Raises ``ValueError`` when a stage with ``params`` that needs stages of the kinds
+        ``inputs`` cannot run, so the planner refuses the graph before anything is spent."""
+        ...
+
     def command(self, context_file: Path) -> list[str]:
         """The command line that runs the stage with the given context file, in the node image
         of the stage's kind."""
@@ -123,14 +175,71 @@ class ModuleProgram[P: BaseModel]:
     params_model: type[P]
     estimate: Callable[[P], timedelta]
     """How long the stage runs with the params the planner validated, without node start-up."""
+    inputs: StageInputs
+    check_params: Callable[[P], None] = lambda _: None
+    """Raises ``ValueError`` when the params the planner validated cannot run, for what their
+    model cannot check alone."""
 
     def estimate_duration(self, params: BaseModel) -> timedelta:
+        return self.estimate(self._own(params))
+
+    def check(self, params: BaseModel, inputs: Sequence[StageKind]) -> None:
+        self.inputs.check(inputs)
+        self.check_params(self._own(params))
+
+    def _own(self, params: BaseModel) -> P:
         if not isinstance(params, self.params_model):
             raise TypeError(f"expected {self.params_model.__name__}, got {type(params).__name__}")
-        return self.estimate(params)
+        return params
 
     def command(self, context_file: Path) -> list[str]:
         return [sys.executable, "-m", self.module, "--context", str(context_file)]
+
+
+class FixedDurationParams(FrozenModel):
+    """Settings of a stage whose duration the config states, for planning its cost."""
+
+    estimated_duration: Annotated[timedelta, NonSemantic, Field(gt=timedelta(0))] = timedelta(
+        minutes=30
+    )
+    """How long the stage is expected to run, without node start-up."""
+
+
+def fixed_duration_program[P: FixedDurationParams](
+    module: str,
+    implementation_version: str,
+    params_model: type[P],
+    inputs: StageInputs,
+    check_params: Callable[[P], None] = lambda _: None,
+) -> ModuleProgram[P]:
+    """The program of a stage whose process runs ``module`` and whose params state its
+    duration."""
+    return ModuleProgram(
+        module=module,
+        implementation_version=implementation_version,
+        params_model=params_model,
+        estimate=lambda params: params.estimated_duration,
+        inputs=inputs,
+        check_params=check_params,
+    )
+
+
+class CheckpointedParams(FrozenModel):
+    """Settings of a stage that checkpoints the work it has done as it goes (``WorkLog``)."""
+
+    checkpoint_interval: Annotated[timedelta, NonSemantic, Field(gt=timedelta(0))] = timedelta(
+        minutes=10
+    )
+    """How long the stage works between checkpoints, at most the work a lost node loses."""
+
+
+def require_release(distribution: str, needed: str) -> None:
+    """Raises ``RuntimeError`` unless the installed release of ``distribution``, without its
+    local version label, is ``needed``: an engine stage checks at start that its image holds the
+    release its implementation version names."""
+    installed = version(distribution).partition("+")[0]
+    if installed != needed:
+        raise RuntimeError(f"the image has {distribution} {installed}; this stage needs {needed}")
 
 
 type StagePrograms = Mapping[StageKind, StageProgram]
@@ -138,38 +247,55 @@ type StagePrograms = Mapping[StageKind, StageProgram]
 to everything that runs stages."""
 
 
-def read_context(argv: Sequence[str], *, prog: str) -> StageContext:
-    """The ``StageContext`` in the file named by ``--context`` in a stage process's arguments."""
+type StageRun = Callable[[StageContext, "StageChannel"], int]
+"""Runs a stage in its context, talking to the supervisor through the channel; returns the stage
+process's exit code."""
+
+
+def stage_main(run: StageRun, argv: Sequence[str], *, prog: str) -> int:
+    """Run a stage process: read the ``StageContext`` the file named by ``--context`` in
+    ``argv`` holds, and run the stage with a channel on the process's stdin and stdout."""
     parser = argparse.ArgumentParser(prog=prog)
     parser.add_argument("--context", type=Path, required=True)
     args = parser.parse_args(argv)
-    return StageContext.model_validate_json(Path(args.context).read_bytes())
+    context = StageContext.model_validate_json(Path(args.context).read_bytes())
+    return run(context, StageChannel(sys.stdin, protocol_stdout()))
+
+
+def protocol_stdout() -> TextIO:
+    """A stream on the process's stdout for the stage's reports. File descriptor 1 is pointed
+    at stderr, so whatever the stage's libraries print goes to the log, not to the
+    supervisor."""
+    sys.stdout.flush()
+    protocol = os.fdopen(os.dup(sys.stdout.fileno()), "w")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    return protocol
 
 
 class StageChannel:
     """The stage process's side of the protocol: commands read from ``stdin`` in the background,
-    reports written to ``stdout``."""
+    reports written to ``stdout``. The one command there is, ``checkpoint_and_exit``, stops the
+    stage."""
 
     def __init__(self, stdin: TextIO, stdout: TextIO) -> None:
         self._stdout = stdout
-        self._commands: queue.Queue[CommandName] = queue.Queue()
+        self._stop = threading.Event()
         threading.Thread(target=self._read, args=(stdin,), daemon=True).start()
 
     def report(self, message: StageMessage) -> None:
         print(message.model_dump_json(), file=self._stdout, flush=True)
 
     def stop_requested(self) -> bool:
-        """Whether the supervisor asked the stage to checkpoint and exit since this was last
-        called. Never blocks."""
-        try:
-            return self._commands.get_nowait() is CommandName.CHECKPOINT_AND_EXIT
-        except queue.Empty:
-            return False
+        """Whether the supervisor has asked the stage to checkpoint and exit. Once it has, this
+        stays true. Never blocks."""
+        return self._stop.is_set()
 
     def _read(self, stdin: TextIO) -> None:
         for line in stdin:
             if line.strip():
                 try:
-                    self._commands.put(Command.model_validate_json(line).command)
+                    Command.model_validate_json(line)
                 except ValidationError as error:
                     print(f"ignoring bad command {line!r}: {error}", file=sys.stderr)
+                else:
+                    self._stop.set()

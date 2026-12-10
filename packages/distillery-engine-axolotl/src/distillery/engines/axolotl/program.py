@@ -8,7 +8,7 @@ image.
 from datetime import timedelta
 from typing import Final
 
-from distillery.core.api import ModuleProgram
+from distillery.core.api import NO_INPUTS, ModuleProgram
 from distillery.engines.axolotl.params import TrainSftParams
 
 AXOLOTL_VERSION: Final = "0.21.1"
@@ -31,5 +31,6 @@ PROGRAM: Final = ModuleProgram(
     implementation_version=f"{_REVISION}+axolotl-{AXOLOTL_VERSION}",
     params_model=TrainSftParams,
     estimate=_estimate,
+    inputs=NO_INPUTS,
 )
 """What the ``train_sft`` entry point names."""

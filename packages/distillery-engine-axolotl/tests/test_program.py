@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from distillery.core.api import StageKind
-from distillery.core.testing import check_stage_entry_point
+from distillery.core.testing import check_engine_image, check_stage_entry_point
 from distillery.engines.axolotl import runtime
 from distillery.engines.axolotl.params import TrainSftParams
 from distillery.engines.axolotl.program import AXOLOTL_VERSION, PROGRAM
@@ -18,6 +18,10 @@ def test_entry_point_names_the_program() -> None:
 
 def test_implementation_version_names_the_axolotl_release() -> None:
     assert PROGRAM.implementation_version.endswith(f"+axolotl-{AXOLOTL_VERSION}")
+
+
+def test_the_engine_image_holds_that_axolotl_release() -> None:
+    check_engine_image("engine-axolotl", f"docker.io/axolotlai/axolotl:{AXOLOTL_VERSION}-")
 
 
 def test_command_runs_the_runtime_module() -> None:
@@ -49,3 +53,10 @@ def test_estimate_is_startup_plus_time_per_example() -> None:
 def test_rejects_unpinned_or_empty_settings(override: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         TrainSftParams.model_validate(sft_params() | override)
+
+
+def test_trains_on_its_hub_dataset_and_takes_no_input_stage() -> None:
+    params = TrainSftParams.model_validate(sft_params())
+    PROGRAM.check(params, [])
+    with pytest.raises(ValueError, match="at most 0"):
+        PROGRAM.check(params, [StageKind.PUBLISH])

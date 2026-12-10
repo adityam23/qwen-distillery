@@ -89,6 +89,8 @@ def noop_graph(
 
 
 IMAGE: Final = "img@sha256:abc"
+
+
 """The node image of sample plans and tracked runs."""
 
 
@@ -121,7 +123,7 @@ def stage_context(
     )
 
 
-class StoppingChannel(StageChannel):
+class _StoppingChannel(StageChannel):
     """A stage process's channel whose supervisor asks it to checkpoint and exit at every turn,
     for testing how a stage stops without racing the channel's reader."""
 
@@ -130,6 +132,12 @@ class StoppingChannel(StageChannel):
 
     def stop_requested(self) -> bool:
         return True
+
+
+def stage_channel(stdout: TextIO, *, stopping: bool = False, commands: str = "") -> StageChannel:
+    """A stage process's channel that reports to ``stdout``: one whose supervisor asks it to stop
+    at every turn when ``stopping``, else one that reads ``commands``."""
+    return _StoppingChannel(stdout) if stopping else StageChannel(io.StringIO(commands), stdout)
 
 
 def stage_messages(stdout: str) -> list[StageMessage]:

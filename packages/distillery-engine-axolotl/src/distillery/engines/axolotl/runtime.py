@@ -3,19 +3,18 @@
 
 It writes the Axolotl config, trains, and leaves the trained adapter in the output directory.
 Asked to checkpoint and exit, it saves a checkpoint, stops training and exits with
-``EXIT_RESUMABLE``. Axolotl itself is only imported by ``main``, in the engine image.
+``EXIT_RESUMABLE``. Axolotl itself is only imported when the module runs, in the engine image.
 """
 
-import os
 import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Final, TextIO
+from typing import Final
 
 import yaml
 
-from distillery.core.api import EXIT_RESUMABLE, StageChannel, StageContext, read_context
+from distillery.core.api import EXIT_RESUMABLE, StageChannel, StageContext, stage_main
 from distillery.engines.axolotl.config import axolotl_config
 from distillery.engines.axolotl.control import TrainingControl, attached
 from distillery.engines.axolotl.params import TrainSftParams
@@ -26,11 +25,11 @@ type Train = Callable[[Path], None]
 """Trains with the Axolotl config in the file at the path."""
 
 
-def run(context: StageContext, stdin: TextIO, stdout: TextIO, train: Train) -> int:
-    """Trains the stage in ``context`` with ``train``, reading commands from ``stdin`` and
-    reporting on ``stdout``. Returns the stage process's exit code."""
+def run(context: StageContext, channel: StageChannel, train: Train) -> int:
+    """Trains the stage in ``context`` with ``train``, talking to the supervisor through
+    ``channel``. Returns the stage process's exit code."""
     params = TrainSftParams.model_validate(context.params)
-    control = TrainingControl(StageChannel(stdin, stdout))
+    control = TrainingControl(channel)
     with tempfile.TemporaryDirectory(prefix="distillery-axolotl-") as scratch:
         config_file = Path(scratch) / CONFIG_FILE
         config = axolotl_config(params, context, Path(scratch))
@@ -53,23 +52,11 @@ def _move_files(source: Path, destination: Path) -> None:
             path.replace(destination / path.name)
 
 
-def protocol_stdout() -> TextIO:
-    """A stream on the process's stdout for the stage's reports. File descriptor 1 is pointed
-    at stderr, so whatever Axolotl and its libraries print goes to the log, not to the
-    supervisor."""
-    sys.stdout.flush()
-    protocol = os.fdopen(os.dup(sys.stdout.fileno()), "w")
-    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    return protocol
-
-
-def main(argv: list[str]) -> int:
-    context = read_context(argv, prog="distillery-axolotl")
-    stdout = protocol_stdout()
+def _run_with_axolotl(context: StageContext, channel: StageChannel) -> int:
     from distillery.engines.axolotl.trainer import train_with_axolotl
 
-    return run(context, sys.stdin, stdout, train_with_axolotl)
+    return run(context, channel, train_with_axolotl)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(stage_main(_run_with_axolotl, sys.argv[1:], prog="distillery-axolotl"))

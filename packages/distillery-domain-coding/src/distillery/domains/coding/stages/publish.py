@@ -17,15 +17,23 @@ from typing import Final, Self
 
 from pydantic import Field, model_validator
 
-from distillery.core.api import EXIT_RESUMABLE, FrozenModel, StageChannel, StageContext
+from distillery.core.api import (
+    EXIT_RESUMABLE,
+    HUB_REPOSITORY_PATTERN,
+    FixedDurationParams,
+    FrozenModel,
+    StageChannel,
+    StageContext,
+    StageKind,
+    one_input,
+    stage_main,
+)
 from distillery.domains.coding.layout import SetFiles, Subsets
 from distillery.domains.coding.records import Exclusion, Problem
 from distillery.domains.coding.stages import (
-    BuilderParams,
     balanced_order,
     builder_program,
     input_set,
-    main,
 )
 
 DATASET_DIR: Final = "dataset"
@@ -33,8 +41,8 @@ PUBLISHED_FILE: Final = "published.json"
 CARD_FILE: Final = "README.md"
 
 
-class PublishParams(BuilderParams):
-    repository: str = Field(pattern=r"^[\w.-]+/[\w.-]+$")
+class PublishParams(FixedDurationParams):
+    repository: str = Field(pattern=HUB_REPOSITORY_PATTERN)
     """The dataset's Hub repository, such as ``owner/name``; created private when missing."""
     seed: int
     fixed: int = Field(ge=1)
@@ -55,7 +63,9 @@ class Published(FrozenModel):
     """The commit the set was uploaded in."""
 
 
-PROGRAM: Final = builder_program("distillery.domains.coding.stages.publish", PublishParams)
+PROGRAM: Final = builder_program(
+    "distillery.domains.coding.stages.publish", PublishParams, one_input(StageKind.FILTER)
+)
 """What the ``publish`` entry point names."""
 
 type Upload = Callable[[Path, str], str]
@@ -144,4 +154,4 @@ def _cell(text: str) -> str:
 
 
 if __name__ == "__main__":
-    sys.exit(main(run, sys.argv[1:], prog="distillery-publish"))
+    sys.exit(stage_main(run, sys.argv[1:], prog="distillery-publish"))

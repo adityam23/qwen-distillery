@@ -17,16 +17,23 @@ from typing import Final, Self
 import httpx
 from pydantic import Field, model_validator
 
-from distillery.core.api import Progress, StageChannel, StageContext
-from distillery.core.api.program import EXIT_RESUMABLE
+from distillery.core.api import (
+    EXIT_RESUMABLE,
+    NO_INPUTS,
+    FixedDurationParams,
+    Progress,
+    StageChannel,
+    StageContext,
+    stage_main,
+)
 from distillery.domains.coding.layout import SetFiles
 from distillery.domains.coding.records import Candidate, Exclusion
 from distillery.domains.coding.sources import Source, collect
-from distillery.domains.coding.stages import BuilderParams, builder_program, main
+from distillery.domains.coding.stages import builder_program
 from distillery.domains.coding.web import http_client
 
 
-class CollectParams(BuilderParams):
+class CollectParams(FixedDurationParams):
     sources: tuple[Source, ...] = Field(min_length=1)
     released_after: date
     """The student's release date: only problems of contests that started after it are kept."""
@@ -39,7 +46,9 @@ class CollectParams(BuilderParams):
         return self
 
 
-PROGRAM: Final = builder_program("distillery.domains.coding.stages.collect", CollectParams)
+PROGRAM: Final = builder_program(
+    "distillery.domains.coding.stages.collect", CollectParams, NO_INPUTS
+)
 """What the ``collect`` entry point names."""
 
 
@@ -73,4 +82,4 @@ def run(
 
 
 if __name__ == "__main__":
-    sys.exit(main(run, sys.argv[1:], prog="distillery-collect"))
+    sys.exit(stage_main(run, sys.argv[1:], prog="distillery-collect"))

@@ -34,13 +34,20 @@ def upload_tree(store: ArtifactStore, local: Path, prefix: str) -> tuple[FileEnt
 def download_tree(store: ArtifactStore, prefix: str, local: Path) -> None:
     """Download every object under ``prefix`` into ``local``, keeping relative paths."""
     for info in store.list(prefix):
-        target = local / info.key.removeprefix(prefix)
-        if not target.resolve().is_relative_to(local.resolve()):
-            raise ValueError(f"refusing to write {info.key!r} outside {local}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        body, _ = store.get(info.key)
-        with target.open("wb") as out:
-            shutil.copyfileobj(body, out)
+        download_file(store, info.key, local, info.key.removeprefix(prefix))
+
+
+def download_file(store: ArtifactStore, key: str, local: Path, relative: str) -> Path:
+    """Download the object ``key`` to ``relative`` under ``local`` and return its path. Raises
+    ``ValueError`` when the path would be outside ``local``."""
+    target = local / relative
+    if not target.resolve().is_relative_to(local.resolve()):
+        raise ValueError(f"refusing to write {key!r} outside {local}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    body, _ = store.get(key)
+    with target.open("wb") as out:
+        shutil.copyfileobj(body, out)
+    return target
 
 
 def delete_tree(store: ArtifactStore, prefix: str) -> None:

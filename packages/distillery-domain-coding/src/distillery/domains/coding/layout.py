@@ -9,14 +9,13 @@
 Every ``.jsonl.gz`` file holds one JSON record per line, gzip-compressed.
 """
 
-import gzip
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Final
 
 from pydantic import BaseModel
 
-from distillery.core.api import FrozenModel
+from distillery.core.api import FrozenModel, read_records, write_records
 from distillery.domains.coding.records import Exclusion, Test
 
 SHARD_SIZE: Final = 100
@@ -32,19 +31,6 @@ class Subsets(FrozenModel):
     """Scored by baseline and final evals."""
     intermediate: tuple[str, ...]
     """Drawn from ``fixed``; scored by intermediate evals."""
-
-
-def write_records(path: Path, records: Iterable[BaseModel]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(path, "wt", encoding="utf-8") as file:
-        for record in records:
-            file.write(record.model_dump_json() + "\n")
-
-
-def read_records[M: BaseModel](path: Path, model: type[M]) -> Iterator[M]:
-    with gzip.open(path, "rt", encoding="utf-8") as file:
-        for line in file:
-            yield model.model_validate_json(line)
 
 
 class SetFiles:

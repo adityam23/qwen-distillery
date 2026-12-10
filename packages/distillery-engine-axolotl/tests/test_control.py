@@ -1,16 +1,15 @@
-import io
 import sys
 from pathlib import Path
 
 import pytest
 
-from distillery.core.api import CheckpointSaved, Progress, StageChannel
-from distillery.core.testing import stage_messages
+from distillery.core.api import CheckpointSaved, Progress
+from distillery.core.testing import stage_channel, stage_messages
 from distillery.engines.axolotl.control import TrainingControl, attached, attached_control
 
 
 def _control(commands: str = "") -> TrainingControl:
-    return TrainingControl(StageChannel(io.StringIO(commands), sys.stdout))
+    return TrainingControl(stage_channel(sys.stdout, commands=commands))
 
 
 def test_reports_only_numeric_logs(capsys: pytest.CaptureFixture[str]) -> None:

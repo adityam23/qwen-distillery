@@ -30,7 +30,8 @@ class PlannerSettings:
 
 
 class PlanningError(Exception):
-    """The graph cannot be planned: invalid settings, or no offer fits a stage."""
+    """The graph cannot be planned: invalid settings, a stage that cannot take its inputs, or
+    no offer fits a stage."""
 
 
 def _cuda_version_key(version: str) -> tuple[int, ...]:
@@ -83,6 +84,10 @@ def make_plan(
             params = program.params_model.model_validate(spec.params)
         except ValidationError as error:
             raise PlanningError(f"stage {spec.name!r} has invalid params:\n{error}") from None
+        try:
+            program.check(params, [graph.stage(need).kind for need in spec.needs])
+        except ValueError as error:
+            raise PlanningError(f"stage {spec.name!r} cannot run: {error}") from None
         duration = program.estimate_duration(params) + settings.boot_overhead
         if max_session is not None and duration > max_session:
             raise PlanningError(

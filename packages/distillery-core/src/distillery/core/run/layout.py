@@ -76,5 +76,10 @@ class RunLayout:
         return f"{self.root}stages/{stage}/checkpoints/"
 
     def checkpoint(self, stage: StageName, attempt_id: AttemptId, step: int) -> str:
-        """One checkpoint, under the attempt that uploaded it, so attempts never share files."""
-        return f"{self.checkpoints(stage)}{attempt_id}/{step:012d}/"
+        """The manifest of one checkpoint, under the attempt that uploaded it."""
+        return f"{self.checkpoints(stage)}{attempt_id}/{step:012d}.json"
+
+    def checkpoint_blob(self, stage: StageName, attempt_id: AttemptId, sha256: str) -> str:
+        """A file of the stage's checkpoints, named by its content, under the attempt that
+        uploaded it, so a node that outlived its attempt deletes only blobs of its own."""
+        return f"{self.checkpoints(stage)}{attempt_id}/blobs/{sha256}"

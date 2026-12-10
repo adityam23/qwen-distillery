@@ -13,27 +13,32 @@ run on all its tests under ``reference_seconds`` per test. Then:
   passing reference's time, as the ICPC package format derives it; without a reference, the
   problem is excluded.
 
-Every limit is at least ``min_time_seconds``. Asked to stop, the stage checkpoints the
-references judged so far and judges only the others when it resumes.
+Every limit is at least ``min_time_seconds``. The stage checkpoints the references judged so far
+every ``checkpoint_interval`` and when asked to stop, and judges only the others when it
+resumes.
 """
 
 import math
 import sys
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Annotated, Final
+from typing import Final
 
 from pydantic import Field
 
 from distillery.core.api import (
     EXIT_RESUMABLE,
-    PluginGroup,
-    PluginSection,
-    Progress,
+    CheckpointedParams,
+    Done,
+    FixedDurationParams,
+    SandboxParams,
     SandboxPool,
     StageChannel,
     StageContext,
+    StageKind,
+    WorkLog,
+    one_input,
+    stage_main,
 )
-from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.judge import Judging, Limits, Submission
 from distillery.domains.coding.records import (
     Candidate,
@@ -44,21 +49,13 @@ from distillery.domains.coding.records import (
     Program,
 )
 from distillery.domains.coding.stages import (
-    BuilderParams,
-    Done,
     builder_program,
-    checkpoint,
     input_set,
-    main,
-    node_plugin,
-    resumed,
     write_set,
 )
 
 
-class FilterParams(BuilderParams):
-    sandbox: Annotated[PluginSection, NonSemantic]
-    """The sandbox plugin the references and validators run in."""
+class FilterParams(FixedDurationParams, CheckpointedParams, SandboxParams):
     quantile: float = Field(default=0.9, gt=0, le=1)
     references: int = Field(default=3, ge=1)
     """The most of a problem's references to run."""
@@ -67,7 +64,9 @@ class FilterParams(BuilderParams):
     min_time_seconds: float = Field(default=1.0, gt=0)
 
 
-PROGRAM: Final = builder_program("distillery.domains.coding.stages.filter", FilterParams)
+PROGRAM: Final = builder_program(
+    "distillery.domains.coding.stages.filter", FilterParams, one_input(StageKind.AGREE)
+)
 """What the ``filter`` entry point names."""
 
 
@@ -82,17 +81,15 @@ class Judged(Done):
 
 def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | None = None) -> int:
     params = FilterParams.model_validate(context.params)
-    if sandbox is None:
-        sandbox = node_plugin(SandboxPool, PluginGroup.SANDBOXES, params.sandbox)
     given = input_set(context)
     candidates = list(given.read_problems(Candidate))
-    judging = Judging(sandbox)
+    judging = Judging(sandbox or params.sandbox_pool())
     broken = judging.compile_validators({c.id: c.judge for c in candidates})
-    judged = resumed(context, Judged)
+    work = WorkLog(context, channel, Judged, params.checkpoint_interval)
     pending = [
         submission
         for submission in _submissions(candidates, params.references)
-        if submission.problem_id not in broken and submission.id not in judged
+        if submission.problem_id not in broken and submission.id not in work.done
     ]
     memory = {candidate.id: candidate.memory_bytes for candidate in candidates}
     outcomes = judging.judge(
@@ -102,18 +99,18 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
         lambda problem: list(given.read_tests(problem)),
     )
     for submission, outcome in outcomes:
-        judged[submission.id] = Judged(
-            id=submission.id,
-            problem_id=submission.problem_id,
-            passed=outcome.passed,
-            detail=outcome.detail,
-            seconds=outcome.seconds,
+        work.record(
+            Judged(
+                id=submission.id,
+                problem_id=submission.problem_id,
+                passed=outcome.passed,
+                detail=outcome.detail,
+                seconds=outcome.seconds,
+            )
         )
-        channel.report(Progress(step=len(judged)))
-        if channel.stop_requested():
-            checkpoint(context, channel, judged)
+        if work.stop_requested():
             return EXIT_RESUMABLE
-    problems, excluded = decide(candidates, broken, judged.values(), params)
+    problems, excluded = decide(candidates, broken, work.done.values(), params)
     write_set(given, context.output_dir, problems, excluded)
     return 0
 
@@ -207,4 +204,4 @@ def _python(programs: Iterable[Program]) -> list[Program]:
 
 
 if __name__ == "__main__":
-    sys.exit(main(run, sys.argv[1:], prog="distillery-filter"))
+    sys.exit(stage_main(run, sys.argv[1:], prog="distillery-filter"))

@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -6,6 +7,7 @@ from pydantic import JsonValue
 
 from distillery.core import watch
 from distillery.core.api import (
+    NO_INPUTS,
     BackendCapabilities,
     EventType,
     ResourceRequirement,
@@ -30,6 +32,7 @@ from distillery.core.run import (
     StageSpec,
 )
 from distillery.core.service import RunService, RunView
+from distillery.core.stages import noop
 from distillery.core.testing import (
     FIRST,
     IMAGE,
@@ -107,6 +110,9 @@ def test_plan_errors_before_spending(backend: FakeBackend) -> None:
         _make_plan(_graph(), backend, programs={})
     with pytest.raises(PlanningError, match=r"set node\.image or node\.images\.noop"):
         _make_plan(_graph(), backend, images=no_node_images)
+    no_inputs = {StageKind.NOOP: dataclasses.replace(noop.PROGRAM, inputs=NO_INPUTS)}
+    with pytest.raises(PlanningError, match=r"'second' cannot run: needs 1 stages; .* at most 0"):
+        _make_plan(_graph(), backend, programs=no_inputs)
 
 
 @pytest.mark.parametrize(

@@ -75,12 +75,15 @@ jobs:
           - target: engine-axolotl
             image: distillery-engine-axolotl
             setting: node.images.train_sft.image
+          - target: engine-vllm
+            image: distillery-engine-vllm
+            setting: node.images.eval.image, with min_cuda_version "12.9"
           - target: coding-builder
             image: distillery-coding-builder
             setting: node.images.collect.image, node.images.generate.image, node.images.agree.image, node.images.filter.image and node.images.publish.image
     steps:
-      # The Axolotl base image alone is 9 GB compressed; the runner's preinstalled toolchains
-      # are removed to make room for it.
+      # The Axolotl and vLLM base images alone are 9 and 11 GB compressed; the runner's
+      # preinstalled toolchains are removed to make room for them.
       - name: Free disk space
         if: matrix.target != 'node'
         run: |

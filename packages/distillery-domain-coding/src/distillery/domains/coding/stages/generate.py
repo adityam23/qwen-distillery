@@ -19,9 +19,9 @@ and missing, or when fewer than two solutions are written. Once the completions 
 budget by what they cost, and the problems left unfinished are excluded. Any other problem
 with official tests is passed on unchanged.
 
-The stage checkpoints its completions every ``checkpoint_every`` completions and when asked to
-stop, reports what they cost with each checkpoint and before it exits, and asks again only for
-the completions it has not received when it resumes. The ``agree`` stage runs what the
+The stage checkpoints its completions every ``checkpoint_interval`` and when asked to stop,
+reports what they cost before each checkpoint and before it exits, and asks again only for the
+completions it has not received when it resumes. The ``agree`` stage runs what the
 teachers wrote; this stage runs nothing.
 """
 
@@ -37,18 +37,25 @@ from pydantic import Field
 from distillery.core.api import (
     EXIT_RESUMABLE,
     ChatMessage,
+    CheckpointedParams,
+    Done,
+    FixedDurationParams,
     FrozenModel,
     GenerationRequest,
     PluginGroup,
     PluginSection,
-    Progress,
     Role,
     StageChannel,
     StageContext,
+    StageKind,
     TeacherClient,
     TeacherCost,
     TeacherError,
     TeacherRejectedError,
+    WorkLog,
+    node_plugin,
+    one_input,
+    stage_main,
 )
 from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.files import FormatError
@@ -71,16 +78,10 @@ from distillery.domains.coding.records import (
     ValidatorJudge,
 )
 from distillery.domains.coding.stages import (
-    BuilderParams,
-    Done,
     balanced_order,
     builder_program,
-    checkpoint,
     decide_generated,
     input_set,
-    main,
-    node_plugin,
-    resumed,
     write_set,
 )
 
@@ -88,7 +89,7 @@ BUDGET_SPENT: Final = "the teacher budget was spent before its tests were genera
 OUTSIDE_SAMPLE: Final = "not in the sample of problems tests were generated for"
 
 
-class GenerateParams(BuilderParams):
+class GenerateParams(FixedDurationParams, CheckpointedParams):
     teacher: Annotated[PluginSection, NonSemantic]
     """The teacher plugin the completions are asked of, such as ``openai_compatible``."""
     kit_model: str = Field(min_length=1)
@@ -105,11 +106,11 @@ class GenerateParams(BuilderParams):
     """How many problems to generate tests for, at most; all of them when unset."""
     concurrency: Annotated[int, NonSemantic, Field(ge=1)] = 16
     """How many completions are asked for at once."""
-    checkpoint_every: Annotated[int, NonSemantic, Field(ge=1)] = 100
-    """How many completions are received between checkpoints."""
 
 
-PROGRAM: Final = builder_program("distillery.domains.coding.stages.generate", GenerateParams)
+PROGRAM: Final = builder_program(
+    "distillery.domains.coding.stages.generate", GenerateParams, one_input(StageKind.COLLECT)
+)
 """What the ``generate`` entry point names."""
 
 
@@ -153,7 +154,7 @@ def run(context: StageContext, channel: StageChannel, teacher: TeacherClient | N
     ]
     if not asking.ask(calls):
         return EXIT_RESUMABLE
-    problems, excluded = decide(candidates, {*checked, *chosen}, asking.done, params)
+    problems, excluded = decide(candidates, {*checked, *chosen}, asking.work.done, params)
     write_set(given, context.output_dir, problems, excluded)
     asking.report_costs()
     return 0
@@ -279,12 +280,18 @@ class _Asking:
     ) -> None:
         self._teacher = teacher
         self._params = params
-        self._context = context
         self._channel = channel
         self._candidates = candidates
-        self.done = resumed(context, Completion)
-        self._spent = sum((completion.cost_usd for completion in self.done.values()), Decimal())
         self._unreported: dict[str, Decimal] = {}
+        self.work = WorkLog(
+            context,
+            channel,
+            Completion,
+            params.checkpoint_interval,
+            before_save=self.report_costs,
+        )
+        done = self.work.done.values()
+        self._spent = sum((completion.cost_usd for completion in done), Decimal())
 
     def ask(self, calls: Sequence[Call]) -> bool:
         """Make ``calls``, in order, and a kit's solution calls once the kit is read, each
@@ -300,8 +307,8 @@ class _Asking:
                     if self._spent >= self._params.budget_usd:
                         break
                     call = waiting.popleft()
-                    if call.id in self.done:
-                        waiting.extendleft(reversed(self._follow_up(self.done[call.id])))
+                    if (received := self.work.done.get(call.id)) is not None:
+                        waiting.extendleft(reversed(self._follow_up(received)))
                         continue
                     request = self._request(call)
                     running[pool.submit(_complete, self._teacher, call, request)] = call
@@ -319,10 +326,10 @@ class _Asking:
                     waiting.extendleft(reversed(self._follow_up(completion)))
                 stopping = stopping or self._channel.stop_requested()
         if rejected is not None:
-            self._save()
+            self.work.save()
             raise rejected
         if stopping:
-            self._save()
+            self.work.save()
         return not stopping
 
     def report_costs(self) -> None:
@@ -333,17 +340,10 @@ class _Asking:
         self._unreported.clear()
 
     def _record(self, completion: Completion) -> None:
-        self.done[completion.id] = completion
         self._spent += completion.cost_usd
         model = completion.call.model
         self._unreported[model] = self._unreported.get(model, Decimal()) + completion.cost_usd
-        self._channel.report(Progress(step=len(self.done)))
-        if len(self.done) % self._params.checkpoint_every == 0:
-            self._save()
-
-    def _save(self) -> None:
-        self.report_costs()
-        checkpoint(self._context, self._channel, self.done)
+        self.work.record(completion)
 
     def _follow_up(self, completion: Completion) -> list[Call]:
         """The calls a received completion leads to: a readable kit's solutions."""
@@ -388,4 +388,4 @@ def _complete(teacher: TeacherClient, call: Call, request: GenerationRequest) ->
 
 
 if __name__ == "__main__":
-    sys.exit(main(run, sys.argv[1:], prog="distillery-generate"))
+    sys.exit(stage_main(run, sys.argv[1:], prog="distillery-generate"))

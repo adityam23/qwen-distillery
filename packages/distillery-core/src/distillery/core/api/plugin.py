@@ -2,14 +2,16 @@
 by its name. Stage processes use ``build_plugin`` to build the plugins their params name, such
 as a sandbox pool or a teacher, since they may import nothing of the core but this API."""
 
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from importlib.metadata import entry_points
+from typing import cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from distillery.core.api.secrets import SecretProvider, resolve_secrets
+from distillery.core.api.secrets import EnvironmentSecrets, SecretProvider, resolve_secrets
 
 
 class PluginGroup(StrEnum):
@@ -81,3 +83,13 @@ def build_plugin(group: PluginGroup, section: PluginSection, secrets: SecretProv
     settings = resolve_secrets(section.settings, secrets)
     assert isinstance(settings, dict)
     return load_plugin(group, section.kind).build(settings)
+
+
+def node_plugin[T](
+    protocol: type[T],  # noqa: ARG001
+    group: PluginGroup,
+    section: PluginSection,
+) -> T:
+    """The plugin ``section`` names, built with secrets from the node's environment
+    (ADR-0051), as the ``protocol`` it implements in ``group``."""
+    return cast(T, build_plugin(group, section, EnvironmentSecrets(os.environ)))

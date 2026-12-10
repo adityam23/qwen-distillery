@@ -7,9 +7,11 @@ and tracker. The registry holds them weakly: an object lives only as long as its
 """
 
 import json
+import re
 import uuid
 import weakref
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Final
 
 from pydantic import BaseModel, SecretStr
@@ -77,3 +79,17 @@ def check_entry_point[C: BaseModel, T](
 def check_stage_entry_point(kind: StageKind, program: StageProgram) -> None:
     """Check that the installed stage program of ``kind`` is ``program``."""
     assert load_programs()[kind] is program
+
+
+def check_engine_image(target: str, image: str) -> None:
+    """Check that the ``target`` of the repository's ``images/Dockerfile`` starts from an image
+    whose reference begins with ``image``, which names the engine release the stage checks for
+    at start."""
+    dockerfile = next(
+        parent / "images" / "Dockerfile"
+        for parent in Path(__file__).parents
+        if (parent / "images" / "Dockerfile").is_file()
+    )
+    found = re.search(rf"^FROM (\S+) AS {re.escape(target)}$", dockerfile.read_text(), re.M)
+    assert found is not None, f"images/Dockerfile has no target {target}"
+    assert found[1].startswith(image), f"{target} starts from {found[1]}, not {image}"
