@@ -15,7 +15,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0009](0009-networking.md) | Networking | Accepted (amended by [0030](0030-m1-spike-results.md)) |
 | [0010](0010-stage-supervisor-and-relay.md) | Stage supervisor and relay protocol | Accepted (amended by [0028](0028-run-watcher.md), [0032](0032-watcher-protocol-as-built.md), [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0039](0039-a-failed-stage-says-why.md)) |
 | [0011](0011-budget-calculator-and-cost-control.md) | Budget calculator and cost control | Accepted (amended by [0053](0053-teacher-costs-in-the-ledger.md)) |
-| [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted |
+| [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted (amended by [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted (amended by [0054](0054-generate-stage.md)) |
 | [0014](0014-data-pipeline-decontamination-and-licensing.md) | Data pipeline, decontamination and licensing | Accepted |
 | [0015](0015-sandbox.md) | Sandbox | Accepted (amended by [0029](0029-local-sandbox-isolation-on-runpod.md), [0041](0041-synchronous-sandbox-interface.md)) |
@@ -40,26 +40,28 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
 | [0035](0035-m1-as-delivered-and-roadmap.md) | M1 as delivered, and what moves to M2 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0036](0036-no-code-comments.md) | No code comments | Accepted |
-| [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted (amended by [0053](0053-teacher-costs-in-the-ledger.md)) |
+| [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted (amended by [0053](0053-teacher-costs-in-the-ledger.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted |
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
 | [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
 | [0041](0041-synchronous-sandbox-interface.md) | The sandbox interface is synchronous | Accepted |
 | [0042](0042-post-release-coding-eval-set.md) | A post-release coding eval set | Accepted (amended by [0048](0048-intermediate-eval-subset.md), [0049](0049-coding-eval-set-builder-as-built.md), [0052](0052-codeforces-source.md), [0054](0054-generate-stage.md), [0055](0055-agree-stage.md), [0056](0056-atcoder-and-codechef-sources.md), [0057](0057-leetcode-source-and-function-call-problems.md) and [0058](0058-coci-and-usaco-sources.md)) |
 | [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted (amended by [0049](0049-coding-eval-set-builder-as-built.md), [0054](0054-generate-stage.md) and [0055](0055-agree-stage.md)) |
-| [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted |
+| [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted (amended by [0060](0060-eval-stage-as-built.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0045](0045-local-sandbox-as-built.md) | The local sandbox as built | Accepted |
 | [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted |
 | [0047](0047-one-run-claim.md) | One run at a time, enforced by a run claim | Accepted |
 | [0048](0048-intermediate-eval-subset.md) | The intermediate-eval subset and what degradation compares | Accepted |
-| [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted (amended by [0051](0051-stage-plugin-secrets-from-the-node-environment.md), [0052](0052-codeforces-source.md), [0057](0057-leetcode-source-and-function-call-problems.md) and [0058](0058-coci-and-usaco-sources.md)) |
+| [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted (amended by [0051](0051-stage-plugin-secrets-from-the-node-environment.md), [0052](0052-codeforces-source.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0058](0058-coci-and-usaco-sources.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0050](0050-checks-run-on-github-and-gate-merges.md) | The checks run on GitHub and gate every merge | Accepted |
 | [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |
 | [0052](0052-codeforces-source.md) | Codeforces as a source of the coding eval set | Accepted (amended by [0054](0054-generate-stage.md) and [0056](0056-atcoder-and-codechef-sources.md)) |
 | [0053](0053-teacher-costs-in-the-ledger.md) | Stages report teacher costs, and the supervisor books them in the ledger | Accepted |
-| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md), [0057](0057-leetcode-source-and-function-call-problems.md) and [0059](0059-teacher-checkers-for-official-tests.md)) |
-| [0055](0055-agree-stage.md) | Generated tests: the agree stage | Accepted (amended by [0057](0057-leetcode-source-and-function-call-problems.md) and [0059](0059-teacher-checkers-for-official-tests.md)) |
+| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0059](0059-teacher-checkers-for-official-tests.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
+| [0055](0055-agree-stage.md) | Generated tests: the agree stage | Accepted (amended by [0057](0057-leetcode-source-and-function-call-problems.md), [0059](0059-teacher-checkers-for-official-tests.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0056](0056-atcoder-and-codechef-sources.md) | AtCoder and CodeChef as sources of the coding eval set | Accepted |
 | [0057](0057-leetcode-source-and-function-call-problems.md) | LeetCode as a source, and problems whose solution is a class | Accepted |
 | [0058](0058-coci-and-usaco-sources.md) | COCI and USACO as sources with official tests | Accepted (amended by [0059](0059-teacher-checkers-for-official-tests.md)) |
 | [0059](0059-teacher-checkers-for-official-tests.md) | Teacher-written checkers for problems with official tests | Accepted |
+| [0060](0060-eval-stage-as-built.md) | The `eval` stage as built | Accepted |
+| [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted |

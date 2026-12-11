@@ -1,6 +1,6 @@
 # ADR-0012: Checkpointing and resume
 
-- **Status:** Accepted
+- **Status:** Accepted; how a checkpoint is uploaded and kept, and the cadence of stages that checkpoint their work, amended by [ADR-0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)
 - **Date:** 2026-12-02
 
 ## Context

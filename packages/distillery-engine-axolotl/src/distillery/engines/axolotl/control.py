@@ -18,12 +18,11 @@ class TrainingControl:
 
     def __init__(self, channel: StageChannel) -> None:
         self._channel = channel
-        self._stop_requested = False
 
     @property
     def stop_requested(self) -> bool:
         """The supervisor asked the run to checkpoint and exit."""
-        return self._stop_requested
+        return self._channel.stop_requested()
 
     def logged(self, step: int, logs: Mapping[str, object]) -> None:
         """Reports the numbers among the trainer's ``logs`` at optimizer step ``step``."""
@@ -37,9 +36,7 @@ class TrainingControl:
     def step_ended(self) -> bool:
         """Whether the trainer should save a checkpoint and stop after the step that just
         ended, because the supervisor asked it to."""
-        if self._channel.stop_requested():
-            self._stop_requested = True
-        return self._stop_requested
+        return self.stop_requested
 
     def saved(self, step: int, path: Path) -> None:
         """Hands the complete checkpoint of optimizer step ``step`` in ``path`` to the

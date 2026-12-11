@@ -4,6 +4,7 @@
 # repository root:
 #   docker build -f images/Dockerfile --target node .
 #   docker build -f images/Dockerfile --target engine-axolotl .
+#   docker build -f images/Dockerfile --target engine-vllm .
 #   docker build -f images/Dockerfile --target coding-builder .
 # Runs are pinned to each image by digest (ADR-0037).
 
@@ -84,28 +85,68 @@ RUN apt-get update \
 COPY --from=pandoc /out/pandoc /usr/local/bin/pandoc
 COPY --from=coding-builder-build /opt/distillery /opt/distillery
 
+# Installs the workspace packages it is given into an engine's own Python environment: the
+# first argument is that Python, the rest select packages as uv export does. The workspace
+# packages come from the lockfile's export; their dependencies resolve against what the engine
+# image installed, as constraints, so the install never moves a package the engine pinned.
+# Without --no-sources uv would install the workspace sources they name editable, linked to
+# /src, which the engine target binds the repository to.
+FROM scratch AS engine-install
+COPY <<'EOF' /install-engine-packages
+#!/bin/sh
+set -eu
+python="$1"
+shift
+cd /src
+uv export --frozen --no-dev --no-hashes --no-editable "$@" | grep '^\./packages/' > /tmp/distillery.txt
+uv pip freeze --python "$python" --exclude-editable > /tmp/engine.txt
+uv pip install --python "$python" --no-cache --no-sources \
+    --constraint /tmp/engine.txt --requirement /tmp/distillery.txt
+rm /tmp/distillery.txt /tmp/engine.txt
+EOF
+
 # The Axolotl engine image, for train_sft (ADR-0038): Axolotl's release image, with the node's
-# packages and distillery-engine-axolotl installed into Axolotl's environment. The workspace
-# packages come from the lockfile's export; their dependencies resolve against what Axolotl
-# installed, as constraints, so the install never moves a package Axolotl pinned. Without
-# --no-sources uv would install the workspace sources they name editable, linked to /src.
+# packages and distillery-engine-axolotl installed into Axolotl's environment.
 FROM docker.io/axolotlai/axolotl:0.21.1-py3.12-cu130-2.14.1@sha256:357264a320f9e3869550a9ac0b728c467ee1f151f26401a2fef1d7f238b6d524 AS engine-axolotl
 ARG NODE_PLUGINS
 COPY --from=node-tools / /
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=from=engine-install,source=/install-engine-packages,target=/usr/local/bin/install-engine-packages \
     --mount=type=bind,source=.,target=/src,rw \
-    cd /src \
-    && uv export --frozen --no-dev --no-hashes --no-editable \
-        $NODE_PLUGINS --package distillery-engine-axolotl \
-        | grep '^\./packages/' > /tmp/distillery.txt \
-    && uv pip freeze --python /workspace/axolotl-venv/bin/python --exclude-editable \
-        > /tmp/axolotl.txt \
-    && uv pip install --python /workspace/axolotl-venv/bin/python --no-cache --no-sources \
-        --constraint /tmp/axolotl.txt --requirement /tmp/distillery.txt \
-    && rm /tmp/distillery.txt /tmp/axolotl.txt
+    sh /usr/local/bin/install-engine-packages /workspace/axolotl-venv/bin/python \
+        $NODE_PLUGINS --package distillery-engine-axolotl
 # Axolotl sends usage telemetry unless told not to.
 ENV PYTHONUNBUFFERED=1 \
     AXOLOTL_DO_NOT_TRACK=1
+WORKDIR /
+ENTRYPOINT ["distillery-node-entrypoint"]
+CMD ["distillery-supervisor", "--help"]
+
+# The vLLM engine image, for eval (ADR-0044, ADR-0060): vLLM's release image for CUDA 12.9,
+# the last vLLM publishes for CUDA 12, with g++ for the coding suite's checkers, and the
+# node's packages, distillery-engine-vllm, the local sandbox and the coding domain installed
+# into vLLM's system Python. Its ENTRYPOINT serves vLLM; the node's replaces it.
+FROM docker.io/vllm/vllm-openai:v0.32.0-cu129@sha256:bc0445dac61accbf1c3b17fbb524a71eee0b1b32f55ba45952095e3be8991c3f AS engine-vllm
+ARG NODE_PLUGINS
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends g++ \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=node-tools / /
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=from=engine-install,source=/install-engine-packages,target=/usr/local/bin/install-engine-packages \
+    --mount=type=bind,source=.,target=/src,rw \
+    sh /usr/local/bin/install-engine-packages "$(command -v python3)" \
+        $NODE_PLUGINS --package distillery-engine-vllm --package distillery-sandbox \
+        --package distillery-domain-coding
+# The release image's torchcodec is built for CUDA 13, so importing it fails with an OSError
+# vLLM does not catch, and vLLM itself fails to import. The eval decodes no audio or video;
+# without torchcodec vLLM takes its path for when it is not installed.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    uv pip uninstall --python "$(command -v python3)" torchcodec
+# vLLM reports usage statistics unless told not to.
+ENV PYTHONUNBUFFERED=1 \
+    VLLM_NO_USAGE_STATS=1 \
+    DO_NOT_TRACK=1
 WORKDIR /
 ENTRYPOINT ["distillery-node-entrypoint"]
 CMD ["distillery-supervisor", "--help"]

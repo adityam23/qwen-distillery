@@ -1,6 +1,6 @@
 # ADR-0054: Generated tests: the generate stage
 
-- **Status:** Accepted; `filter`'s handling of generated candidates superseded by the `agree` stage of [ADR-0055](0055-agree-stage.md); the prompts for problems whose solution is a class amended by [ADR-0057](0057-leetcode-source-and-function-call-problems.md); checkers for problems with official tests added by [ADR-0059](0059-teacher-checkers-for-official-tests.md)
+- **Status:** Accepted; `filter`'s handling of generated candidates superseded by the `agree` stage of [ADR-0055](0055-agree-stage.md); the prompts for problems whose solution is a class amended by [ADR-0057](0057-leetcode-source-and-function-call-problems.md); checkers for problems with official tests added by [ADR-0059](0059-teacher-checkers-for-official-tests.md); when `generate` checkpoints amended by [ADR-0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0042 (what teachers write for generated tests), ADR-0043 (the `generate` stage and its budget stop), ADR-0013 (when a stage persists its completions) and ADR-0052 (the tests of a Codeforces candidate).
 

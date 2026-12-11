@@ -5,7 +5,6 @@ Imports Axolotl, so it only runs in the engine image. The decisions are
 made by ``TrainingControl``; this module only forwards the trainer's events to it.
 """
 
-from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +15,7 @@ from axolotl.cli.args import TrainerCliArgs
 from axolotl.cli.config import load_cfg
 from axolotl.cli.train import do_train
 from axolotl.integrations.base import BasePlugin
+from distillery.core.api import require_release
 from distillery.engines.axolotl.control import TrainingControl, attached_control
 from distillery.engines.axolotl.program import AXOLOTL_VERSION
 
@@ -49,7 +49,5 @@ class DistilleryPlugin(BasePlugin):
 
 def train_with_axolotl(config_file: Path) -> None:
     """Trains with the Axolotl config in ``config_file``, in this process."""
-    installed = version("axolotl")
-    if installed != AXOLOTL_VERSION:
-        raise RuntimeError(f"the image has Axolotl {installed}; this stage needs {AXOLOTL_VERSION}")
+    require_release("axolotl", AXOLOTL_VERSION)
     do_train(load_cfg(str(config_file)), TrainerCliArgs())

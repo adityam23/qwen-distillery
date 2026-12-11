@@ -15,6 +15,7 @@ class StageKind(StrEnum):
     FILTER = "filter"
     PUBLISH = "publish"
     TRAIN_SFT = "train_sft"
+    EVAL = "eval"
 
 
 class StageStatus(StrEnum):

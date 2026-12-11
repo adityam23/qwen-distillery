@@ -5,28 +5,27 @@ from typing import Annotated, Final
 
 from pydantic import Field
 
-from distillery.core.api import FrozenModel, NonSemantic
-
-HUB_COMMIT_PATTERN: Final = r"^[0-9a-f]{40}$"
-"""A full Hugging Face Hub commit hash, which pins a model or dataset to one exact revision."""
+from distillery.core.api import (
+    HUB_COMMIT_PATTERN,
+    HUB_REPOSITORY_PATTERN,
+    HubModelParams,
+    NonSemantic,
+)
 
 DEFAULT_LORA_TARGETS: Final = ("q_proj", "k_proj", "v_proj", "o_proj", "down_proj", "up_proj")
 """The attention and MLP projections Axolotl's Qwen3.5 examples train."""
 
 
-class TrainSftParams(FrozenModel):
+class TrainSftParams(HubModelParams):
     """LoRA supervised fine-tuning of a Hugging Face Hub model on a Hub chat dataset.
 
-    The model and the dataset are pinned to a commit, so the same settings always train on the
-    same weights and examples, as the stage key assumes.
+    The dataset is pinned to a commit like the model, so the same settings always train on the
+    same examples, as the stage key assumes.
     """
 
-    base_model: str = Field(min_length=1)
-    """The Hub repository of the model to fine-tune, for example ``Qwen/Qwen3.5-9B``."""
-    base_model_revision: str = Field(pattern=HUB_COMMIT_PATTERN)
     chat_template: str = Field(min_length=1)
     """The Axolotl chat template that renders the conversations, for example ``qwen3_5``."""
-    dataset: str = Field(min_length=1)
+    dataset: str = Field(pattern=HUB_REPOSITORY_PATTERN)
     """The Hub repository of the chat dataset."""
     dataset_revision: str = Field(pattern=HUB_COMMIT_PATTERN)
     dataset_file: str = Field(min_length=1)

@@ -5,7 +5,7 @@ their first consumer. Every implementation must pass the conformance suite in
 ``distillery.core.testing.contracts.domain``.
 """
 
-from collections.abc import Mapping
+from collections.abc import Sequence
 from typing import Protocol
 
 from distillery.core.api.eval import EvalSuite
@@ -15,6 +15,11 @@ class DomainPack(Protocol):
     """One domain's problems and how to judge answers to them, configured by its plugin's
     settings."""
 
-    def eval_suites(self) -> Mapping[str, EvalSuite]:
-        """The domain's eval suites by name."""
+    def suite_names(self) -> Sequence[str]:
+        """The names of the domain's eval suites, known without fetching any of them, so the
+        planner can check a stage's suite before the run spends anything."""
+        ...
+
+    def eval_suite(self, name: str) -> EvalSuite:
+        """The eval suite ``name``. Raises ``KeyError`` for a name not in ``suite_names``."""
         ...

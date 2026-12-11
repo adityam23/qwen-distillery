@@ -15,6 +15,7 @@ members = [
     "distillery-domain-coding",
     "distillery-engine-axolotl",
     "distillery-engine-verl",
+    "distillery-engine-vllm",
     "distillery-http",
     "distillery-models-qwen",
     "distillery-notifier-ntfy",
@@ -673,6 +674,21 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "distillery-core", editable = "packages/distillery-core" }]
+
+[[package]]
+name = "distillery-engine-vllm"
+version = "0.0.0"
+source = { editable = "packages/distillery-engine-vllm" }
+dependencies = [
+    { name = "distillery-core" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "pydantic", specifier = ">=2.10" },
+]
 
 [[package]]
 name = "distillery-http"
@@ -1650,6 +1666,7 @@ dependencies = [
     { name = "distillery-domain-coding" },
     { name = "distillery-engine-axolotl" },
     { name = "distillery-engine-verl" },
+    { name = "distillery-engine-vllm" },
     { name = "distillery-http" },
     { name = "distillery-models-qwen" },
     { name = "distillery-notifier-ntfy" },
@@ -1683,6 +1700,7 @@ requires-dist = [
     { name = "distillery-domain-coding", editable = "packages/distillery-domain-coding" },
     { name = "distillery-engine-axolotl", editable = "packages/distillery-engine-axolotl" },
     { name = "distillery-engine-verl", editable = "packages/distillery-engine-verl" },
+    { name = "distillery-engine-vllm", editable = "packages/distillery-engine-vllm" },
     { name = "distillery-http", editable = "packages/distillery-http" },
     { name = "distillery-models-qwen", editable = "packages/distillery-models-qwen" },
     { name = "distillery-notifier-ntfy", editable = "packages/distillery-notifier-ntfy" },

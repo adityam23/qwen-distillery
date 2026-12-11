@@ -11,6 +11,7 @@ dependencies = [
     "distillery-cli",
     "distillery-watcher",
     "distillery-engine-axolotl",
+    "distillery-engine-vllm",
     "distillery-engine-verl",
     "distillery-backend-runpod",
     "distillery-store-s3",
@@ -49,6 +50,7 @@ distillery-http = { workspace = true }
 distillery-cli = { workspace = true }
 distillery-watcher = { workspace = true }
 distillery-engine-axolotl = { workspace = true }
+distillery-engine-vllm = { workspace = true }
 distillery-engine-verl = { workspace = true }
 distillery-backend-runpod = { workspace = true }
 distillery-store-s3 = { workspace = true }
@@ -178,6 +180,7 @@ name = "Plugins are independent of each other"
 type = "independence"
 modules = [
     "distillery.engines.axolotl",
+    "distillery.engines.vllm",
     "distillery.engines.verl",
     "distillery.backends",
     "distillery.stores",

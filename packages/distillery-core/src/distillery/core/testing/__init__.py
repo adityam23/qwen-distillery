@@ -11,6 +11,7 @@ from distillery.core.testing.eval import WordDomain, WordSuite
 from distillery.core.testing.launcher import InProcessLauncher
 from distillery.core.testing.notify import RecordingNotifier
 from distillery.core.testing.plugins import (
+    check_engine_image,
     check_entry_point,
     check_stage_entry_point,
     node_environment,
@@ -24,7 +25,6 @@ from distillery.core.testing.samples import (
     RUN_ID,
     SECOND,
     T0,
-    StoppingChannel,
     cpu_offer,
     every_event,
     gpu_offer,
@@ -35,6 +35,7 @@ from distillery.core.testing.samples import (
     noop_graph,
     python_request,
     run_event,
+    stage_channel,
     stage_context,
     stage_event,
     stage_messages,
@@ -70,10 +71,10 @@ __all__ = [
     "RecordedStage",
     "RecordingNotifier",
     "RecordingTracker",
-    "StoppingChannel",
     "SubprocessPool",
     "WordDomain",
     "WordSuite",
+    "check_engine_image",
     "check_entry_point",
     "check_stage_entry_point",
     "cpu_offer",
@@ -88,6 +89,7 @@ __all__ = [
     "noop_graph",
     "python_request",
     "run_event",
+    "stage_channel",
     "stage_context",
     "stage_event",
     "stage_messages",

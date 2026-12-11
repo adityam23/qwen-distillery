@@ -282,6 +282,9 @@ class _CrashingProgram:
     def estimate_duration(self, params: BaseModel) -> timedelta:
         return timedelta(seconds=len(type(params).model_fields))
 
+    def check(self, params: BaseModel, inputs: Sequence[StageKind]) -> None:
+        pass
+
     def command(self, context_file: Path) -> list[str]:
         self.starts += 1
         code = 3 if self.crashes is None or self.starts <= self.crashes else 0

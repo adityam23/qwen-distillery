@@ -7,11 +7,13 @@ Every implementation must pass the conformance suite in
 from collections.abc import Iterator, Sequence
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Protocol, Self
+from typing import Annotated, Protocol, Self
 
 from pydantic import Field, model_validator
 
-from distillery.core.api._model import ApiModel
+from distillery.core.api._model import ApiModel, FrozenModel
+from distillery.core.api.plugin import PluginGroup, PluginSection, node_plugin
+from distillery.core.api.stage import NonSemantic
 
 
 class Isolation(StrEnum):
@@ -94,3 +96,14 @@ class SandboxPool(Protocol):
         completion order (ADR-0041). Closing the iterator early cancels the executions not yet
         started."""
         ...
+
+
+class SandboxParams(FrozenModel):
+    """Settings of a stage that runs programs in a sandbox on its node."""
+
+    sandbox: Annotated[PluginSection, NonSemantic]
+    """The sandbox plugin the stage's programs run in, such as ``local``."""
+
+    def sandbox_pool(self) -> SandboxPool:
+        """The sandbox pool ``sandbox`` names, built on the node (ADR-0051)."""
+        return node_plugin(SandboxPool, PluginGroup.SANDBOXES, self.sandbox)

@@ -362,9 +362,7 @@ def test_a_stage_that_lost_its_node_restarts_from_its_checkpoint(
     assert env.backend.status(lost) is NodeStatus.TERMINATED
     retry = env.node(FIRST)
     assert env.launcher.wait(retry) is StageStatus.SUCCEEDED
-    resumed_from = (
-        f"{RunLayout(slow.run_id).checkpoint(FIRST, saved.attempt_id, saved.step)}state.json"
-    )
+    resumed_from = RunLayout(slow.run_id).checkpoint(FIRST, saved.attempt_id, saved.step)
     assert ("get", resumed_from) in env.store.requests
 
 

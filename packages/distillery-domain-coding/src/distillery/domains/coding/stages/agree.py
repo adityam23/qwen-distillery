@@ -27,27 +27,31 @@ A problem with official tests that needs a checker gets as its judge the first c
 output; it is excluded when none does. Any other problem with official tests is passed on
 unchanged.
 
-Asked to stop, the stage checkpoints the problems it has finished, with the tests it wrote for
-them, and does only the rest when it resumes.
+The stage checkpoints the problems it has finished, with the tests it wrote for them, every
+``checkpoint_interval`` and when asked to stop, and does only the rest when it resumes.
 """
 
 import hashlib
 import sys
 from collections.abc import Mapping, Sequence
-from typing import Annotated, Final
+from typing import Final
 
 from pydantic import Field
 
 from distillery.core.api import (
     EXIT_RESUMABLE,
-    PluginGroup,
-    PluginSection,
-    Progress,
+    CheckpointedParams,
+    Done,
+    FixedDurationParams,
+    SandboxParams,
     SandboxPool,
     StageChannel,
     StageContext,
+    StageKind,
+    WorkLog,
+    one_input,
+    stage_main,
 )
-from distillery.core.api.stage import NonSemantic
 from distillery.domains.coding.generation import GENERATED_TESTS
 from distillery.domains.coding.harness import runnable
 from distillery.domains.coding.judge import (
@@ -72,15 +76,9 @@ from distillery.domains.coding.records import (
     python,
 )
 from distillery.domains.coding.stages import (
-    BuilderParams,
-    Done,
     builder_program,
-    checkpoint,
     decide_generated,
     input_set,
-    main,
-    node_plugin,
-    resumed,
     write_set,
 )
 
@@ -88,9 +86,7 @@ GENERATED_INPUT_BYTES: Final = 256 * 2**20
 """The largest input a generator may print, and the largest answer a voter may give."""
 
 
-class AgreeParams(BuilderParams):
-    sandbox: Annotated[PluginSection, NonSemantic]
-    """The sandbox plugin the generators, validators and solutions run in."""
+class AgreeParams(FixedDurationParams, CheckpointedParams, SandboxParams):
     cpp_time_factor: float = Field(default=2.0, gt=0)
     """How many times the source's time limit a C++ solution may take per test."""
     python_time_factor: float = Field(default=5.0, gt=0)
@@ -103,7 +99,9 @@ class AgreeParams(BuilderParams):
     """The fewest generated tests a kept problem has."""
 
 
-PROGRAM: Final = builder_program("distillery.domains.coding.stages.agree", AgreeParams)
+PROGRAM: Final = builder_program(
+    "distillery.domains.coding.stages.agree", AgreeParams, one_input(StageKind.GENERATE)
+)
 """What the ``agree`` entry point names."""
 
 
@@ -119,22 +117,19 @@ class Agreed(Done):
 
 def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | None = None) -> int:
     params = AgreeParams.model_validate(context.params)
-    if sandbox is None:
-        sandbox = node_plugin(SandboxPool, PluginGroup.SANDBOXES, params.sandbox)
+    sandbox = sandbox or params.sandbox_pool()
     given = input_set(context)
     output = SetFiles(context.output_dir)
     candidates = list(given.read_problems(Candidate))
-    agreed = resumed(context, Agreed, output)
+    work = WorkLog(context, channel, Agreed, params.checkpoint_interval, files=output.tests_dir)
     for candidate in candidates:
-        if not candidate.needs_teachers or candidate.id in agreed:
+        if not candidate.needs_teachers or candidate.id in work.done:
             continue
         agreeing = _Agreeing(Judging(sandbox), params, given, output)
-        agreed[candidate.id] = agreeing.agree(candidate)
-        channel.report(Progress(step=len(agreed)))
-        if channel.stop_requested():
-            checkpoint(context, channel, agreed, output)
+        work.record(agreeing.agree(candidate))
+        if work.stop_requested():
             return EXIT_RESUMABLE
-    problems, excluded = decide(candidates, agreed)
+    problems, excluded = decide(candidates, work.done)
     write_set(given, context.output_dir, problems, excluded)
     return 0
 
@@ -355,4 +350,4 @@ def _key(index: int, voter: int) -> str:
 
 
 if __name__ == "__main__":
-    sys.exit(main(run, sys.argv[1:], prog="distillery-agree"))
+    sys.exit(stage_main(run, sys.argv[1:], prog="distillery-agree"))

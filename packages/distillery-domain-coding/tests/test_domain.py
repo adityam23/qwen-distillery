@@ -37,12 +37,14 @@ class TestCodingDomain(DomainPackContract):
         return CodingDomain(SETTINGS, _Hub(tmp_path).download)
 
 
-def test_downloads_the_tests_of_the_fixed_subset_only_once(tmp_path: Path) -> None:
+def test_downloads_the_tests_of_the_fixed_subset_on_first_use_only(tmp_path: Path) -> None:
     hub = _Hub(tmp_path)
     domain = CodingDomain(SETTINGS, hub.download)
-    suites = domain.eval_suites()
-    assert [problem.id for problem in suites[FIXED_SUITE].problems()] == list(FIXED)
-    assert domain.eval_suites() is suites
+    assert domain.suite_names() == (FIXED_SUITE,)
+    assert hub.asked == []
+    suite = domain.eval_suite(FIXED_SUITE)
+    assert [problem.id for problem in suite.problems()] == list(FIXED)
+    assert domain.eval_suite(FIXED_SUITE) is suite
     assert hub.asked == [
         ["subsets.json", "problems/*"],
         [f"tests/{problem}.jsonl.gz" for problem in FIXED],

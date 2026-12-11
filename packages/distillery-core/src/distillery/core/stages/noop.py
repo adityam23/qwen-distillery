@@ -10,7 +10,7 @@ import json
 import sys
 import time
 from datetime import timedelta
-from typing import Annotated, Final, TextIO
+from typing import Annotated, Final
 
 from pydantic import Field
 
@@ -22,9 +22,11 @@ from distillery.core.api.program import (
     Progress,
     StageChannel,
     StageContext,
-    read_context,
+    StageInputs,
+    new_checkpoint,
+    stage_main,
 )
-from distillery.core.api.stage import NonSemantic
+from distillery.core.api.stage import NonSemantic, StageKind
 
 _STATE_FILE: Final = "state.json"
 
@@ -41,23 +43,22 @@ PROGRAM: Final = ModuleProgram(
     implementation_version="1",
     params_model=NoopParams,
     estimate=lambda params: timedelta(seconds=params.steps * params.step_seconds),
+    inputs=StageInputs(frozenset({StageKind.NOOP}), most=None),
 )
 """What the ``noop`` entry point names."""
 
 
 def _checkpoint(channel: StageChannel, context: StageContext, step: int) -> None:
-    directory = context.checkpoint_dir / f"{step:012d}"
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = new_checkpoint(context, step)
     (directory / _STATE_FILE).write_text(json.dumps({"step": step}))
     channel.report(CheckpointSaved(step=step, path=directory))
 
 
-def run(context: StageContext, stdin: TextIO, stdout: TextIO) -> int:
+def run(context: StageContext, channel: StageChannel) -> int:
     params = NoopParams.model_validate(context.params)
     step = 0
     if context.resume_from is not None:
         step = json.loads((context.resume_from / _STATE_FILE).read_text())["step"]
-    channel = StageChannel(stdin, stdout)
     while step < params.steps:
         time.sleep(params.step_seconds)
         step += 1
@@ -73,9 +74,5 @@ def run(context: StageContext, stdin: TextIO, stdout: TextIO) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
-    return run(read_context(argv, prog="distillery-noop"), sys.stdin, sys.stdout)
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(stage_main(run, sys.argv[1:], prog="distillery-noop"))

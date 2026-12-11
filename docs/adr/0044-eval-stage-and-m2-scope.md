@@ -1,6 +1,6 @@
 # ADR-0044: The `eval` stage, and the rest of M2
 
-- **Status:** Accepted
+- **Status:** Accepted; how the `eval` stage generates, scores, resumes and runs amended by [ADR-0060](0060-eval-stage-as-built.md); the `DomainPack` protocol amended by [ADR-0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)
 - **Date:** 2026-12-07
 - **Amends:** ADR-0003 (adds `distillery-engine-vllm`), ADR-0005 (the first `DomainPack`), ADR-0017 (where pre- and post-training evals run) and ADR-0024 (the scope of M2).
 

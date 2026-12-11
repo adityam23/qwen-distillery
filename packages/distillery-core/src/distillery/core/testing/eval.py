@@ -1,6 +1,6 @@
 """An eval suite and a domain pack small enough to score in a test."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 
 from distillery.core.api.eval import (
     ChatMessage,
@@ -66,5 +66,10 @@ def _request_id(answer: EvalAnswer) -> str:
 class WordDomain:
     """A domain pack whose only eval suite is a ``WordSuite``."""
 
-    def eval_suites(self) -> Mapping[str, EvalSuite]:
-        return {"words": WordSuite()}
+    def suite_names(self) -> Sequence[str]:
+        return ("words",)
+
+    def eval_suite(self, name: str) -> EvalSuite:
+        if name != "words":
+            raise KeyError(name)
+        return WordSuite()
