@@ -132,9 +132,49 @@ def test_excludes_a_test_without_an_answer(tmp_path: Path) -> None:
     assert read.reason == "test secret/1.in has no answer"
 
 
-def test_excludes_flags_that_differ_between_test_groups(tmp_path: Path) -> None:
+GROUP_FLAGS = "output_validator_args: [float_tolerance, '1e-6']\n"
+
+
+def _with_generators(tmp_path: Path, generators: str) -> Path:
+    directory = Package().write(tmp_path / "addition")
+    (directory / "generators").mkdir()
+    (directory / "generators" / "generators.yaml").write_text(generators)
+    return directory
+
+
+def test_reads_flags_that_only_the_generators_give(tmp_path: Path) -> None:
+    generators = f"solution: /submissions/a.py\ntest_group.yaml:\n  {GROUP_FLAGS}"
+    read = read_package(_with_generators(tmp_path, generators), "addition", CONTEST)
+    assert isinstance(read, tuple)
+    assert read[0].judge == DefaultJudge(
+        float_absolute_tolerance=1e-6, float_relative_tolerance=1e-6
+    )
+
+
+def test_prefers_the_flag_files_in_data_to_the_generators(tmp_path: Path) -> None:
+    directory = _with_generators(tmp_path, f"test_group.yaml:\n  {GROUP_FLAGS}")
+    (directory / "data" / "test_group.yaml").write_text("output_validator_args: case_sensitive\n")
+    read = read_package(directory, "addition", CONTEST)
+    assert isinstance(read, tuple)
+    assert read[0].judge == DefaultJudge(case_sensitive=True)
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("data/secret/testdata.yaml", GROUP_FLAGS),
+        (
+            "generators/generators.yaml",
+            f"data:\n  secret:\n    test_group.yaml:\n      {GROUP_FLAGS}",
+        ),
+    ],
+)
+def test_excludes_flags_that_differ_between_test_groups(
+    tmp_path: Path, path: str, text: str
+) -> None:
     directory = Package(validator=True).write(tmp_path / "addition")
-    (directory / "data" / "secret" / "testdata.yaml").write_text("output_validator_args: x\n")
+    (directory / path).parent.mkdir(parents=True, exist_ok=True)
+    (directory / path).write_text(text)
     read = read_package(directory, "addition", CONTEST)
     assert isinstance(read, Exclusion)
     assert read.reason == "output validator arguments differ between test groups"

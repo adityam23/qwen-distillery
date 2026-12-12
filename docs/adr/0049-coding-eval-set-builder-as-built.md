@@ -37,6 +37,7 @@ LaTeX statements are converted to Markdown with pandoc 3, run with `--sandbox` s
 ### Judging
 
 - A problem is judged by the ICPC default output validator, implemented in Python with its flags (case and space sensitivity, absolute and relative float tolerance), or by the package's own C++ validator.
+- A package's validator flags are its `validator_flags` and the `output_validator_args` of the flag files in its `data/` directory (`test_group.yaml`, or the legacy `testdata.yaml`). When `data/` holds none, they come from the `test_group.yaml` keys of `generators/generators.yaml`, which BAPCtools turns into those files when it generates the tests; the Delft archives ship the generated tests without them. Flags that differ between test groups exclude the problem.
 - A validator is compiled with g++ in the sandbox, with the package's validator sources and headers, and runs as `validator input answer feedback_dir arguments < output`. Exit 42 accepts and exit 43 rejects; its `judgemessage.txt` is the reason.
 - A program runs on the tests in order and stops at the first that fails. Its verdict says which test failed and why: wrong answer, runtime error, time limit exceeded or output limit exceeded.
 
