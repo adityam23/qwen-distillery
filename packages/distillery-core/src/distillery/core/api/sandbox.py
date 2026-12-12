@@ -38,11 +38,13 @@ class ExecLimits(ApiModel):
     cpu_seconds: float = Field(gt=0)
     wall_seconds: float = Field(gt=0)
     memory_bytes: int = Field(gt=0)
+    """The most memory the program may map, its stack included: the stack may grow that far."""
     processes: int = Field(ge=1)
     output_bytes: int = Field(gt=0)
     """The most of standard output, and of standard error, kept; the rest is dropped."""
     file_bytes: int = Field(gt=0)
-    """The largest file the program may write."""
+    """The largest file the program may write, or one byte past ``output_bytes`` if that is
+    larger: its standard output and standard error may be files too, held to ``output_bytes``."""
 
 
 class ExecRequest(ApiModel):

@@ -68,6 +68,12 @@ class SandboxPoolContract:
         assert result.output_truncated
         assert result.stdout == b"x" * 100
 
+    def test_output_is_held_to_the_output_limit_not_the_file_limit(self, pool: SandboxPool) -> None:
+        limits = EXEC_LIMITS.model_copy(update={"output_bytes": 10_000, "file_bytes": 1_000})
+        result = _run_one(pool, python_request("only", "print('x' * 5_000)", limits=limits))
+        assert result.exit_code == 0
+        assert result.stdout == b"x" * 5_000 + b"\n"
+
     def test_every_request_gets_one_result_naming_it(self, pool: SandboxPool) -> None:
         requests = [python_request(f"r{index}", f"print({index})") for index in range(8)]
         results = {result.id: result.stdout for result in pool.run(requests)}
@@ -100,6 +106,18 @@ class SandboxPoolContract:
         result = _run_one(pool, python_request("only", "while True:\n    pass", limits=limits))
         assert result.exit_code != 0
         assert not result.timed_out
+
+    def test_an_isolated_stack_may_grow_to_the_memory_limit(self, pool: SandboxPool) -> None:
+        _isolated(pool)
+        program = "import resource\nprint(resource.getrlimit(resource.RLIMIT_STACK)[0])"
+        result = _run_one(pool, python_request("only", program))
+        assert int(result.stdout) == EXEC_LIMITS.memory_bytes
+
+    def test_the_file_limit_ends_an_isolated_program(self, pool: SandboxPool) -> None:
+        _isolated(pool)
+        limits = EXEC_LIMITS.model_copy(update={"output_bytes": 1_000, "file_bytes": 1_000})
+        program = "with open('big', 'w') as big:\n    big.write('x' * 5_000)"
+        assert _run_one(pool, python_request("only", program, limits=limits)).exit_code != 0
 
     def test_the_memory_limit_ends_an_isolated_program(self, pool: SandboxPool) -> None:
         _isolated(pool)

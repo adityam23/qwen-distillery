@@ -193,11 +193,17 @@ def _give(scratch: Path, uid: int) -> None:
 
 
 def _limit(limits: dict[str, float]) -> None:
+    """Apply ``limits`` to this process. The stack may grow to the memory limit, as judges allow
+    deep recursion. Standard output and standard error are files too, so the file size limit
+    leaves them room for one byte past ``output_bytes``, the byte that tells a cut output from a
+    whole one."""
     cpu = math.ceil(limits["cpu_seconds"])
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
     _hard_limit(resource.RLIMIT_AS, int(limits["memory_bytes"]))
+    _hard_limit(resource.RLIMIT_STACK, int(limits["memory_bytes"]))
     _hard_limit(resource.RLIMIT_NPROC, int(limits["processes"]))
-    _hard_limit(resource.RLIMIT_FSIZE, int(limits["file_bytes"]))
+    file_bytes = max(limits["file_bytes"], limits["output_bytes"] + 1)
+    _hard_limit(resource.RLIMIT_FSIZE, int(file_bytes))
     _hard_limit(resource.RLIMIT_CORE, 0)
 
 
