@@ -26,10 +26,11 @@ from pydantic import BaseModel, JsonValue
 from distillery.core.api import FrozenModel
 from distillery.domains.coding.contest_sites import (
     Bands,
+    Found,
     Page,
     RefusedError,
+    Unread,
     difficulty,
-    excluding,
     is_interactive,
     sample_tests,
     span_contents,
@@ -85,7 +86,7 @@ class AtCoderSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+    def collect(self, fetching: Fetching) -> Iterator[Found]:
         """Each problem first published in a contest that started after the release. Raises
         ``SourceError`` or ``FormatError`` when the lists cannot be read."""
         lists = fetching.site(LISTS)
@@ -186,10 +187,10 @@ def _read(
     use: _Used,
     name: str | None,
     estimates: Mapping[str, _Estimate],
-) -> Collected:
+) -> Unread:
     problem_id = f"{SOURCE}-{contest.id}-{use.problem_index}".lower()
     estimate = estimates.get(use.problem_id, _Estimate()).difficulty
-    return excluding(problem_id, lambda: _candidate(site, contest, use, name, estimate, problem_id))
+    return Unread(problem_id, lambda: _candidate(site, contest, use, name, estimate, problem_id))
 
 
 def _candidate(

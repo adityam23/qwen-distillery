@@ -4,6 +4,10 @@
 A problem whose contest started on or before ``released_after`` is excluded, as is one its
 source cannot read. A source that cannot be fetched is left out with the reason, and the others
 are still collected (ADR-0042).
+
+The stage checkpoints each problem it has read, with its tests, every ``checkpoint_interval``
+and when asked to stop, and fetches none of them again when it resumes; it reads the sources'
+lists of contests and problems again (ADR-0062).
 """
 
 import sys
@@ -20,10 +24,12 @@ from pydantic import Field, model_validator
 from distillery.core.api import (
     EXIT_RESUMABLE,
     NO_INPUTS,
+    CheckpointedParams,
+    Done,
     FixedDurationParams,
-    Progress,
     StageChannel,
     StageContext,
+    WorkLog,
     stage_main,
 )
 from distillery.domains.coding.layout import SetFiles
@@ -33,7 +39,7 @@ from distillery.domains.coding.stages import builder_program
 from distillery.domains.coding.web import http_client
 
 
-class CollectParams(FixedDurationParams):
+class CollectParams(FixedDurationParams, CheckpointedParams):
     sources: tuple[Source, ...] = Field(min_length=1)
     released_after: date
     """The student's release date: only problems of contests that started after it are kept."""
@@ -52,6 +58,13 @@ PROGRAM: Final = builder_program(
 """What the ``collect`` entry point names."""
 
 
+class Read(Done):
+    """A problem read from its source: a candidate, whose tests the stage wrote, or the
+    problem's exclusion. ``id`` is the problem's."""
+
+    problem: Candidate | Exclusion
+
+
 def run(
     context: StageContext,
     channel: StageChannel,
@@ -60,24 +73,24 @@ def run(
 ) -> int:
     params = CollectParams.model_validate(context.params)
     output = SetFiles(context.output_dir)
-    candidates: list[Candidate] = []
-    excluded: list[Exclusion] = []
+    output.tests_dir.mkdir(parents=True, exist_ok=True)
+    work = WorkLog(context, channel, Read, params.checkpoint_interval, files=output.tests_dir)
     with client() as http, tempfile.TemporaryDirectory(prefix="distillery-collect-") as scratch:
         for number, source in enumerate(params.sources):
             directory = Path(scratch, str(number))
             directory.mkdir()
-            for read in collect(source, directory, http, params.released_after, sleep):
-                if channel.stop_requested():
-                    return EXIT_RESUMABLE
+            for read in collect(source, directory, http, params.released_after, sleep, work.done):
                 if isinstance(read, Exclusion):
-                    excluded.append(read)
+                    work.record(Read(id=read.id, problem=read))
                 else:
                     candidate, tests = read
                     output.write_tests(candidate.id, tests)
-                    candidates.append(candidate)
-                channel.report(Progress(step=len(candidates) + len(excluded)))
-    output.write_problems(sorted(candidates, key=lambda candidate: candidate.id))
-    output.write_excluded(sorted(excluded, key=lambda exclusion: exclusion.id))
+                    work.record(Read(id=candidate.id, problem=candidate))
+                if work.stop_requested():
+                    return EXIT_RESUMABLE
+    problems = sorted((read.problem for read in work.done.values()), key=lambda p: p.id)
+    output.write_problems([problem for problem in problems if isinstance(problem, Candidate)])
+    output.write_excluded([problem for problem in problems if isinstance(problem, Exclusion)])
     return 0
 
 

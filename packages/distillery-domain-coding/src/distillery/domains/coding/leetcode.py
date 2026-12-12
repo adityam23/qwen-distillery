@@ -28,7 +28,7 @@ from urllib.parse import unquote
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 
 from distillery.core.api import FrozenModel
-from distillery.domains.coding.contest_sites import Page, RefusedError, excluding, sample_tests
+from distillery.domains.coding.contest_sites import Found, Page, RefusedError, Unread, sample_tests
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.generation import ALIASES, code_blocks
 from distillery.domains.coding.git import Repository, Revision, check_out_files, checkout
@@ -94,7 +94,7 @@ class LeetCodeSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+    def collect(self, fetching: Fetching) -> Iterator[Found]:
         """Each problem of a contest that started after the release, read in the fetching's
         directory. Raises ``SourceError`` or ``FormatError`` when the repository cannot be
         read."""
@@ -168,11 +168,10 @@ class _CheckedOut:
     revision: str
     problems: Mapping[str, _Problem]
 
-    def read(self, contest: _Contest, position: int, slug: str) -> Collected:
-        """The problem ``slug``, the one at ``position`` in ``contest``, or why it is
-        excluded."""
+    def read(self, contest: _Contest, position: int, slug: str) -> Unread:
+        """The problem ``slug``, the one at ``position`` in ``contest``, to read."""
         problem_id = f"{SOURCE}-{contest.slug}-q{position + 1}"
-        return excluding(problem_id, lambda: self._candidate(contest, position, slug, problem_id))
+        return Unread(problem_id, lambda: self._candidate(contest, position, slug, problem_id))
 
     def _candidate(self, contest: _Contest, position: int, slug: str, problem_id: str) -> Collected:
         if slug not in self.problems:

@@ -51,13 +51,25 @@ class RefusedError(Exception):
     """A problem the set does not take, such as an interactive one; the message says why."""
 
 
-def excluding(problem_id: str, read: Callable[[], Collected]) -> Collected:
-    """What ``read`` collects for the problem ``problem_id``, or the problem excluded with the
-    reason it gives by raising ``RefusedError``, ``SourceError`` or ``FormatError``."""
-    try:
-        return read()
-    except (RefusedError, SourceError, FormatError) as error:
-        return Exclusion(id=problem_id, reason=str(error))
+@dataclass(frozen=True)
+class Unread:
+    """The problem ``id``, which ``fetch`` reads from its site, fetched only when a stage reads
+    it, so that a stage that resumes fetches no problem it has already read."""
+
+    id: str
+    fetch: Callable[[], Collected]
+
+    def read(self) -> Collected:
+        """What ``fetch`` collects, or the problem excluded with the reason it gives by raising
+        ``RefusedError``, ``SourceError`` or ``FormatError``."""
+        try:
+            return self.fetch()
+        except (RefusedError, SourceError, FormatError) as error:
+            return Exclusion(id=self.id, reason=str(error))
+
+
+type Found = Collected | Unread
+"""What a source finds: a problem read already, or one to read."""
 
 
 @dataclass(frozen=True)

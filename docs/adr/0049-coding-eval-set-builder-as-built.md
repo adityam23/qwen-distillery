@@ -1,6 +1,6 @@
 # ADR-0049: The coding eval set builder as built, for official-test sources
 
-- **Status:** Accepted; how `filter` builds its sandbox plugin amended by [ADR-0051](0051-stage-plugin-secrets-from-the-node-environment.md); the kinds of source `collect` reads amended by [ADR-0052](0052-codeforces-source.md); how a git source is checked out amended by [ADR-0057](0057-leetcode-source-and-function-call-problems.md); what a source collects with amended by [ADR-0058](0058-coci-and-usaco-sources.md); when `filter` checkpoints amended by [ADR-0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)
+- **Status:** Accepted; how `filter` builds its sandbox plugin amended by [ADR-0051](0051-stage-plugin-secrets-from-the-node-environment.md); the kinds of source `collect` reads amended by [ADR-0052](0052-codeforces-source.md); how a git source is checked out amended by [ADR-0057](0057-leetcode-source-and-function-call-problems.md); what a source collects with amended by [ADR-0058](0058-coci-and-usaco-sources.md); when `filter` checkpoints amended by [ADR-0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md); when `collect` checkpoints amended by [ADR-0062](0062-collect-checkpoints-each-problem.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0042 (figures, difficulty, time limits, publishing) and ADR-0043 (the stages that exist, and where their kinds live).
 

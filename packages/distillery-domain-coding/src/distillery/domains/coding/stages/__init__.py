@@ -3,9 +3,9 @@ and ``publish`` (ADR-0043, ADR-0049, ADR-0054, ADR-0055), and what they share.
 
 ``collect`` reads the sources; each of the others reads the set of the one stage before it, which
 the planner checks. Each writes its own set in its output directory, in the layout of
-``distillery.domains.coding.layout``. ``generate``, ``agree`` and ``filter`` checkpoint the work
-they have done in a ``WorkLog``, with the tests ``agree`` has written, and do only the rest when
-they resume; ``collect`` and ``publish`` start over.
+``distillery.domains.coding.layout``. ``collect``, ``generate``, ``agree`` and ``filter``
+checkpoint the work they have done in a ``WorkLog``, with the tests ``collect`` and ``agree`` have
+written, and do only the rest when they resume; ``publish`` starts over.
 """
 
 import random

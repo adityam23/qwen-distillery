@@ -13,7 +13,7 @@ same ``Fetching``.
 """
 
 from abc import abstractmethod
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -27,6 +27,7 @@ from distillery.domains.coding.atcoder import AtCoderSource
 from distillery.domains.coding.coci import CociSource
 from distillery.domains.coding.codechef import CodeChefSource
 from distillery.domains.coding.codeforces import CodeforcesSource
+from distillery.domains.coding.contest_sites import Found, Unread
 from distillery.domains.coding.files import (
     FormatError,
     as_list,
@@ -162,18 +163,28 @@ def collect(
     client: httpx.Client,
     released_after: date,
     sleep: Callable[[float], None],
+    done: Container[str],
 ) -> Iterator[Collected]:
-    """Each problem of ``source``, read one at a time in ``directory``, which must be empty.
-    Problems of contests that started on or before ``released_after`` are excluded. When the
-    source cannot be fetched, the last record is an exclusion under the source's name that says
-    why."""
+    """Each problem of ``source`` whose id is not in ``done``, read one at a time in
+    ``directory``, which must be empty; a problem in ``done`` is not fetched. Problems of
+    contests that started on or before ``released_after`` are excluded. When the source cannot
+    be fetched, the last record is an exclusion under the source's name that says why."""
     fetching = Fetching(
         directory=directory, client=client, sleep=sleep, released_after=released_after
     )
     try:
-        yield from source.collect(fetching)
+        for found in source.collect(fetching):
+            if _found_id(found) not in done:
+                yield found.read() if isinstance(found, Unread) else found
     except (SourceError, FormatError) as error:
-        yield Exclusion(id=source.name, reason=f"source not fetched: {error}")
+        if source.name not in done:
+            yield Exclusion(id=source.name, reason=f"source not fetched: {error}")
+
+
+def _found_id(found: Found) -> str:
+    if isinstance(found, tuple):
+        return found[0].id
+    return found.id
 
 
 def _package_root(extracted: Path) -> Path:
