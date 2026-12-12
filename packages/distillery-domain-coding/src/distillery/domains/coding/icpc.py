@@ -172,19 +172,45 @@ def _validator_directories(
 
 def _validator_arguments(directory: Path, config: Mapping[str, Any]) -> list[str]:
     """The arguments every test's output is validated with. Arguments that differ between
-    test groups are refused."""
+    test groups are refused.
+
+    A package built with BAPCtools may give them only in ``generators/generators.yaml``, whose
+    ``test_group.yaml`` keys become the ``data/`` files when the tests are generated; the Delft
+    archives ship the tests without those files."""
+    data = directory / "data"
+    groups = [
+        (flags.parent, as_mapping(read_yaml(flags)))
+        for flags in sorted(data.rglob("*.yaml"))
+        if flags.name in _FLAG_FILES
+    ]
+    generators = directory / "generators" / "generators.yaml"
+    if not groups and generators.is_file():
+        groups = _generated_groups(as_mapping(read_yaml(generators)), data)
     arguments = str(config.get("validator_flags", "")).split()
-    for flags in sorted((directory / "data").rglob("*.yaml")):
-        if flags.name not in _FLAG_FILES:
-            continue
-        group = as_mapping(read_yaml(flags))
+    for group_directory, group in groups:
         given = group.get("output_validator_args", group.get("output_validator_flags"))
         if given is None:
             continue
-        if flags.parent != directory / "data":
+        if group_directory != data:
             raise FormatError("output validator arguments differ between test groups")
         arguments += given.split() if isinstance(given, str) else [str(arg) for arg in given]
     return arguments
+
+
+def _generated_groups(
+    generators: Mapping[str, Any], directory: Path
+) -> list[tuple[Path, Mapping[str, Any]]]:
+    """The ``test_group.yaml`` settings ``generators`` gives the group in ``directory`` and each
+    group in its ``data``, by the directory the group's tests are generated into."""
+    groups: list[tuple[Path, Mapping[str, Any]]] = []
+    if "test_group.yaml" in generators:
+        groups.append((directory, as_mapping(generators["test_group.yaml"])))
+    children = generators.get("data")
+    if isinstance(children, Mapping):
+        for name, child in as_mapping(children).items():
+            if isinstance(child, Mapping):
+                groups += _generated_groups(as_mapping(child), directory / str(name))
+    return groups
 
 
 def _default_judge(arguments: Sequence[str]) -> DefaultJudge:
