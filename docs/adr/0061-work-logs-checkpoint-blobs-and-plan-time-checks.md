@@ -1,6 +1,6 @@
 # ADR-0061: One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0062](0062-collect-checkpoints-each-problem.md))
 - **Date:** 2026-12-10
 - **Amends:** ADR-0012 (how a checkpoint is uploaded and kept), ADR-0037 (what a stage program checks when the run is planned), ADR-0044 (the `DomainPack` protocol), ADR-0049, ADR-0054 and ADR-0055 (when `filter`, `generate` and `agree` checkpoint).
 

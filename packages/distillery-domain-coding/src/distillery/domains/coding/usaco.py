@@ -30,9 +30,10 @@ from pydantic import Field
 
 from distillery.core.api import FrozenModel
 from distillery.domains.coding.contest_sites import (
+    Found,
     Page,
     RefusedError,
-    excluding,
+    Unread,
     is_interactive,
     published_tests,
     sample_tests,
@@ -96,7 +97,7 @@ class UsacoSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+    def collect(self, fetching: Fetching) -> Iterator[Found]:
         """Each problem of the contests that started after the release, and an exclusion for
         each contest that did not. Raises ``SourceError`` or ``FormatError`` when a results
         page cannot be read."""
@@ -110,7 +111,7 @@ class UsacoSource(FrozenModel):
             for problem in listed_problems(results):
                 directory = fetching.directory / problem.cpid
                 read = functools.partial(_candidate, site, contest, problem, directory)
-                yield excluding(problem.id, read)
+                yield Unread(problem.id, read)
 
 
 @dataclass(frozen=True)

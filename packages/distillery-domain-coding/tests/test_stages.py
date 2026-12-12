@@ -151,13 +151,14 @@ def _collect(
     robots: str | None = None,
     sleeps: list[float] | None = None,
     stopping: bool = False,
+    resume_from: Path | None = None,
 ) -> tuple[int, SetFiles, str]:
     stdout = io.StringIO()
     params: dict[str, JsonValue] = {
         "sources": list(sources),
         "released_after": RELEASED_AFTER.isoformat(),
     }
-    context = stage_context(tmp_path, params)
+    context = stage_context(tmp_path, params, resume_from=resume_from)
     channel = stage_channel(stdout, stopping=stopping)
     code = collect.run(
         context,
@@ -202,11 +203,32 @@ def test_collects_problems_of_contests_after_the_release(tmp_path: Path) -> None
     assert stage_messages(stdout)[-1] == Progress(step=5)
 
 
-def test_collect_starts_over_when_asked_to_stop(tmp_path: Path) -> None:
-    archives = {"fpc2026": contest_archive([Package(name="addition")])}
-    code, files, _ = _collect(tmp_path, [_source("fpc2026")], _archives(archives), stopping=True)
+def test_collect_resumes_without_fetching_the_problems_it_read(tmp_path: Path) -> None:
+    site = codeforces_site([CodeforcesProblem(), CodeforcesProblem(index="C")])
+    sources: list[JsonValue] = [{"kind": "codeforces"}]
+    code, _, stdout = _collect(
+        tmp_path / "first", sources, site, robots=CODEFORCES_ROBOTS, stopping=True
+    )
     assert code == EXIT_RESUMABLE
-    assert not files.root.exists()
+    saved = stage_messages(stdout)[-1]
+    assert isinstance(saved, CheckpointSaved)
+    assert saved.step == 1
+    sleeps: list[float] = []
+    code, files, _ = _collect(
+        tmp_path / "second",
+        sources,
+        site,
+        robots=CODEFORCES_ROBOTS,
+        sleeps=sleeps,
+        resume_from=saved.path,
+    )
+    assert code == 0
+    assert [candidate.id for candidate in files.read_problems(Candidate)] == [
+        "codeforces-2290-a",
+        "codeforces-2290-c",
+    ]
+    assert list(files.read_tests("codeforces-2290-a")) == [SAMPLE]
+    assert sleeps == [REQUEST_SECONDS] * 3
 
 
 def test_collects_codeforces_problems_requests_apart(tmp_path: Path) -> None:

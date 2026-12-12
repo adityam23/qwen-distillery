@@ -31,9 +31,10 @@ from urllib.parse import urljoin
 
 from distillery.core.api import FrozenModel
 from distillery.domains.coding.contest_sites import (
+    Found,
     Page,
     RefusedError,
-    excluding,
+    Unread,
     is_interactive,
     published_tests,
     stated_judge,
@@ -78,7 +79,7 @@ class CociSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+    def collect(self, fetching: Fetching) -> Iterator[Found]:
         """Each task of a contest held after the release. Raises ``SourceError`` or
         ``FormatError`` when the season pages cannot be read."""
         site = fetching.site(SITE)
@@ -151,7 +152,7 @@ def _season(html: str, url: str) -> list[_Contest]:
     return contests
 
 
-def _collect_contest(site: Site, contest: _Contest, directory: Path) -> Iterator[Collected]:
+def _collect_contest(site: Site, contest: _Contest, directory: Path) -> Iterator[Found]:
     if "Tasks" not in contest.links or "Test data" not in contest.links:
         yield Exclusion(id=contest.id, reason="publishes no tasks or no test data yet")
         return
@@ -163,7 +164,7 @@ def _collect_contest(site: Site, contest: _Contest, directory: Path) -> Iterator
     for position, task in enumerate(tasks):
         problem_id = f"{contest.id}-{_folded(task.name)}"
         read = functools.partial(_candidate, contest, position, task, directory, problem_id)
-        yield excluding(problem_id, read)
+        yield Unread(problem_id, read)
 
 
 def _fetch(site: Site, contest: _Contest, directory: Path) -> list[Task]:

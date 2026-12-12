@@ -24,10 +24,11 @@ from pydantic.alias_generators import to_camel
 from distillery.core.api import FrozenModel
 from distillery.domains.coding.contest_sites import (
     Bands,
+    Found,
     Page,
     RefusedError,
+    Unread,
     difficulty,
-    excluding,
     sample_tests,
     stated_judge,
 )
@@ -82,13 +83,13 @@ class CodeforcesSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+    def collect(self, fetching: Fetching) -> Iterator[Found]:
         """Each problem of the contests that started after the release. Raises
         ``SourceError`` or ``FormatError`` when the API cannot be read."""
         return _collect(fetching.site(SITE), fetching.released_after)
 
 
-def _collect(site: Site, released_after: date) -> Iterator[Collected]:
+def _collect(site: Site, released_after: date) -> Iterator[Found]:
     contests = {
         contest.id: contest
         for contest in _call(site, "contest.list", list[_Contest], gym="false")
@@ -184,9 +185,9 @@ def _call[T](site: Site, method: str, result: type[T], **params: str) -> T:
     return validated(reply.result, result, method)
 
 
-def _read(site: Site, problem: _Problem, contest: _Contest) -> Collected:
+def _read(site: Site, problem: _Problem, contest: _Contest) -> Unread:
     problem_id = f"{SOURCE}-{problem.contest_id}-{problem.index}".lower()
-    return excluding(problem_id, lambda: _candidate(site, problem, contest, problem_id))
+    return Unread(problem_id, lambda: _candidate(site, problem, contest, problem_id))
 
 
 def _candidate(site: Site, problem: _Problem, contest: _Contest, problem_id: str) -> Collected:

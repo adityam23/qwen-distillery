@@ -23,10 +23,11 @@ from pydantic import BaseModel, Field, field_validator
 from distillery.core.api import FrozenModel
 from distillery.domains.coding.codeforces import DIFFICULTIES
 from distillery.domains.coding.contest_sites import (
+    Found,
     Page,
     RefusedError,
+    Unread,
     difficulty,
-    excluding,
     is_interactive,
     sample_tests,
     stated_judge,
@@ -58,7 +59,7 @@ class CodeChefSource(FrozenModel):
         """The source's name, unique among a stage's sources."""
         return SOURCE
 
-    def collect(self, fetching: Fetching) -> Iterator[Collected]:
+    def collect(self, fetching: Fetching) -> Iterator[Found]:
         """Each problem first used by a contest that started after the release, and added
         after it. Raises ``SourceError`` or ``FormatError`` when the contests cannot be read."""
         site = fetching.site(SITE)
@@ -164,11 +165,9 @@ def _problems(site: Site, code: str) -> list[tuple[str, str]]:
     return found
 
 
-def _read(
-    site: Site, contest: _Listed, division: str, code: str, released_after: date
-) -> Collected:
+def _read(site: Site, contest: _Listed, division: str, code: str, released_after: date) -> Unread:
     problem_id = f"{SOURCE}-{contest.contest_code}-{code}".lower()
-    return excluding(
+    return Unread(
         problem_id,
         lambda: _candidate(site, contest, division, code, released_after, problem_id),
     )

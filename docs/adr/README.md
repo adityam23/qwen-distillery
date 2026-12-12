@@ -52,7 +52,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted |
 | [0047](0047-one-run-claim.md) | One run at a time, enforced by a run claim | Accepted |
 | [0048](0048-intermediate-eval-subset.md) | The intermediate-eval subset and what degradation compares | Accepted |
-| [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted (amended by [0051](0051-stage-plugin-secrets-from-the-node-environment.md), [0052](0052-codeforces-source.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0058](0058-coci-and-usaco-sources.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
+| [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted (amended by [0051](0051-stage-plugin-secrets-from-the-node-environment.md), [0052](0052-codeforces-source.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0058](0058-coci-and-usaco-sources.md), [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) and [0062](0062-collect-checkpoints-each-problem.md)) |
 | [0050](0050-checks-run-on-github-and-gate-merges.md) | The checks run on GitHub and gate every merge | Accepted |
 | [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |
 | [0052](0052-codeforces-source.md) | Codeforces as a source of the coding eval set | Accepted (amended by [0054](0054-generate-stage.md) and [0056](0056-atcoder-and-codechef-sources.md)) |
@@ -64,4 +64,5 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0058](0058-coci-and-usaco-sources.md) | COCI and USACO as sources with official tests | Accepted (amended by [0059](0059-teacher-checkers-for-official-tests.md)) |
 | [0059](0059-teacher-checkers-for-official-tests.md) | Teacher-written checkers for problems with official tests | Accepted |
 | [0060](0060-eval-stage-as-built.md) | The `eval` stage as built | Accepted |
-| [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted |
+| [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md)) |
+| [0062](0062-collect-checkpoints-each-problem.md) | `collect` checkpoints each problem it reads | Accepted |

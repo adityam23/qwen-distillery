@@ -368,7 +368,7 @@ def collect_from(
     """What ``source`` collects from ``pages`` after ``RELEASED_AFTER``, in ``directory``, with
     each pause it takes appended to ``sleeps``."""
     client = web_client(pages, robots)
-    return list(collect(source, directory, client, RELEASED_AFTER, sleeps.append))
+    return list(collect(source, directory, client, RELEASED_AFTER, sleeps.append, ()))
 
 
 def outcomes(collected: Sequence[Collected]) -> list[tuple[str, str]]:
