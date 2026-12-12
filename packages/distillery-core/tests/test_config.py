@@ -271,6 +271,11 @@ stages:
     assert first.params == {"steps": 3}
 
 
+def test_load_graph_keeps_yaml_dates_as_iso_strings(tmp_path: Path) -> None:
+    path = _write(tmp_path, "stages:\n  - {name: first, kind: noop, params: {after: 2026-02-27}}\n")
+    assert load_graph(path).stages[0].params == {"after": "2026-02-27"}
+
+
 NODE_SECRETS = InMemorySecrets(
     {"secret://S3_KEY": "s3-secret", "secret://TS": "ts-secret", "secret://TOKEN": "t"}
 )
