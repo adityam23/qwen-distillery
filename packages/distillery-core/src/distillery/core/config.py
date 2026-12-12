@@ -21,6 +21,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import to_json
 
 from distillery.core.api import FrozenModel
 from distillery.core.api.backend import Backend
@@ -277,7 +278,8 @@ def load_graph(path: Path) -> StageGraph:
 
 def _load[M: BaseModel](model: type[M], path: Path) -> M:
     """Read ``path`` as YAML and validate it as ``model``. The data goes through JSON, so strict
-    models accept the strings YAML gives for enums and the like."""
+    models accept the strings YAML gives for enums and the like, and the dates YAML reads become
+    ISO strings again."""
     try:
         data: Any = yaml.safe_load(path.read_text())
     except OSError as error:
@@ -285,7 +287,7 @@ def _load[M: BaseModel](model: type[M], path: Path) -> M:
     except yaml.YAMLError as error:
         raise ConfigError(f"{path} is not valid YAML:\n{error}") from None
     try:
-        return model.model_validate_json(json.dumps(data))
+        return model.model_validate_json(to_json(data))
     except ValidationError as error:
         raise ConfigError(f"{path} is invalid:\n{error}") from None
 
