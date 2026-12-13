@@ -67,3 +67,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md)) |
 | [0062](0062-collect-checkpoints-each-problem.md) | `collect` checkpoints each problem it reads | Accepted |
 | [0063](0063-generate-token-budget.md) | `generate` gives each completion room for a test kit | Accepted |
+| [0064](0064-free-inference-tiers-as-teachers.md) | Free inference tiers as extra teachers | Proposed |
