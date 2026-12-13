@@ -80,7 +80,8 @@ prints one valid input of the problem to standard output and nothing else. `<ind
 0 to {GENERATED_TESTS - 1}: indexes 0 to {_THIRD - 1} ask for small inputs, {_THIRD} to \
 {2 * _THIRD - 1} for medium ones, and {2 * _THIRD} to {GENERATED_TESTS - 1} for inputs as large \
 as the constraints allow, built to make slow or wrong solutions fail. Use only the standard \
-library, seed `random` with both arguments, and finish within 10 seconds.
+library, seed `random` with `random.seed(sys.argv[1] + " " + sys.argv[2])`, and finish within \
+10 seconds.
 2. `{INPUT_VALIDATOR_FILE}`: a Python 3 program that reads one input on standard input and exits \
 with status 0 if it meets every constraint and the exact format of the statement, and with \
 status 1 if not.

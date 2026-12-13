@@ -635,6 +635,12 @@ def test_excludes_problems_the_solutions_do_not_agree_on(tmp_path: Path) -> None
             references=(python(WRONG_SOLUTION),),
             generation=_solutions((Language.PYTHON, SOLUTION), (Language.PYTHON, WRONG_SOLUTION)),
         ),
+        _generated(
+            "codeforces-2290-e",
+            generation=sample_generation().model_copy(
+                update={"generator": "import sys\nsys.exit('broken')\n"}
+            ),
+        ),
     ]
     code, files, _ = _agree(tmp_path, _agree_input(tmp_path, candidates))
     assert code == 0
@@ -645,6 +651,8 @@ def test_excludes_problems_the_solutions_do_not_agree_on(tmp_path: Path) -> None
         "codeforces-2290-b": "fewer than 2 solutions pass the samples: "
         "teacher/1 python: test 1: wrong answer: token 1 is '-1', expected '3'",
         "codeforces-2290-c": "the solutions agree on 0 of 30 generated inputs, fewer than 20",
+        "codeforces-2290-e": "the solutions agree on 0 of 30 generated inputs, fewer than 20; "
+        "the generator fails on 30 of 30 inputs, the first with runtime error (exit 1): broken",
         "codeforces-2290-d": "fewer than 2 solutions pass the samples: "
         "source python: test 1: wrong answer: token 1 is '-1', expected '3'; "
         "teacher/1 python: test 1: wrong answer: token 1 is '-1', expected '3'",

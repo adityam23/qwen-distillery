@@ -19,8 +19,10 @@ For each problem whose tests are generated, one problem at a time:
 
 A problem is excluded when it has no generated kit, when fewer than
 ``MIN_SOLUTIONS`` solutions pass the samples, or when fewer than ``min_tests`` inputs become
-tests. A kept problem's tests are its samples and then its generated tests, and its references
-are its Python voters, which ``filter`` then calibrates its time limit with.
+tests, in which case the reason says how many runs of the generator and of the input validator
+failed, with the first failure. A kept problem's tests are its samples and then its generated
+tests, and its references are its Python voters, which ``filter`` then calibrates its time limit
+with.
 
 A problem with official tests that needs a checker gets as its judge the first checker
 ``generate`` had written, in order, that compiles and accepts every official answer as an
@@ -59,6 +61,7 @@ from distillery.domains.coding.judge import (
     Check,
     Judging,
     Limits,
+    Ran,
     Run,
     Submission,
 )
@@ -217,12 +220,15 @@ class _Agreeing:
         voters = self._voters(candidate, solutions, samples, limits)
         if isinstance(voters, str):
             return voters
-        inputs = self._inputs(candidate.id, generation)
+        inputs, lost = self._inputs(candidate.id, generation)
         generated = self._agreed(candidate, inputs, voters, limits)
         if len(generated) < self._params.min_tests:
-            return (
-                f"the solutions agree on {len(generated)} of {GENERATED_TESTS} generated "
-                f"inputs, fewer than {self._params.min_tests}"
+            return "; ".join(
+                (
+                    f"the solutions agree on {len(generated)} of {GENERATED_TESTS} generated "
+                    f"inputs, fewer than {self._params.min_tests}",
+                    *lost,
+                )
             )
         return [*samples, *generated], voters
 
@@ -259,8 +265,9 @@ class _Agreeing:
             )
         return [solutions[number] for number in sorted(passed)]
 
-    def _inputs(self, problem_id: str, generation: Generation) -> dict[int, str]:
-        """The inputs the generator prints that the input validator accepts, by index."""
+    def _inputs(self, problem_id: str, generation: Generation) -> tuple[dict[int, str], list[str]]:
+        """The inputs the generator prints that the input validator accepts, by index, and how
+        many runs of each failed, with the first failure."""
         kit = Limits(self._params.kit_seconds, VALIDATE_LIMITS.memory_bytes)
         generator = python(generation.generator)
         printed = self._judging.run(
@@ -288,11 +295,15 @@ class _Agreeing:
                 for index, text in inputs.items()
             ]
         )
-        return {
+        accepted = {
             index: inputs[index]
             for index in sorted(inputs)
             if validated[str(index)].failure is None
         }
+        return accepted, [
+            *_failures("the generator", printed),
+            *_failures("the input validator", validated),
+        ]
 
     def _agreed(
         self,
@@ -338,6 +349,18 @@ class _Agreeing:
             if verdict is not None:
                 tests.pop(int(key.split("#")[0]), None)
         return [tests[index] for index in sorted(tests)]
+
+
+def _failures(program: str, ran: Mapping[str, Ran]) -> list[str]:
+    """How many of ``program``'s runs failed, with the first failure, or nothing when none
+    did."""
+    failed = [result.failure for _, result in sorted(ran.items(), key=lambda item: int(item[0]))]
+    reasons = [failure for failure in failed if failure is not None]
+    if not reasons:
+        return []
+    return [
+        f"{program} fails on {len(reasons)} of {len(failed)} inputs, the first with {reasons[0]}"
+    ]
 
 
 def _author(solution: Program) -> str:
