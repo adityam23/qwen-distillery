@@ -96,8 +96,10 @@ class GenerateParams(FixedDurationParams, CheckpointedParams):
     """The teacher model that writes each problem's test kit."""
     solvers: tuple[str, ...] = Field(min_length=MIN_SOLUTIONS)
     """The teacher models that each write one solution in each language."""
-    max_tokens: int = Field(default=16384, ge=2)
-    reasoning_tokens: int = Field(default=8192, ge=1)
+    max_tokens: int = Field(default=65536, ge=2)
+    """The most tokens a completion may take, reasoning included: room for a test kit, whose
+    files are long, after reasoning that some teachers let run past ``reasoning_tokens``."""
+    reasoning_tokens: int = Field(default=32768, ge=1)
     temperature: float = Field(default=0.6, ge=0)
     budget_usd: Decimal = Field(gt=0)
     seed: int
