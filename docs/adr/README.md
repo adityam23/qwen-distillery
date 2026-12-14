@@ -57,7 +57,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |
 | [0052](0052-codeforces-source.md) | Codeforces as a source of the coding eval set | Accepted (amended by [0054](0054-generate-stage.md), [0056](0056-atcoder-and-codechef-sources.md) and [0065](0065-codeforces-routes.md)) |
 | [0053](0053-teacher-costs-in-the-ledger.md) | Stages report teacher costs, and the supervisor books them in the ledger | Accepted |
-| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0059](0059-teacher-checkers-for-official-tests.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
+| [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0059](0059-teacher-checkers-for-official-tests.md), [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) and [0063](0063-generate-token-budget.md)) |
 | [0055](0055-agree-stage.md) | Generated tests: the agree stage | Accepted (amended by [0057](0057-leetcode-source-and-function-call-problems.md), [0059](0059-teacher-checkers-for-official-tests.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0056](0056-atcoder-and-codechef-sources.md) | AtCoder and CodeChef as sources of the coding eval set | Accepted |
 | [0057](0057-leetcode-source-and-function-call-problems.md) | LeetCode as a source, and problems whose solution is a class | Accepted |
@@ -66,4 +66,6 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0060](0060-eval-stage-as-built.md) | The `eval` stage as built | Accepted |
 | [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md)) |
 | [0062](0062-collect-checkpoints-each-problem.md) | `collect` checkpoints each problem it reads | Accepted |
+| [0063](0063-generate-token-budget.md) | `generate` gives each completion room for a test kit | Accepted |
+| [0064](0064-free-inference-tiers-as-teachers.md) | Free inference tiers as extra teachers | Proposed |
 | [0065](0065-codeforces-routes.md) | `collect` reaches Codeforces through a relay, and reads Luogu's copy as a last resort | Accepted |
