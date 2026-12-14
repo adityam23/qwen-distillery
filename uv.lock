@@ -630,6 +630,7 @@ version = "0.0.0"
 source = { editable = "packages/distillery-domain-coding" }
 dependencies = [
     { name = "distillery-core" },
+    { name = "distillery-http" },
     { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "pdfminer-six" },
@@ -640,6 +641,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "distillery-core", editable = "packages/distillery-core" },
+    { name = "distillery-http", editable = "packages/distillery-http" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "pdfminer-six", specifier = ">=20260107" },

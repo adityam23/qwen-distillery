@@ -1,4 +1,4 @@
-"""Codeforces problems, whose tests are generated (ADR-0042, ADR-0052).
+"""Codeforces problems, whose tests are generated (ADR-0042, ADR-0052, ADR-0065).
 
 The API lists the finished contests, and the problem set with each problem's rating and tags.
 The problem set lists a problem that parallel divisions share once. Each problem of a contest
@@ -6,6 +6,12 @@ that started after the release is read from its page in the problem set, the pro
 Codeforces's ``robots.txt`` lets crawlers fetch: the statement, the time and memory limits, the
 samples and the float tolerance the output section states, if any. Requests are
 ``REQUEST_SECONDS`` apart, as the API asks (``distillery.domains.coding.web``).
+
+Codeforces refuses some data centres' addresses. The API and the pages are read from
+codeforces.com, then through the source's relay, if it names one, a reverse proxy to
+codeforces.com on the tailnet. A route that replies ``403 Forbidden`` is not asked again. A page
+no route answers is read from Luogu's copy (``distillery.domains.coding.luogu``), which the
+credit then names too.
 
 Interactive and special (``*special``) problems are excluded, as are those without a rating
 yet and those whose page cannot be read. Text a page hides (``text-hidden``), such as
@@ -16,12 +22,14 @@ models, so each problem's licence says it is for evaluation only.
 import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, date, datetime
+from http import HTTPStatus
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, JsonValue
-from pydantic.alias_generators import to_camel
+import httpx
+from pydantic import JsonValue
 
 from distillery.core.api import FrozenModel
+from distillery.domains.coding import luogu
 from distillery.domains.coding.contest_sites import (
     Bands,
     Found,
@@ -46,7 +54,14 @@ from distillery.domains.coding.document import (
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Collected, Test
 from distillery.domains.coding.statement import parse, render
-from distillery.domains.coding.web import Fetching, Site, SourceError, validated
+from distillery.domains.coding.web import (
+    CamelModel,
+    Fetching,
+    Site,
+    SourceError,
+    decoded,
+    validated,
+)
 
 SOURCE: Final = "codeforces"
 SITE: Final = "https://codeforces.com"
@@ -77,6 +92,9 @@ class CodeforcesSource(FrozenModel):
     """Every Codeforces contest, gym contests aside."""
 
     kind: Literal["codeforces"] = "codeforces"
+    relay: str | None = None
+    """The URL of a reverse proxy to codeforces.com to read through when codeforces.com does not
+    answer, such as one on the tailnet that runs where Codeforces answers."""
 
     @property
     def name(self) -> str:
@@ -86,21 +104,54 @@ class CodeforcesSource(FrozenModel):
     def collect(self, fetching: Fetching) -> Iterator[Found]:
         """Each problem of the contests that started after the release. Raises
         ``SourceError`` or ``FormatError`` when the API cannot be read."""
-        return _collect(fetching.site(SITE), fetching.released_after)
+        routes = [SITE] if self.relay is None else [SITE, self.relay.rstrip("/")]
+        return _collect(_Routes(fetching, routes), fetching.released_after)
 
 
-def _collect(site: Site, released_after: date) -> Iterator[Found]:
+class _Routes:
+    """The routes to Codeforces, in order, and Luogu; each site's ``robots.txt`` is read the
+    first time it is asked. A route that replied ``403 Forbidden`` is not asked again."""
+
+    def __init__(self, fetching: Fetching, codeforces: list[str]) -> None:
+        self._fetching = fetching
+        self._codeforces = codeforces
+        self._sites: dict[str, Site] = {}
+
+    def codeforces(self, path: str, params: Mapping[str, str] | None = None) -> httpx.Response:
+        """The reply of the first route to Codeforces that answers ``path``. Raises
+        ``SourceError`` with each route's failure when none does."""
+        failures: list[str] = []
+        for route in list(self._codeforces):
+            try:
+                return self._site(route).get(f"{route}{path}", params)
+            except SourceError as error:
+                if error.status == HTTPStatus.FORBIDDEN:
+                    self._codeforces.remove(route)
+                failures.append(str(error))
+        raise SourceError("; ".join(failures) or "every route to Codeforces refuses")
+
+    def luogu(self, url: str) -> httpx.Response:
+        """The reply of Luogu to ``url``. Raises ``SourceError`` when it fails."""
+        return self._site(luogu.SITE).get(url)
+
+    def _site(self, route: str) -> Site:
+        if route not in self._sites:
+            self._sites[route] = self._fetching.site(route)
+        return self._sites[route]
+
+
+def _collect(routes: _Routes, released_after: date) -> Iterator[Found]:
     contests = {
         contest.id: contest
-        for contest in _call(site, "contest.list", list[_Contest], gym="false")
+        for contest in _call(routes, "contest.list", list[_Contest], gym="false")
         if contest.phase == "FINISHED"
         and contest.start_time_seconds is not None
         and contest.started > released_after
     }
-    listed = _call(site, "problemset.problems", _ProblemSet)
+    listed = _call(routes, "problemset.problems", _ProblemSet)
     for problem in listed.problems:
         if problem.contest_id in contests:
-            yield _read(site, problem, contests[problem.contest_id])
+            yield _read(routes, problem, contests[problem.contest_id])
 
 
 def read_page(html: str, title: str) -> Page:
@@ -142,11 +193,7 @@ def read_page(html: str, title: str) -> Page:
     )
 
 
-class _ApiModel(BaseModel):
-    model_config = ConfigDict(frozen=True, alias_generator=to_camel)
-
-
-class _Contest(_ApiModel):
+class _Contest(CamelModel):
     id: int
     name: str
     phase: str
@@ -158,7 +205,7 @@ class _Contest(_ApiModel):
         return datetime.fromtimestamp(self.start_time_seconds, UTC).date()
 
 
-class _Problem(_ApiModel):
+class _Problem(CamelModel):
     contest_id: int
     index: str
     name: str
@@ -167,33 +214,42 @@ class _Problem(_ApiModel):
     tags: tuple[str, ...] = ()
 
 
-class _Reply(_ApiModel):
+class _Reply(CamelModel):
     status: str
     comment: str | None = None
     result: JsonValue = None
 
 
-class _ProblemSet(_ApiModel):
+class _ProblemSet(CamelModel):
     problems: tuple[_Problem, ...]
 
 
-def _call[T](site: Site, method: str, result: type[T], **params: str) -> T:
+def _call[T](routes: _Routes, method: str, result: type[T], **params: str) -> T:
     """The ``result`` of the Codeforces API ``method``. Raises ``SourceError`` when it fails."""
-    reply = site.read(f"{SITE}/api/{method}", _Reply, params)
+    reply = decoded(routes.codeforces(f"/api/{method}", params), _Reply)
     if reply.status != "OK":
         raise SourceError(f"{method} failed: {reply.comment}")
     return validated(reply.result, result, method)
 
 
-def _read(site: Site, problem: _Problem, contest: _Contest) -> Unread:
+def _read(routes: _Routes, problem: _Problem, contest: _Contest) -> Unread:
     problem_id = f"{SOURCE}-{problem.contest_id}-{problem.index}".lower()
-    return Unread(problem_id, lambda: _candidate(site, problem, contest, problem_id))
+    return Unread(problem_id, lambda: _candidate(routes, problem, contest, problem_id))
 
 
-def _candidate(site: Site, problem: _Problem, contest: _Contest, problem_id: str) -> Collected:
+def _candidate(routes: _Routes, problem: _Problem, contest: _Contest, problem_id: str) -> Collected:
     rating = _rating(problem)
-    url = f"{SITE}/problemset/problem/{problem.contest_id}/{problem.index}"
-    page = read_page(site.get(url).text, problem.name)
+    path = f"/problemset/problem/{problem.contest_id}/{problem.index}"
+    credit = f"{contest.name}, problem {problem.index}: {SITE}{path}"
+    try:
+        page = read_page(routes.codeforces(path).text, problem.name)
+    except SourceError as error:
+        copy = luogu.page_url(problem.contest_id, problem.index)
+        try:
+            page = luogu.read_page(routes.luogu(copy).text, problem.name)
+        except SourceError as fallback:
+            raise SourceError(f"{error}; {fallback}") from None
+        credit = f"{credit}, read from Luogu's copy: {copy}"
     return page.candidate(
         problem_id=problem_id,
         source=SOURCE,
@@ -202,7 +258,7 @@ def _candidate(site: Site, problem: _Problem, contest: _Contest, problem_id: str
         started=contest.started,
         difficulty=difficulty(rating, DIFFICULTIES),
         licence=LICENSE,
-        credit=f"{contest.name}, problem {problem.index}: {url}",
+        credit=credit,
     )
 
 

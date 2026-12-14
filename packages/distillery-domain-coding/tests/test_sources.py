@@ -3,6 +3,7 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
+import httpx
 import pytest
 
 from distillery.domains.coding.files import FormatError
@@ -82,6 +83,8 @@ def test_an_archive_without_a_start_time_raises(tmp_path: Path) -> None:
 def test_the_http_client_names_itself() -> None:
     with http_client() as client:
         assert client.headers["User-Agent"] == "qwen-distillery"
+        assert client.timeout == httpx.Timeout(30.0, read=300.0)
+        assert client.follow_redirects
 
 
 def test_fetches_packages_from_a_git_repository(tmp_path: Path) -> None:
