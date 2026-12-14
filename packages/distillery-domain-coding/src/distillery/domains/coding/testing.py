@@ -10,7 +10,7 @@ import io
 import json
 import tempfile
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -33,6 +33,7 @@ from distillery.domains.coding.generation import (
 from distillery.domains.coding.git import git
 from distillery.domains.coding.layout import SetFiles, Subsets
 from distillery.domains.coding.leetcode import LeetCodeSource, read_call
+from distillery.domains.coding.luogu import page_url as luogu_url
 from distillery.domains.coding.records import (
     Call,
     Candidate,
@@ -225,11 +226,16 @@ def contest_archive(
     return buffer.getvalue()
 
 
-def web_client(pages: Mapping[str, bytes], robots: str | None = None) -> httpx.Client:
+def web_client(
+    pages: Mapping[str, bytes], robots: str | None = None, refusing: Collection[str] = ()
+) -> httpx.Client:
     """A client that serves each page at its URL, query included, and ``robots`` or nothing at
-    ``/robots.txt``."""
+    ``/robots.txt``, except that the sites at the URLs ``refusing`` reply ``403 Forbidden`` to
+    every request."""
 
     def handle(request: httpx.Request) -> httpx.Response:
+        if any(str(request.url).startswith(site) for site in refusing):
+            return httpx.Response(403)
         if request.url.path == "/robots.txt":
             return httpx.Response(404) if robots is None else httpx.Response(200, text=robots)
         page = pages.get(str(request.url))
@@ -302,6 +308,8 @@ class CodeforcesProblem:
     finished: bool = True
     page: str | None = field(default_factory=codeforces_page)
     """``None`` serves no page."""
+    copy: str | None = None
+    """Luogu's copy of the page, or ``None`` to serve none."""
 
 
 def codeforces_site(problems: Sequence[CodeforcesProblem]) -> dict[str, bytes]:
@@ -334,7 +342,36 @@ def codeforces_site(problems: Sequence[CodeforcesProblem]) -> dict[str, bytes]:
         if problem.page is not None:
             url = f"{SITE}/problemset/problem/{problem.contest_id}/{problem.index}"
             site[url] = problem.page.encode()
+        if problem.copy is not None:
+            site[luogu_url(problem.contest_id, problem.index)] = problem.copy.encode()
     return site
+
+
+def luogu_page(*, description: str = "Add  $ a $  and  $ b $ .", english: bool = True) -> str:
+    """Luogu's copy of the problem of ``SAMPLE``, with math between ``$`` padded with spaces as
+    Luogu pads it, and with an English translation only when ``english``."""
+    content = {
+        "name": "Addition",
+        "background": None,
+        "description": description,
+        "formatI": "One line with  $ a $  and  $ b $ :\n\n$$$\n1 \\le a, b \\le 10^9\n$$$",
+        "formatO": "Print  $ a+b $ .",
+        "hint": None,
+        "locale": "en" if english else "zh-CN",
+    }
+    data = {
+        "problem": {
+            "pid": "CF2290A",
+            "content": content,
+            "samples": [[SAMPLE.input, SAMPLE.answer]],
+            "limits": {"time": [2000], "memory": [256000]},
+        },
+        "translations": {"en": content} if english else {},
+    }
+    return (
+        '<html><body><script id="lentille-context" type="application/json">'
+        f"{json.dumps({'data': data})}</script></body></html>"
+    )
 
 
 def _reply(result: Any) -> bytes:
@@ -364,10 +401,12 @@ def collect_from(
     sleeps: list[float],
     robots: str | None = None,
     directory: Path = Path(),
+    refusing: Collection[str] = (),
 ) -> list[Collected]:
     """What ``source`` collects from ``pages`` after ``RELEASED_AFTER``, in ``directory``, with
-    each pause it takes appended to ``sleeps``."""
-    client = web_client(pages, robots)
+    each pause it takes appended to ``sleeps``, from a client that the sites ``refusing``
+    refuse."""
+    client = web_client(pages, robots, refusing)
     return list(collect(source, directory, client, RELEASED_AFTER, sleeps.append, ()))
 
 

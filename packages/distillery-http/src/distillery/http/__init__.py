@@ -26,14 +26,23 @@ class Reply(BaseModel):
 
 
 def connect(
-    base_url: str, *, timeout_seconds: float, headers: Mapping[str, str] | None = None
+    base_url: str,
+    *,
+    timeout_seconds: float,
+    headers: Mapping[str, str] | None = None,
+    read_timeout_seconds: float | None = None,
+    follow_redirects: bool = False,
 ) -> httpx.Client:
-    """A client for the service at ``base_url``, through the mesh proxy on a mesh node."""
+    """A client for the service at ``base_url``, or for any site when it is empty, through the
+    mesh proxy on a mesh node. Reads wait ``read_timeout_seconds`` when it is set, and
+    ``timeout_seconds`` otherwise."""
+    read = timeout_seconds if read_timeout_seconds is None else read_timeout_seconds
     return httpx.Client(
         base_url=base_url,
         headers=headers,
         proxy=mesh_proxy(),
-        timeout=httpx.Timeout(timeout_seconds),
+        timeout=httpx.Timeout(timeout_seconds, read=read),
+        follow_redirects=follow_redirects,
     )
 
 

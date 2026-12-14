@@ -1,5 +1,6 @@
 """Fetching from the sites problems come from, politely: one request at a time, under a generic
-user agent, and only where the site's ``robots.txt`` allows it (ADR-0042, ADR-0049)."""
+user agent, and only where the site's ``robots.txt`` allows it (ADR-0042, ADR-0049). Requests go
+through the node's tailnet proxy, where there is one (ADR-0065)."""
 
 import json
 from collections.abc import Callable, Mapping
@@ -11,24 +12,36 @@ from urllib.parse import urljoin
 from urllib.robotparser import RobotFileParser
 
 import httpx
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic.alias_generators import to_camel
 
 from distillery.domains.coding.files import FormatError
+from distillery.http import connect
 
 USER_AGENT: Final = "qwen-distillery"
 REQUEST_SECONDS: Final = 2.0
 """The pause before each request a ``Site`` makes."""
-_TIMEOUT: Final = httpx.Timeout(30.0, read=300.0)
 
 
 class SourceError(RuntimeError):
-    """A source could not be fetched; the message says why. A source whose files do not hold
-    what they should raises ``FormatError``."""
+    """A source could not be fetched; the message says why, and ``status`` is the HTTP status
+    the site replied with, if it replied. A source whose files do not hold what they should
+    raises ``FormatError``."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def http_client() -> httpx.Client:
-    """The client sources are fetched with."""
-    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=_TIMEOUT, follow_redirects=True)
+    """The client sources are fetched with, through the node's tailnet proxy if it has one."""
+    return connect(
+        "",
+        timeout_seconds=30.0,
+        read_timeout_seconds=300.0,
+        headers={"User-Agent": USER_AGENT},
+        follow_redirects=True,
+    )
 
 
 class Robots:
@@ -68,6 +81,8 @@ class Site:
         try:
             response = self._client.get(url, params=params)
             response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise SourceError(f"cannot fetch {url}: {error}", error.response.status_code) from None
         except httpx.HTTPError as error:
             raise SourceError(f"cannot fetch {url}: {error}") from None
         return response
@@ -89,11 +104,24 @@ class Site:
     def read[T](self, url: str, shape: type[T], params: Mapping[str, str] | None = None) -> T:
         """The JSON at ``url`` as ``shape``. Raises ``SourceError`` when the fetch fails, and
         ``FormatError`` when the reply does not have that shape."""
-        try:
-            content = json.loads(self.get(url, params).content)
-        except ValueError:
-            raise FormatError(f"{url} does not reply JSON") from None
-        return validated(content, shape, url)
+        return decoded(self.get(url, params), shape)
+
+
+def decoded[T](response: httpx.Response, shape: type[T]) -> T:
+    """The JSON ``response`` holds, as ``shape``. Raises ``FormatError`` when it holds no JSON
+    or not that shape."""
+    url = str(response.request.url.copy_with(query=None))
+    try:
+        content = json.loads(response.content)
+    except ValueError:
+        raise FormatError(f"{url} does not reply JSON") from None
+    return validated(content, shape, url)
+
+
+class CamelModel(BaseModel):
+    """JSON a site replies, whose keys are the fields' names in camel case."""
+
+    model_config = ConfigDict(frozen=True, alias_generator=to_camel)
 
 
 def validated[T](value: object, shape: type[T], what: str) -> T:
