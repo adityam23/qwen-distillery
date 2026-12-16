@@ -24,6 +24,7 @@ from distillery.core.node import NodeEnvironment
 from distillery.core.notify import FilteredNotifier
 from distillery.core.run import ActiveRuns, Plan, RunRepository
 from distillery.core.run.layout import RunLayout
+from distillery.core.run.ledger import cost_usd
 from distillery.core.testing import (
     FIRST,
     ONE_GPU,
@@ -379,6 +380,19 @@ def test_a_silent_node_is_retried_then_fails_the_stage(tmp_path: Path, plan: Pla
     env.watcher.check_once()
     assert env.backend.nodes() == []
     assert env.run_events() == [EventType.RUN_STARTED, EventType.RUN_FAILED]
+
+
+def test_a_node_lost_after_its_deadline_is_billed_until_the_deadline(
+    tmp_path: Path, plan: Plan
+) -> None:
+    env = _Env(tmp_path, plan, nodes_run=False)
+    env.watcher.check_once()
+    lifetime = plan.placements[FIRST].estimated_duration + SETTINGS.lifetime_reserve
+    env.clock.advance(lifetime + timedelta(days=2))
+    env.watcher.check_once()
+
+    (booked,) = env.repo.ledger.read()
+    assert booked.amount_usd == cost_usd(gpu_offer().price_per_hour, lifetime)
 
 
 def test_a_live_lease_keeps_the_attempt(tmp_path: Path, plan: Plan) -> None:
