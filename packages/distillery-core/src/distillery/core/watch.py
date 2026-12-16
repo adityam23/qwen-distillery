@@ -8,7 +8,7 @@
   to ``pending`` and restarts from its last checkpoint, or fails after too many losses that
   were not preemptions;
 - an ended attempt whose node was not yet released has its node terminated and its compute cost
-  booked in the run's ledger;
+  booked in the run's ledger, up to the node's deadline at most;
 - a run with nothing left to start or watch is settled: its outcome is recorded, its marker
   removed and its tracked run ended. Whether nothing can move is checked again on the state the
   outcome is written to, so a run resumed meanwhile is never settled, and a marker removed
@@ -53,7 +53,7 @@ from distillery.core.run.active import ActiveRuns
 from distillery.core.run.artifacts import ArtifactCache, content_hashes
 from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry, cost_usd
 from distillery.core.run.orphans import terminate_orphans
-from distillery.core.run.plan import Plan, StageSpec
+from distillery.core.run.plan import Plan, StagePlacement, StageSpec
 from distillery.core.run.repository import RunRepository
 from distillery.core.run.stage_key import stage_key
 from distillery.core.run.state import (
@@ -152,7 +152,7 @@ class RunWatcher:
         plan = repo.plan()
         repo.state()
         self._recover_lost(repo)
-        self._release_nodes(repo)
+        self._release_nodes(repo, plan)
         for spec in plan.graph.stages:
             if _is_ready(spec, repo.known_state()):
                 self._start(repo, plan, spec)
@@ -219,11 +219,17 @@ class RunWatcher:
             ),
         )
 
-    def _release_nodes(self, repo: RunRepository) -> None:
+    def _node_deadline(self, placement: StagePlacement, started_at: datetime) -> datetime:
+        """When the backend ends the node of an attempt started at ``started_at``, even if no
+        watcher is left."""
+        return started_at + placement.estimated_duration + self._settings.lifetime_reserve
+
+    def _release_nodes(self, repo: RunRepository, plan: Plan) -> None:
         """Terminate the nodes of ended attempts and book what each cost in the ledger.
 
-        The cost is the node's price for the time from the attempt's start to its release, an
-        estimate until the backend's billing is read (ADR-0011). Each attempt is booked under
+        The cost is the node's price for the time from the attempt's start to its release, or
+        to the node's deadline if that came first, since the backend ended the node then. It is
+        an estimate until the backend's billing is read (ADR-0011). Each attempt is booked under
         its own name, so a pass that repeats a release after a crash books it once.
         """
         for name, stage in repo.known_state().stages.items():
@@ -233,6 +239,7 @@ class RunWatcher:
                     continue
                 self._backend.terminate(node.handle)
                 now = self._clock()
+                deadline = self._node_deadline(plan.placements[name], attempt.started_at)
                 repo.ledger.append(
                     f"{name}.{attempt.attempt_id}.compute",
                     LedgerEntry(
@@ -240,7 +247,9 @@ class RunWatcher:
                         stage=name,
                         attempt_id=attempt.attempt_id,
                         category=CostCategory.COMPUTE,
-                        amount_usd=cost_usd(node.price_per_hour, now - attempt.started_at),
+                        amount_usd=cost_usd(
+                            node.price_per_hour, min(now, deadline) - attempt.started_at
+                        ),
                         basis=CostBasis.ESTIMATED,
                         source="price x uptime",
                     ),
@@ -274,7 +283,7 @@ class RunWatcher:
             command=supervisor_command(tags),
             env=dict(node_environment.env),
             secret_env=dict(node_environment.secret_env),
-            deadline=now + placement.estimated_duration + self._settings.lifetime_reserve,
+            deadline=self._node_deadline(placement, now),
             tags=tags,
         )
         failure = self._provision(repo, spec.name, attempt_id, offers, launch)

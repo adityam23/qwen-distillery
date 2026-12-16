@@ -227,15 +227,20 @@ def contest_archive(
 
 
 def web_client(
-    pages: Mapping[str, bytes], robots: str | None = None, refusing: Collection[str] = ()
+    pages: Mapping[str, bytes],
+    robots: str | None = None,
+    refusing: Collection[str] = (),
+    silent: Collection[str] = (),
 ) -> httpx.Client:
     """A client that serves each page at its URL, query included, and ``robots`` or nothing at
     ``/robots.txt``, except that the sites at the URLs ``refusing`` reply ``403 Forbidden`` to
-    every request."""
+    every request and those at the URLs ``silent`` time out."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         if any(str(request.url).startswith(site) for site in refusing):
             return httpx.Response(403)
+        if any(str(request.url).startswith(site) for site in silent):
+            raise httpx.ReadTimeout("no reply", request=request)
         if request.url.path == "/robots.txt":
             return httpx.Response(404) if robots is None else httpx.Response(200, text=robots)
         page = pages.get(str(request.url))
@@ -402,11 +407,12 @@ def collect_from(
     robots: str | None = None,
     directory: Path = Path(),
     refusing: Collection[str] = (),
+    silent: Collection[str] = (),
 ) -> list[Collected]:
     """What ``source`` collects from ``pages`` after ``RELEASED_AFTER``, in ``directory``, with
     each pause it takes appended to ``sleeps``, from a client that the sites ``refusing``
-    refuse."""
-    client = web_client(pages, robots, refusing)
+    refuse and the sites ``silent`` never answer."""
+    client = web_client(pages, robots, refusing, silent)
     return list(collect(source, directory, client, RELEASED_AFTER, sleeps.append, ()))
 
 

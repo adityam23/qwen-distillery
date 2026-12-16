@@ -133,8 +133,11 @@ def _collect(
     robots: str = CODEFORCES_ROBOTS,
     relay: str | None = None,
     refusing: Collection[str] = (),
+    silent: Collection[str] = (),
 ) -> list[Collected]:
-    return collect_from(CodeforcesSource(relay=relay), site, sleeps, robots, refusing=refusing)
+    return collect_from(
+        CodeforcesSource(relay=relay), site, sleeps, robots, refusing=refusing, silent=silent
+    )
 
 
 def test_collects_problems_of_contests_finished_after_the_release() -> None:
@@ -226,6 +229,24 @@ def test_reads_through_the_relay_and_stops_asking_a_route_that_refuses() -> None
         candidate.credits == f"Codeforces Round 2290, problem A: {SITE}/problemset/problem/2290/A"
     )
     assert sleeps == [REQUEST_SECONDS] * 5
+
+
+def test_stops_asking_a_route_that_does_not_reply() -> None:
+    sleeps: list[float] = []
+    problems = [
+        CodeforcesProblem(copy=luogu_page()),
+        CodeforcesProblem(index="B", copy=luogu_page()),
+    ]
+    collected = _collect(
+        codeforces_site(problems),
+        sleeps,
+        relay=f"{RELAY}/",
+        refusing=[f"{SITE}/problemset/"],
+        silent=[f"{RELAY}/problemset/"],
+    )
+    easy = difficulty(800, DIFFICULTIES)
+    assert outcomes(collected) == [("codeforces-2290-a", easy), ("codeforces-2290-b", easy)]
+    assert sleeps == [REQUEST_SECONDS] * 6
 
 
 def test_reads_luogus_copy_of_a_page_no_route_answers() -> None:

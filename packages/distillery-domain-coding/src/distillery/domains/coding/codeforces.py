@@ -9,8 +9,9 @@ samples and the float tolerance the output section states, if any. Requests are
 
 Codeforces refuses some data centres' addresses. The API and the pages are read from
 codeforces.com, then through the source's relay, if it names one, a reverse proxy to
-codeforces.com on the tailnet. A route that replies ``403 Forbidden`` is not asked again. A page
-no route answers is read from Luogu's copy (``distillery.domains.coding.luogu``), which the
+codeforces.com on the tailnet. A route that replies ``403 Forbidden``, or does not reply at all, is
+not asked again, so a dead route costs one timeout rather than one per problem. A page no route
+answers is read from Luogu's copy (``distillery.domains.coding.luogu``), which the
 credit then names too.
 
 Interactive and special (``*special``) problems are excluded, as are those without a rating
@@ -110,7 +111,8 @@ class CodeforcesSource(FrozenModel):
 
 class _Routes:
     """The routes to Codeforces, in order, and Luogu; each site's ``robots.txt`` is read the
-    first time it is asked. A route that replied ``403 Forbidden`` is not asked again."""
+    first time it is asked. A route that replied ``403 Forbidden``, or did not reply, is not asked
+    again."""
 
     def __init__(self, fetching: Fetching, codeforces: list[str]) -> None:
         self._fetching = fetching
@@ -125,7 +127,7 @@ class _Routes:
             try:
                 return self._site(route).get(f"{route}{path}", params)
             except SourceError as error:
-                if error.status == HTTPStatus.FORBIDDEN:
+                if error.status in (HTTPStatus.FORBIDDEN, None):
                     self._codeforces.remove(route)
                 failures.append(str(error))
         raise SourceError("; ".join(failures) or "every route to Codeforces refuses")
