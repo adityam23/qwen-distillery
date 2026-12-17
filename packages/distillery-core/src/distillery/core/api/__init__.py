@@ -6,6 +6,7 @@ Interfaces and their data models are added here as they are implemented (ADR-000
 
 from distillery.core.api._model import FrozenModel
 from distillery.core.api.backend import (
+    NODE_STOP_GRACE,
     Backend,
     BackendCapabilities,
     BackendError,
@@ -50,10 +51,12 @@ from distillery.core.api.plugin import (
     build_plugin,
     load_plugin,
     node_plugin,
+    node_store,
 )
 from distillery.core.api.program import (
     EXIT_RESUMABLE,
     NO_INPUTS,
+    Carried,
     CheckpointedParams,
     CheckpointSaved,
     Command,
@@ -108,6 +111,7 @@ from distillery.core.api.store import (
     StoreError,
 )
 from distillery.core.api.teacher import (
+    CachedTeacher,
     GenerationRequest,
     GenerationResult,
     TeacherClient,
@@ -125,6 +129,7 @@ __all__ = [
     "HUB_REPOSITORY_PATTERN",
     "MESH_PROXY_ENV",
     "NAME_PATTERN",
+    "NODE_STOP_GRACE",
     "NO_INPUTS",
     "PASS_AT_1",
     "SECRET_NAME_PATTERN",
@@ -134,6 +139,8 @@ __all__ = [
     "Backend",
     "BackendCapabilities",
     "BackendError",
+    "CachedTeacher",
+    "Carried",
     "ChatMessage",
     "CheckpointSaved",
     "CheckpointedParams",
@@ -217,6 +224,7 @@ __all__ = [
     "mesh_proxy",
     "new_checkpoint",
     "node_plugin",
+    "node_store",
     "one_input",
     "parse_message",
     "pass_at_1",

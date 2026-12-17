@@ -3,9 +3,15 @@
 It claims its attempt, keeps the heartbeat lease fresh, downloads inputs and the latest
 checkpoint, runs the stage program as a child process, uploads checkpoints in the background as
 the child reports them, so no upload holds the child up, sends its metrics to the tracker if
-there is one (ADR-0018), books the teacher costs the child reports in the run's ledger, and
-commits the outputs. Store, backend and tracker calls are
-synchronous (ADR-0005) and run in threads so the heartbeat never waits on them.
+there is one (ADR-0018), books the teacher costs the child reports in the run's ledger and
+uploads what the node logs every heartbeat, and commits the outputs, with the input files the
+child carried (ADR-0066). It downloads no input file the stage's ``StageInputs.unread`` matches.
+Store, backend and tracker calls are synchronous (ADR-0005) and run in threads so the heartbeat
+never waits on them.
+
+``SIGTERM``, which the backend sends ahead of the node's deadline, asks the stage to checkpoint
+and exit; the attempt then ends ``preempted`` and the stage goes back to ``pending`` to continue
+from that checkpoint, or ends ``failed`` if it saved none (ADR-0066).
 
 Every write to ``state.json`` is a transition on behalf of this attempt. If another actor has
 moved the stage on (for example the watcher declared this node lost), the transition raises
@@ -21,11 +27,14 @@ import logging
 import os
 import re
 import shutil
+import signal
 import tempfile
+import threading
 from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -35,6 +44,7 @@ from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.execution import kill_session
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.program import (
+    Carried,
     CheckpointSaved,
     Command,
     CommandName,
@@ -48,8 +58,14 @@ from distillery.core.api.stage import ACTIVE_STATUSES, StageStatus
 from distillery.core.api.store import ArtifactStore
 from distillery.core.api.tracker import StageRunInfo, Tracker
 from distillery.core.config import ConfigError, store_from_env, tracker_from_env
+from distillery.core.logs import LOG_FORMAT, log_to_stderr
 from distillery.core.plugins import load_programs
-from distillery.core.run.artifacts import ArtifactCache, ArtifactManifest, InputMissingError
+from distillery.core.run.artifacts import (
+    ArtifactCache,
+    ArtifactManifest,
+    InputMissingError,
+    carried_files,
+)
 from distillery.core.run.checkpoints import Checkpoints
 from distillery.core.run.ledger import CostBasis, CostCategory, LedgerEntry
 from distillery.core.run.repository import RunRepository
@@ -74,7 +90,8 @@ class SupervisorSettings:
     attempt fails."""
     exit_grace: timedelta = timedelta(minutes=10)
     """How long a stage process asked to checkpoint and exit has to do so before it is
-    killed."""
+    killed. Shorter than ``NODE_STOP_GRACE``, so a stage asked to stop ahead of its node's
+    deadline has its checkpoint uploaded before the node is killed."""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -93,14 +110,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Where inputs, checkpoints and outputs are kept on the node.",
     )
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    log_to_stderr()
     tags = NodeTags(
         run_id=RunId(args.run), stage=StageName(args.stage), attempt_id=AttemptId(args.attempt)
     )
     try:
-        status = asyncio.run(
-            run_node(tags, args.workdir / tags.attempt_id, os.environ, programs=load_programs())
-        )
+        status = asyncio.run(_supervise_this_node(tags, args.workdir / tags.attempt_id))
     except ConfigError as error:
         _log.error("%s", error)
         return 1
@@ -109,6 +124,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     _log.info("%s/%s ended %s", tags.run_id, tags.stage, status)
     return 0
+
+
+async def _supervise_this_node(tags: NodeTags, workdir: Path) -> StageStatus:
+    """``run_node`` as the node's own process runs it: ``SIGTERM`` asks the stage to stop, and
+    what the process logs is uploaded with the stage's output."""
+    supervisor = node_supervisor(tags, workdir, os.environ, programs=load_programs())
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, supervisor.request_exit, StageStatus.PREEMPTED)
+    logging.getLogger().addHandler(supervisor.log_handler)
+    return await supervisor.run()
+
+
+def node_supervisor(
+    tags: NodeTags,
+    workdir: Path,
+    environ: Mapping[str, str],
+    *,
+    programs: StagePrograms,
+    settings: SupervisorSettings | None = None,
+    clock: Clock = system_clock,
+) -> "Supervisor":
+    """The supervisor of the attempt ``tags`` names, against the store and tracker the watcher
+    put in ``environ``. Raises ``ConfigError`` if ``environ`` names no usable store."""
+    return Supervisor(
+        store_from_env(environ),
+        tags,
+        workdir,
+        programs=programs,
+        settings=settings,
+        tracker=tracker_from_env(environ),
+        clock=clock,
+    )
 
 
 async def run_node(
@@ -126,14 +173,8 @@ async def run_node(
     Raises ``ConfigError`` if ``environ`` names no usable store, and ``StaleAttemptError`` if the
     attempt is not, or stops being, the stage's current one.
     """
-    supervisor = Supervisor(
-        store_from_env(environ),
-        tags,
-        workdir,
-        programs=programs,
-        settings=settings,
-        tracker=tracker_from_env(environ),
-        clock=clock,
+    supervisor = node_supervisor(
+        tags, workdir, environ, programs=programs, settings=settings, clock=clock
     )
     return await supervisor.run()
 
@@ -175,8 +216,19 @@ class Supervisor:
         self._on_disk: list[Path] = []
         """The checkpoint directories on disk, oldest first."""
         self._uploader: asyncio.Task[None] | None = None
-        self._teacher_costs = 0
-        """How many teacher costs the stage reported in this attempt, which names the next."""
+        self._unbooked: dict[str, Decimal] = {}
+        """What the stage reported its teacher completions cost since the last booking, by
+        source."""
+        self._carried: list[Path] = []
+        """The input files the current try of the stage process reported ``Carried``."""
+        self._bookings: list[tuple[str, LedgerEntry]] = []
+        """Ledger entries made from reported costs and not yet written, with their names."""
+        self._booked = 0
+        """How many teacher cost entries this attempt made, which names the next."""
+        self._log = _NodeLog()
+        self.log_handler: logging.Handler = _NodeLogHandler(self._log)
+        """Adds what a logger logs to what the node's log uploads, for the process that runs
+        this supervisor to attach."""
 
     async def run(self) -> StageStatus:
         """Run the attempt to its end and return the status it ended in.
@@ -195,14 +247,17 @@ class Supervisor:
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
             await self._kill_child()
+            await self._book_teacher_costs()
+            await self._upload_log()
             await self._tracking.close()
 
     def request_exit(self, reason: StageStatus) -> None:
         """Ask the stage to checkpoint and exit, ending the attempt as ``reason``. A stage
         process that has not exited ``exit_grace`` after the request is killed.
 
-        Used for a user stop, and later for budget and degradation exits and SIGTERM. Must be
-        called from the supervisor's event loop. Only the first request counts.
+        Used for a user stop and for ``SIGTERM`` (``preempted``), and later for budget and
+        degradation exits. Must be called from the supervisor's event loop. Only the first
+        request counts.
         """
         if self._exit_reason is not None:
             return
@@ -232,14 +287,14 @@ class Supervisor:
             manifests = await asyncio.to_thread(self._cache.inputs, spec, state)
         except InputMissingError as error:
             return await self._fail(f"cannot start {spec.name}: {error}")
-        inputs = await asyncio.to_thread(self._download_inputs, manifests)
+        program = self._programs[spec.kind]
+        inputs = await asyncio.to_thread(self._download_inputs, manifests, program.inputs.unread)
         resume_dir = self._workdir / "resume"
         if await asyncio.to_thread(self._checkpoints.download_latest, resume_dir) is not None:
             self._resume_from = resume_dir
             self._on_disk.append(resume_dir)
         await self._move(StageStatus.RUNNING, expected={StageStatus.BOOTSTRAPPING})
 
-        program = self._programs[spec.kind]
         crashes = 0
         stderr_tail = ""
         while self._exit_reason is None and not self._superseded:
@@ -252,19 +307,26 @@ class Supervisor:
             )
             await asyncio.to_thread(_empty_dir, context.output_dir)
             code, stderr_tail = await self._run_child(program, context)
-            if self._exit_reason is not None or self._superseded:
+            if self._superseded or (self._exit_reason is not None and code != 0):
                 break
             if code == 0:
-                await self._move(StageStatus.FINALIZING, expected={StageStatus.RUNNING})
-                await asyncio.to_thread(
-                    self._cache.commit,
-                    stage_key,
-                    context.output_dir,
-                    kind=spec.kind,
-                    inputs=manifests,
-                    run_id=self._tags.run_id,
-                    stage=spec.name,
+                await self._move(
+                    StageStatus.FINALIZING,
+                    expected={StageStatus.RUNNING, StageStatus.CHECKPOINTING},
                 )
+                try:
+                    await asyncio.to_thread(
+                        self._cache.commit,
+                        stage_key,
+                        context.output_dir,
+                        kind=spec.kind,
+                        inputs=manifests,
+                        run_id=self._tags.run_id,
+                        stage=spec.name,
+                        carried=carried_files(self._carried, inputs, manifests),
+                    )
+                except ValueError as error:
+                    return await self._fail(f"cannot commit the outputs of {spec.name}: {error}")
                 return await self._end(StageStatus.SUCCEEDED)
             crashes += 1
             _log.warning("stage process exited with %s (crash %s)", code, crashes)
@@ -281,13 +343,43 @@ class Supervisor:
                 f"{self._settings.exit_grace} of the request and was killed",
                 stderr_tail,
             )
+        if self._exit_reason is StageStatus.PREEMPTED:
+            return await self._hand_back(reason)
         return await self._end(self._exit_reason, reason=reason)
 
-    def _download_inputs(self, manifests: Mapping[StageName, ArtifactManifest]) -> dict[str, Path]:
+    async def _hand_back(self, reason: str) -> StageStatus:
+        """End the attempt of a node asked to stop as ``preempted`` and put the stage back to
+        ``pending``, to continue from the checkpoint the attempt saved; or, if it saved none,
+        end it ``failed``, since another attempt would only stop at the same point."""
+        stopped = "the node was asked to stop"
+        state = await asyncio.to_thread(self._repo.state)
+        checkpoint = state.stage(self._tags.stage).checkpoint
+        if checkpoint is None or checkpoint.attempt_id != self._tags.attempt_id:
+            return await self._fail(
+                f"{stopped} before the stage saved a checkpoint: give the stage a longer "
+                "estimated_duration, or have it checkpoint sooner"
+            )
+        tags, now = self._tags, self._clock()
+        await asyncio.to_thread(
+            self._repo.update,
+            lambda s: s.requeue(
+                tags.stage,
+                attempt_id=tags.attempt_id,
+                outcome=StageStatus.PREEMPTED,
+                now=now,
+                reason=f"{stopped}; {reason}" if reason else stopped,
+            ),
+        )
+        await self._tracking.end(StageStatus.PREEMPTED)
+        return StageStatus.PREEMPTED
+
+    def _download_inputs(
+        self, manifests: Mapping[StageName, ArtifactManifest], unread: Collection[str]
+    ) -> dict[str, Path]:
         inputs: dict[str, Path] = {}
         for need, manifest in manifests.items():
             inputs[need] = self._workdir / "inputs" / need
-            self._cache.download(manifest, inputs[need])
+            self._cache.download(manifest, inputs[need], unread)
         return inputs
 
     async def _run_child(self, program: StageProgram, context: StageContext) -> tuple[int, str]:
@@ -298,6 +390,7 @@ class Supervisor:
         context_file = self._workdir / "context.json"
         context_file.parent.mkdir(parents=True, exist_ok=True)
         context_file.write_text(context.model_dump_json())
+        self._carried = []
         process = await asyncio.create_subprocess_exec(
             *program.command(context_file),
             stdin=asyncio.subprocess.PIPE,
@@ -310,7 +403,7 @@ class Supervisor:
         stderr = _StderrTail()
         readers = [
             asyncio.create_task(self._read_reports(process.stdout)),
-            asyncio.create_task(stderr.relay(process.stderr)),
+            asyncio.create_task(stderr.relay(process.stderr, self._log)),
         ]
         self._process = process
         self._exit_sent = False
@@ -335,7 +428,11 @@ class Supervisor:
             _log.warning("ignoring malformed stage message %r", line)
             return
         if isinstance(message, TeacherCost):
-            await self._book(message)
+            self._unbooked[message.source] = (
+                self._unbooked.get(message.source, Decimal()) + message.amount_usd
+            )
+        elif isinstance(message, Carried):
+            self._carried.extend(message.paths)
         elif isinstance(message, CheckpointSaved):
             self._pending = message
             self._on_disk.append(message.path)
@@ -344,25 +441,50 @@ class Supervisor:
         else:
             self._tracking.log(message.metrics, step=message.step, time=self._clock())
 
-    async def _book(self, cost: TeacherCost) -> None:
-        """Book ``cost`` in the run's ledger as ``<stage>.<attempt>.teacher.<n>``. A failed write
-        is logged and the stage runs on: the money is spent either way, and the stage keeps to
-        its own budget from what it was told."""
-        self._teacher_costs += 1
-        name = f"{self._tags.stage}.{self._tags.attempt_id}.teacher.{self._teacher_costs:06d}"
-        entry = LedgerEntry(
-            time=self._clock(),
-            stage=self._tags.stage,
-            attempt_id=self._tags.attempt_id,
-            category=CostCategory.TEACHER,
-            amount_usd=cost.amount_usd,
-            basis=CostBasis.MEASURED,
-            source=cost.source,
-        )
+    async def _book_teacher_costs(self) -> None:
+        """Book what the stage reported its teacher completions cost since the last booking,
+        one ledger entry per source, each named ``<stage>.<attempt>.teacher.<n>``. An entry
+        whose write fails is written again under its name at the next booking, so it is never
+        booked twice; the stage runs on either way, keeping to its own budget from what it was
+        told."""
+        costs, self._unbooked = self._unbooked, {}
+        for source, amount in sorted(costs.items()):
+            self._booked += 1
+            name = f"{self._tags.stage}.{self._tags.attempt_id}.teacher.{self._booked:06d}"
+            entry = LedgerEntry(
+                time=self._clock(),
+                stage=self._tags.stage,
+                attempt_id=self._tags.attempt_id,
+                category=CostCategory.TEACHER,
+                amount_usd=amount,
+                basis=CostBasis.MEASURED,
+                source=source,
+            )
+            self._bookings.append((name, entry))
+        for name, entry in list(self._bookings):
+            try:
+                await asyncio.to_thread(self._repo.ledger.append, name, entry)
+            except Exception:
+                _log.warning("booking the teacher cost %s failed", name, exc_info=True)
+                continue
+            self._bookings.remove((name, entry))
+
+    async def _upload_log(self) -> None:
+        """Upload what the node logged since the last upload as the attempt's next log
+        segment. A failed upload is logged and its text uploaded with the next segment."""
+        text = self._log.take()
+        if not text:
+            return
+        number = self._log.segments + 1
         try:
-            await asyncio.to_thread(self._repo.ledger.append, name, entry)
+            await asyncio.to_thread(
+                self._repo.write_log, self._tags.stage, self._tags.attempt_id, number, text
+            )
         except Exception:
-            _log.exception("booking the teacher cost %s as %s failed", cost.amount_usd, name)
+            self._log.put_back(text)
+            _log.warning("uploading log segment %s failed", number, exc_info=True)
+            return
+        self._log.segments = number
 
     async def _upload_checkpoints(self) -> None:
         """Upload the newest reported checkpoint until none is pending. One reported while
@@ -434,6 +556,8 @@ class Supervisor:
                 await asyncio.to_thread(
                     self._repo.write_lease, self._tags.stage, self._tags.attempt_id
                 )
+                await self._book_teacher_costs()
+                await self._upload_log()
                 state = await asyncio.to_thread(self._repo.state)
                 if not await self._still_live(state):
                     return
@@ -499,10 +623,12 @@ class _StderrTail:
         self._lines: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
         self._partial = b""
 
-    async def relay(self, stream: asyncio.StreamReader) -> None:
-        """Copies ``stream`` to this process's stderr until it ends, keeping its tail."""
+    async def relay(self, stream: asyncio.StreamReader, log: "_NodeLog") -> None:
+        """Copies ``stream`` to this process's stderr and to ``log`` until it ends, keeping its
+        tail."""
         while chunk := await stream.read(65536):
             await asyncio.to_thread(os.write, 2, chunk)
+            log.write(chunk)
             self._feed(chunk)
 
     def _feed(self, chunk: bytes) -> None:
@@ -513,6 +639,42 @@ class _StderrTail:
     def text(self) -> str:
         last = _tail_line(self._partial)
         return "\n".join([*self._lines, last] if last else self._lines)
+
+
+class _NodeLog:
+    """What the node logged since the last upload: the supervisor's records and the stage
+    process's stderr, in the order they came. Written from any thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._chunks: list[bytes] = []
+        self.segments = 0
+        """How many segments were uploaded, which numbers the next."""
+
+    def write(self, chunk: bytes) -> None:
+        with self._lock:
+            self._chunks.append(chunk)
+
+    def take(self) -> bytes:
+        """Everything written since the last ``take``, which is then forgotten."""
+        with self._lock:
+            text, self._chunks = b"".join(self._chunks), []
+        return text
+
+    def put_back(self, text: bytes) -> None:
+        """Return ``text``, taken but not uploaded, ahead of what was written since."""
+        with self._lock:
+            self._chunks.insert(0, text)
+
+
+class _NodeLogHandler(logging.Handler):
+    def __init__(self, log: _NodeLog) -> None:
+        super().__init__()
+        self._log = log
+        self.setFormatter(logging.Formatter(LOG_FORMAT))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._log.write(f"{self.format(record)}\n".encode(errors="replace"))
 
 
 async def _exited(process: asyncio.subprocess.Process) -> int:

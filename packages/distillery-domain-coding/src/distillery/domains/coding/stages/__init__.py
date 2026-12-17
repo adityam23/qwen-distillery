@@ -5,11 +5,12 @@ and ``publish`` (ADR-0043, ADR-0049, ADR-0054, ADR-0055), and what they share.
 the planner checks. Each writes its own set in its output directory, in the layout of
 ``distillery.domains.coding.layout``. ``collect``, ``generate``, ``agree`` and ``filter``
 checkpoint the work they have done in a ``WorkLog``, with the tests ``collect`` and ``agree`` have
-written, and do only the rest when they resume; ``publish`` starts over.
+written, and do only the rest when they resume; ``publish`` starts over. A stage carries the tests
+it does not write from its input (``Carried``), so they stay where the stage that wrote them
+stored them (ADR-0066).
 """
 
 import random
-import shutil
 from collections.abc import Callable, Iterable, Sequence
 from itertools import chain, zip_longest
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import Final
 from distillery.core.api import (
     FixedDurationParams,
     ModuleProgram,
+    StageChannel,
     StageContext,
     StageInputs,
     fixed_duration_program,
@@ -76,15 +78,17 @@ def decide_generated(
 def write_set(
     given: SetFiles,
     output_dir: Path,
+    channel: StageChannel,
     problems: Sequence[ProblemBase],
     excluded: Iterable[Exclusion],
 ) -> None:
-    """Write ``problems``, in id order, with their tests from ``given`` unless the stage wrote
-    them already, and the problems ``given`` excluded together with ``excluded``."""
+    """Write ``problems``, in id order, carrying their tests from ``given`` unless the stage
+    wrote them already, and the problems ``given`` excluded together with ``excluded``."""
     output = SetFiles(output_dir)
     output.write_problems(problems)
-    output.tests_dir.mkdir(parents=True, exist_ok=True)
-    for problem in problems:
-        if not output.tests_file(problem.id).exists():
-            shutil.copyfile(given.tests_file(problem.id), output.tests_file(problem.id))
+    channel.carry(
+        given.tests_file(problem.id)
+        for problem in problems
+        if not output.tests_file(problem.id).exists()
+    )
     output.write_excluded(sorted([*given.read_excluded(), *excluded], key=lambda e: e.id))

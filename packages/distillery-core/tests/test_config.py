@@ -12,7 +12,14 @@ from distillery.core.api import (
     PluginGroup,
     StageKind,
 )
-from distillery.core.api.plugin import PluginSection, build_plugin, load_plugin, node_plugin
+from distillery.core.api.plugin import (
+    STORE_ENV,
+    PluginSection,
+    build_plugin,
+    load_plugin,
+    node_plugin,
+    node_store,
+)
 from distillery.core.api.secrets import EnvironmentSecrets, SecretNotFoundError
 from distillery.core.config import (
     ConfigError,
@@ -26,7 +33,6 @@ from distillery.core.config import (
 from distillery.core.node import (
     MESH_AUTH_KEY_ENV,
     MESH_PROXY,
-    STORE_ENV,
     TRACKER_ENV,
     NodeEnvironment,
 )
@@ -367,9 +373,14 @@ def test_node_env_needs_resolvable_references(tmp_path: Path, env: str, message:
         config.node_environment(NODE_SECRETS)
 
 
-def test_nodes_build_their_store_from_the_environment() -> None:
-    environ = {STORE_ENV: json.dumps({"kind": "memory", "token": "resolved"})}
-    assert isinstance(store_from_env(environ), InMemoryStore)
+def test_nodes_build_their_store_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    section = json.dumps({"kind": "memory", "token": "resolved"})
+    assert isinstance(store_from_env({STORE_ENV: section}), InMemoryStore)
+    monkeypatch.setenv(STORE_ENV, section)
+    assert isinstance(node_store(), InMemoryStore)
+    monkeypatch.delenv(STORE_ENV)
+    with pytest.raises(LookupError, match="DISTILLERY_STORE is not set"):
+        node_store()
 
 
 @pytest.mark.parametrize(

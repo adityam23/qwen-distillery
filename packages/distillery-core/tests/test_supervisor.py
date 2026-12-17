@@ -1,7 +1,10 @@
 import asyncio
 import gc
+import logging
 import os
+import signal
 import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
 from datetime import timedelta
@@ -21,9 +24,16 @@ from distillery.core.api import (
     StageStatus,
     TeacherCost,
 )
-from distillery.core.api.program import StageMessage, StagePrograms
+from distillery.core.api.plugin import STORE_ENV
+from distillery.core.api.program import (
+    NO_INPUTS,
+    Carried,
+    StageInputs,
+    StageMessage,
+    StagePrograms,
+)
 from distillery.core.config import store_from_env
-from distillery.core.node import STORE_ENV, supervisor_command
+from distillery.core.node import supervisor_command
 from distillery.core.planner import make_plan
 from distillery.core.plugins import load_programs
 from distillery.core.run import (
@@ -265,6 +275,7 @@ class _CrashingProgram:
 
     implementation_version = "1"
     params_model: type[BaseModel] = BaseModel
+    inputs: StageInputs = NO_INPUTS
 
     def __init__(
         self,
@@ -322,24 +333,82 @@ def test_crashes_are_retried_then_fail(
     assert stage.attempts[-1].ended.reason == stage.reason
 
 
-def test_teacher_costs_the_stage_reports_are_booked_in_the_ledger(
+def test_the_input_files_the_last_try_carried_are_committed_without_being_downloaded(
     store: InMemoryStore, repo: RunRepository, tmp_path: Path
 ) -> None:
     repo.create(_plan())
     repo.update(_provisioning(FIRST, "a1", "k1"))
-    cost = TeacherCost(amount_usd=Decimal("0.0123"), source="openai_compatible deepseek")
-    program = _CrashingProgram(crashes=1, reports=[cost])
+    asyncio.run(_supervisor(store, tmp_path).run())
+    repo.update(_provisioning(SECOND, "b1", "k2"))
+    given = tmp_path / "b1" / "inputs" / FIRST
+    program = _CrashingProgram(crashes=1, reports=[Carried(paths=(given / "output.json",))])
+    program.inputs = StageInputs(unread=("*.json",))
+    supervisor = _supervisor(store, tmp_path, SECOND, "b1", programs={StageKind.NOOP: program})
+    assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
+    assert not (given / "output.json").exists()
+    second = ArtifactCache(store).get(StageKey("k2"))
+    assert second is not None
+    assert [(f.path, f.stored_in) for f in second.files] == [
+        ("output.json", StageKey("k1")),
+        ("try-2", None),
+    ]
+
+
+def test_a_stage_that_carries_what_is_not_an_input_file_fails(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram(crashes=0, reports=[Carried(paths=(tmp_path / "nowhere",))])
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+    assert asyncio.run(supervisor.run()) is StageStatus.FAILED
+    assert repo.state().stage(FIRST).reason == (
+        f"cannot commit the outputs of first: carried {tmp_path / 'nowhere'}, which is not a "
+        "file of an input"
+    )
+
+
+def test_teacher_costs_the_stage_reports_are_booked_in_the_ledger_by_source(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    deepseek = TeacherCost(amount_usd=Decimal("0.0123"), source="openai_compatible deepseek")
+    inkling = TeacherCost(amount_usd=Decimal("0.5"), source="openai_compatible inkling")
+    program = _CrashingProgram(crashes=1, reports=[deepseek, inkling, deepseek])
     supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
     assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
     entries = repo.ledger.read()
-    assert [(e.category, e.basis, e.amount_usd, e.source) for e in entries] == 2 * [
-        (CostCategory.TEACHER, CostBasis.MEASURED, cost.amount_usd, cost.source)
+    assert {(e.category, e.basis, e.attempt_id) for e in entries} == {
+        (CostCategory.TEACHER, CostBasis.MEASURED, "a1")
+    }
+    booked: dict[str, Decimal] = {}
+    for entry in entries:
+        booked[entry.source] = booked.get(entry.source, Decimal()) + entry.amount_usd
+    assert booked == {deepseek.source: 4 * deepseek.amount_usd, inkling.source: Decimal(1)}
+    names = [info.key.rsplit("/", 1)[-1] for info in store.list(RunLayout(RUN).ledger)]
+    assert names == [f"first.a1.teacher.{n:06d}.json" for n in range(1, len(entries) + 1)]
+
+
+def test_what_the_node_logs_is_uploaded_in_segments(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram(crashes=1)
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+    logging.getLogger("distillery.core.supervisor").addHandler(supervisor.log_handler)
+    try:
+        assert asyncio.run(supervisor.run()) is StageStatus.SUCCEEDED
+    finally:
+        logging.getLogger("distillery.core.supervisor").removeHandler(supervisor.log_handler)
+    segments = list(store.list(f"{RunLayout(RUN).root}logs/first/a1/"))
+    assert [info.key.rsplit("/", 1)[-1] for info in segments] == [
+        f"{n:06d}.log" for n in range(1, len(segments) + 1)
     ]
-    assert [e.attempt_id for e in entries] == ["a1", "a1"]
-    assert [info.key.rsplit("/", 1)[-1] for info in store.list(RunLayout(RUN).ledger)] == [
-        "first.a1.teacher.000001.json",
-        "first.a1.teacher.000002.json",
-    ]
+    text = b"".join(store.get(info.key)[0].read() for info in segments).decode()
+    assert text.count(_LOG_LINES[-1]) == 2
+    assert "stage process exited with 3 (crash 1)" in text
 
 
 def test_processes_the_stage_started_end_with_it(
@@ -402,6 +471,69 @@ def test_stop_before_the_stage_starts_ends_without_running_it(
     supervisor = _supervisor(store, tmp_path, tracker=tracker)
     assert asyncio.run(supervisor.run()) is StageStatus.STOPPED_USER
     assert all(s < 3 for stage in tracker.stages for s, _ in stage.metrics)
+
+
+def test_a_node_asked_to_stop_hands_the_stage_back_to_continue_from_its_checkpoint(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan(steps=50, checkpoint_every=1000, step_seconds=0.02))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    tracker = RecordingTracker()
+    supervisor = _supervisor(store, tmp_path, tracker=tracker)
+
+    async def preempt_while_running() -> StageStatus:
+        task = asyncio.create_task(supervisor.run())
+        await _until_running(repo)
+        supervisor.request_exit(StageStatus.PREEMPTED)
+        return await task
+
+    assert asyncio.run(preempt_while_running()) is StageStatus.PREEMPTED
+    stage = repo.state().stage(FIRST)
+    assert stage.status is StageStatus.PENDING
+    assert stage.checkpoint is not None
+    assert stage.checkpoint.attempt_id == "a1"
+    ended = stage.attempts[-1].ended
+    assert ended is not None
+    assert (ended.outcome, ended.reason) == (StageStatus.PREEMPTED, "the node was asked to stop")
+    assert [s.ended for s in tracker.stages] == [StageStatus.PREEMPTED]
+
+
+def test_a_node_asked_to_stop_before_any_checkpoint_fails_the_stage(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram(hang_seconds=60)
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+
+    async def preempt_while_running() -> StageStatus:
+        task = asyncio.create_task(supervisor.run())
+        await _until_running(repo)
+        supervisor.request_exit(StageStatus.PREEMPTED)
+        return await task
+
+    assert asyncio.run(preempt_while_running()) is StageStatus.FAILED
+    stage = repo.state().stage(FIRST)
+    assert stage.status is StageStatus.FAILED
+    assert stage.reason.startswith("the node was asked to stop before the stage saved a checkpoint")
+
+
+def test_a_stage_that_finishes_while_asked_to_stop_commits_its_outputs(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram(crashes=0, hang_seconds=0.5)
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+
+    async def stop_while_running() -> StageStatus:
+        task = asyncio.create_task(supervisor.run())
+        await _until_running(repo)
+        supervisor.request_exit(StageStatus.PREEMPTED)
+        return await task
+
+    assert asyncio.run(stop_while_running()) is StageStatus.SUCCEEDED
+    assert ArtifactCache(store).get(StageKey("k1")) is not None
 
 
 @pytest.mark.parametrize(("stage", "key"), [(SECOND, "k2"), (FIRST, None)])
@@ -492,6 +624,25 @@ def test_the_node_command_supervises_its_attempt(
     assert _main(store, tmp_path, monkeypatch, tracker) == 0
     assert repo.state().stage(FIRST).status is StageStatus.SUCCEEDED
     assert [s.ended for s in tracker.stages] == [StageStatus.SUCCEEDED]
+
+
+def test_the_node_command_hands_the_stage_back_on_sigterm(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo.create(_plan(steps=200, checkpoint_every=1000, step_seconds=0.02))
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+
+    def terminate_once_running() -> None:
+        while repo.state().stage(FIRST).status is not StageStatus.RUNNING:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=terminate_once_running, daemon=True).start()
+    assert _main(store, tmp_path, monkeypatch) == 0
+    stage = repo.state().stage(FIRST)
+    assert stage.status is StageStatus.PENDING
+    assert stage.attempts[-1].outcome is StageStatus.PREEMPTED
 
 
 def test_the_node_command_gives_up_an_attempt_that_is_not_current(

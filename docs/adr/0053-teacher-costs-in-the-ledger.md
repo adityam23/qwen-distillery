@@ -12,6 +12,7 @@ ADR-0011 counts every teacher completion in the run's ledger, and ADR-0046 gives
 
 - A stage process reports what its teacher completions cost with a third stage message, `TeacherCost` (`amount_usd`, `source`), covering the completions it received since its last report. The stage chooses how often to report; a stage reports with each checkpoint and before it exits, so a crash loses at most the spend since its last checkpoint from the ledger.
 - The supervisor books each report as its own ledger entry, `<stage>.<attempt>.teacher.<n>`, with category `teacher` and basis `measured`. `n` counts the attempt's reports from 1, across restarts of the stage process, so each entry is written once as ADR-0011 requires.
+- Amended 2026-12-16 by ADR-0066: a stage reports each completion's cost before it records the completion as done, and the supervisor adds the reports up by `source` and books one entry per source at each heartbeat and when the attempt ends, so a node killed between checkpoints still books what it spent. An entry whose write fails is written again under its name at the next booking.
 - A ledger write that fails is logged and the stage runs on: the money is spent either way, and the stage keeps to its own budget from its own count.
 - `CostCategory` gains `teacher` and `CostBasis` gains `measured`, the vocabulary ADR-0011 already uses, now that something books them.
 

@@ -12,6 +12,7 @@ from pydantic import JsonValue, ValidationError
 
 from distillery.core.api import (
     EXIT_RESUMABLE,
+    Carried,
     CheckpointSaved,
     GenerationResult,
     ModuleProgram,
@@ -28,6 +29,7 @@ from distillery.core.testing import (
     EchoTeacher,
     SubprocessPool,
     check_stage_entry_point,
+    run_stage,
     stage_channel,
     stage_context,
     stage_messages,
@@ -302,7 +304,6 @@ def _generate(
     stopping: bool = False,
     **params: JsonValue,
 ) -> tuple[int, SetFiles, list[StageMessage]]:
-    stdout = io.StringIO()
     defaults: dict[str, JsonValue] = {
         "teacher": {"kind": "openai_compatible"},
         "kit_model": KIT_MODEL,
@@ -313,8 +314,10 @@ def _generate(
     context = stage_context(
         tmp_path, {**defaults, **params}, inputs={"collect": given}, resume_from=resume_from
     )
-    code = generate.run(context, stage_channel(stdout, stopping=stopping), teacher)
-    return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
+    code, messages = run_stage(
+        lambda context, channel: generate.run(context, channel, teacher), context, stopping=stopping
+    )
+    return code, SetFiles(context.output_dir), messages
 
 
 def _costs(messages: Sequence[StageMessage]) -> dict[str, Decimal]:
@@ -418,10 +421,10 @@ def test_generate_resumes_from_the_completions_it_received(tmp_path: Path) -> No
     given = _generate_input(tmp_path, candidates)
     code, _, messages = _generate(tmp_path / "first", given, teacher, stopping=True, concurrency=1)
     assert code == EXIT_RESUMABLE
-    assert messages[0] == Progress(step=1)
-    assert messages[1] == TeacherCost(
+    assert messages[0] == TeacherCost(
         amount_usd=REPLY_COST, source=f"openai_compatible {KIT_MODEL}"
     )
+    assert messages[1] == Progress(step=1)
     saved = messages[-1]
     assert isinstance(saved, CheckpointSaved)
     assert saved.step == 1
@@ -561,11 +564,14 @@ def _agree_input(tmp_path: Path, candidates: Sequence[Candidate]) -> Path:
 def _agree(
     tmp_path: Path, given: Path, resume_from: Path | None = None, *, stopping: bool = False
 ) -> tuple[int, SetFiles, list[StageMessage]]:
-    stdout = io.StringIO()
     params: dict[str, JsonValue] = {"sandbox": SANDBOX}
     context = stage_context(tmp_path, params, inputs={"generate": given}, resume_from=resume_from)
-    code = agree.run(context, stage_channel(stdout, stopping=stopping), SubprocessPool())
-    return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
+    code, messages = run_stage(
+        lambda context, channel: agree.run(context, channel, SubprocessPool()),
+        context,
+        stopping=stopping,
+    )
+    return code, SetFiles(context.output_dir), messages
 
 
 def _generated_tests(files: SetFiles, problem_id: str) -> list[Test]:
@@ -816,12 +822,15 @@ def _filter_input(tmp_path: Path) -> Path:
 def _filter(
     tmp_path: Path, given: Path, resume_from: Path | None = None, *, stopping: bool = False
 ) -> tuple[int, SetFiles, list[StageMessage]]:
-    stdout = io.StringIO()
     context = stage_context(
         tmp_path, {"sandbox": SANDBOX}, inputs={"collect": given}, resume_from=resume_from
     )
-    code = filter_stage.run(context, stage_channel(stdout, stopping=stopping), SubprocessPool())
-    return code, SetFiles(context.output_dir), stage_messages(stdout.getvalue())
+    code, messages = run_stage(
+        lambda context, channel: filter_stage.run(context, channel, SubprocessPool()),
+        context,
+        stopping=stopping,
+    )
+    return code, SetFiles(context.output_dir), messages
 
 
 def test_filters_candidates_by_running_their_references(tmp_path: Path) -> None:
@@ -847,7 +856,11 @@ def test_filter_resumes_from_the_references_it_judged(tmp_path: Path) -> None:
     assert saved.step == 1
     code, files, messages = _filter(tmp_path / "second", given, resume_from=saved.path)
     assert code == 0
-    assert messages == [Progress(step=step) for step in (2, 3, 4)]
+    tests = SetFiles(given)
+    assert messages == [
+        *(Progress(step=step) for step in (2, 3, 4)),
+        Carried(paths=(tests.tests_file("a-right"), tests.tests_file("d-legacy"))),
+    ]
     assert sorted(problem.id for problem in files.read_problems(Problem)) == [
         "a-right",
         "d-legacy",

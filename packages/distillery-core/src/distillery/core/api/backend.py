@@ -26,6 +26,12 @@ class BackendCapabilities(ApiModel):
     """Longest a node may run, or ``None`` for no limit."""
 
 
+NODE_STOP_GRACE: Final = timedelta(minutes=15)
+"""How long before its deadline a node is asked to stop: a backend that ends nodes at their
+deadline sends the node command ``SIGTERM`` this long before it and kills it at the deadline.
+The supervisor then has the stage checkpoint and exit, and puts the stage back to ``pending``
+to continue from that checkpoint (ADR-0066), so its exit grace must be shorter."""
+
 CUDA_VERSION_PATTERN: Final = r"^\d+\.\d+$"
 """A CUDA version as ``major.minor``, such as ``12.8``.
 
@@ -84,8 +90,9 @@ class NodeLaunch(ApiModel):
     secrets this way; the run identity of ADR-0019 replaces it."""
     deadline: datetime | None = None
     """When the node must be gone. The backend ends the node at this time even when no
-    watcher is left to terminate it, so a lost watcher cannot leave it billing. It is a fixed
-    time, not a duration, so a node that restarts cannot extend it."""
+    watcher is left to terminate it, so a lost watcher cannot leave it billing, and asks it to
+    stop ``NODE_STOP_GRACE`` before. It is a fixed time, not a duration, so a node that restarts
+    cannot extend it."""
     tags: NodeTags
 
     def environment(self) -> dict[str, str]:

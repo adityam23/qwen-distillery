@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from distillery.core.config import ConfigError, UserConfig
+from distillery.core.logs import log_to_stderr
 from distillery.core.plugins import load_programs
 from distillery.core.watch import RunWatcher, WatcherSettings
 from distillery.watcher.loop import watch
@@ -52,9 +53,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="distillery-watcher", description=__doc__)
     parser.add_argument("--config", type=Path, help="the user config (default: XDG config)")
     args = parser.parse_args(argv)
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    log_to_stderr()
     settings = WatcherSettings()
     try:
         watcher = build(UserConfig.load(args.config), settings)

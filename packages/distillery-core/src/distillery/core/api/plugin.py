@@ -1,17 +1,22 @@
 """What a plugin package exposes through its entry point (ADR-0005), and how a plugin is found
 by its name. Stage processes use ``build_plugin`` to build the plugins their params name, such
-as a sandbox pool or a teacher, since they may import nothing of the core but this API."""
+as a sandbox pool or a teacher, and ``node_store`` to reach the store their node works against,
+since they may import nothing of the core but this API."""
 
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from importlib.metadata import entry_points
-from typing import cast
+from typing import Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from distillery.core.api.secrets import EnvironmentSecrets, SecretProvider, resolve_secrets
+from distillery.core.api.store import ArtifactStore
+
+STORE_ENV: Final = "DISTILLERY_STORE"
+"""Holds the node's store section, as JSON with its ``secret://`` references resolved."""
 
 
 class PluginGroup(StrEnum):
@@ -93,3 +98,21 @@ def node_plugin[T](
     """The plugin ``section`` names, built with secrets from the node's environment
     (ADR-0051), as the ``protocol`` it implements in ``group``."""
     return cast(T, build_plugin(group, section, EnvironmentSecrets(os.environ)))
+
+
+def section_from_env(environ: Mapping[str, str], variable: str) -> PluginSection | None:
+    """The plugin section the watcher put in ``variable`` of a node's environment, its
+    references resolved, or ``None`` if it is not set. Raises ``ValidationError`` if it is not a
+    section."""
+    raw = environ.get(variable)
+    return None if raw is None else PluginSection.model_validate_json(raw)
+
+
+def node_store() -> ArtifactStore:
+    """The store the node works against, which the supervisor reaches through ``STORE_ENV`` and
+    a stage process inherits."""
+    section = section_from_env(os.environ, STORE_ENV)
+    if section is None:
+        raise LookupError(f"{STORE_ENV} is not set: nodes get it from the watcher")
+    store = load_plugin(PluginGroup.STORES, section.kind).build(section.settings)
+    return cast(ArtifactStore, store)

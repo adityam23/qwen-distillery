@@ -207,7 +207,7 @@ class RunState(ApiModel):
             waiting_since=current.waiting_since or now,
         )
 
-    def requeue_lost(
+    def requeue(
         self,
         stage: StageName,
         *,
@@ -216,8 +216,9 @@ class RunState(ApiModel):
         now: datetime,
         reason: str,
     ) -> "RunState":
-        """End the current attempt, whose node was lost, as ``outcome`` for ``reason`` and put
-        the stage back to ``pending``, so it starts again from its last checkpoint."""
+        """End the current attempt as ``outcome`` for ``reason`` and put the stage back to
+        ``pending``, so it starts again from its last checkpoint: the watcher does this when a
+        node is lost, the supervisor when its node is asked to stop."""
         self._current_attempt(stage, attempt_id, ACTIVE_STATUSES, "an active attempt")
         return self._end_attempt(
             stage,

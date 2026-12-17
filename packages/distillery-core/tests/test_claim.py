@@ -3,6 +3,7 @@ from collections.abc import Callable
 import pytest
 
 from distillery.core.api import RunId, RunOutcome
+from distillery.core.api.documents import put_document
 from distillery.core.run import (
     ActiveRuns,
     AnotherRunActiveError,
@@ -13,7 +14,6 @@ from distillery.core.run import (
 )
 from distillery.core.run import claim as claim_module
 from distillery.core.run.claim import CLAIM_TRIES, Claim
-from distillery.core.run.documents import put_document
 from distillery.core.run.layout import RUN_CLAIM
 from distillery.core.testing import InMemoryStore
 

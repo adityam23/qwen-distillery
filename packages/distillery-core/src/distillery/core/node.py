@@ -15,9 +15,7 @@ from pydantic import SecretStr
 
 from distillery.core.api.backend import NodeTags
 from distillery.core.api.mesh import MESH_PROXY_ENV
-
-STORE_ENV: Final = "DISTILLERY_STORE"
-"""Holds the node's store section, as JSON with its ``secret://`` references resolved."""
+from distillery.core.api.plugin import STORE_ENV
 
 TRACKER_ENV: Final = "DISTILLERY_TRACKER"
 """Holds the node's tracker section like ``STORE_ENV``; unset if there is no tracker."""

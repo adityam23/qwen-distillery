@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from distillery.core.api._model import ApiModel
 from distillery.core.api.clock import Clock, system_clock
+from distillery.core.api.documents import find_document, get_document, put_document
 from distillery.core.api.events import RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.store import (
@@ -36,7 +37,6 @@ from distillery.core.api.store import (
 from distillery.core.run import events
 from distillery.core.run.active import ActiveRuns
 from distillery.core.run.claim import RunClaim
-from distillery.core.run.documents import find_document, get_document, put_document
 from distillery.core.run.layout import RunLayout
 from distillery.core.run.ledger import LedgerEntry
 from distillery.core.run.log import AppendLog
@@ -220,6 +220,10 @@ class RunRepository:
         or make it look lost.
         """
         self._store.put(self._layout.lease(stage, attempt_id), BytesIO(b""))
+
+    def write_log(self, stage: StageName, attempt_id: AttemptId, number: int, text: bytes) -> None:
+        """Write segment ``number`` of what one attempt's node logged."""
+        self._store.put(self._layout.log(stage, attempt_id, number), BytesIO(text))
 
     def read_lease(self, stage: StageName, attempt_id: AttemptId) -> datetime | None:
         """When the attempt's lease was last renewed, by the store's clock, or ``None``.
