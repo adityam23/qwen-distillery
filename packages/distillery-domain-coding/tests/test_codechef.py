@@ -35,8 +35,17 @@ Print $A+B$.
 {NOTED_SAMPLE_MARKDOWN}"""
 
 
-def _collect(problems: list[CodeChefProblem], sleeps: list[float] | None = None) -> list[Collected]:
-    return collect_from(CodeChefSource(), codechef_site(problems), [] if sleeps is None else sleeps)
+def _collect(
+    problems: list[CodeChefProblem],
+    sleeps: list[float] | None = None,
+    refusing: tuple[str, ...] = (),
+) -> list[Collected]:
+    return collect_from(
+        CodeChefSource(),
+        codechef_site(problems),
+        [] if sleeps is None else sleeps,
+        refusing=refusing,
+    )
 
 
 def test_collects_a_problem_of_a_division() -> None:
@@ -91,8 +100,10 @@ def test_excludes_what_it_cannot_judge_or_has_seen() -> None:
         CodeChefProblem(code="BARE", components=False),
         CodeChefProblem(code="HIDDEN", served=False),
         CodeChefProblem(code="HARD", rating=2500, explained=False),
+        CodeChefProblem(code="LOCKED"),
     ]
-    assert outcomes(_collect(problems)) == [
+    locked = f"{codechef.API}/contests/START300D/problems/LOCKED"
+    assert outcomes(_collect(problems, refusing=(locked,))) == [
         ("codechef-start300-reused", f"added on {RELEASED_AFTER}, not after {RELEASED_AFTER}"),
         ("codechef-start300-ask", "interactive problem"),
         ("codechef-start300-asks", "interactive problem"),
@@ -103,6 +114,7 @@ def test_excludes_what_it_cannot_judge_or_has_seen() -> None:
             "cannot fetch https://www.codechef.com/api/contests/START300D/problems/HIDDEN",
         ),
         ("codechef-start300-hard", "hard"),
+        ("codechef-start300-locked", "not public: CodeChef refuses it to visitors"),
     ]
 
 

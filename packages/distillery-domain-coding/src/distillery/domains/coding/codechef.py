@@ -9,13 +9,16 @@ tolerance the output format states, if any. Requests are ``REQUEST_SECONDS`` apa
 
 Contests such as the weekly DSA challenges reuse old problems, so a problem CodeChef added on or
 before the release is excluded, whatever contest uses it. So are interactive problems, those
-without a difficulty rating yet, and those the API does not serve. The API does not state the
+without a difficulty rating yet, and those the API does not serve. The API refuses the problems of
+restricted contests, such as placement practice, with ``403``; they are excluded as not public.
+The API does not state the
 memory limit, which is CodeChef's usual one. CodeChef's ``robots.txt`` disallows its problem
 pages, so each problem's licence says it is for evaluation only.
 """
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
+from http import HTTPStatus
 from typing import Final, Literal, cast
 
 from pydantic import BaseModel, Field, field_validator
@@ -35,7 +38,7 @@ from distillery.domains.coding.contest_sites import (
 from distillery.domains.coding.files import FormatError
 from distillery.domains.coding.records import Collected
 from distillery.domains.coding.statement import parse, render
-from distillery.domains.coding.web import Fetching, Site
+from distillery.domains.coding.web import Fetching, Site, SourceError
 
 SOURCE: Final = "codechef"
 SITE: Final = "https://www.codechef.com"
@@ -176,7 +179,12 @@ def _read(site: Site, contest: _Listed, division: str, code: str, released_after
 def _candidate(
     site: Site, contest: _Listed, division: str, code: str, released_after: date, problem_id: str
 ) -> Collected:
-    problem = site.read(f"{API}/contests/{division}/problems/{code}", _Problem)
+    try:
+        problem = site.read(f"{API}/contests/{division}/problems/{code}", _Problem)
+    except SourceError as error:
+        if error.status == HTTPStatus.FORBIDDEN:
+            raise RefusedError("not public: CodeChef refuses it to visitors") from None
+        raise
     _check(problem, released_after)
     page = _page(problem)
     return page.candidate(
