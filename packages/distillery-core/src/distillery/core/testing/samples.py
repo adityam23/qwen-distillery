@@ -6,6 +6,7 @@ process's context builds it here, so a change to what a real backend offers is m
 """
 
 import io
+import shutil
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -19,9 +20,11 @@ from distillery.core.api.backend import NodeLaunch, NodeTags, Offer, ResourceReq
 from distillery.core.api.events import EventType, RunEvent
 from distillery.core.api.ids import AttemptId, RunId, StageKey, StageName
 from distillery.core.api.program import (
+    Carried,
     StageChannel,
     StageContext,
     StageMessage,
+    StageRun,
     parse_message,
 )
 from distillery.core.api.sandbox import ExecLimits, ExecRequest
@@ -143,6 +146,26 @@ def stage_channel(stdout: TextIO, *, stopping: bool = False, commands: str = "")
 def stage_messages(stdout: str) -> list[StageMessage]:
     """The reports a stage process wrote to ``stdout``, one per line."""
     return [parse_message(line) for line in stdout.splitlines()]
+
+
+def run_stage(
+    run: StageRun, context: StageContext, *, stopping: bool = False
+) -> tuple[int, list[StageMessage]]:
+    """Run a stage in this process with a ``stage_channel`` and return its exit code and
+    reports. Once it exits 0, the input files it carried are copied into its output directory,
+    where a stage that needs it finds them."""
+    stdout = io.StringIO()
+    code = run(context, stage_channel(stdout, stopping=stopping))
+    messages = stage_messages(stdout.getvalue())
+    if code == 0:
+        roots = list(context.inputs.values())
+        for message in messages:
+            for path in message.paths if isinstance(message, Carried) else ():
+                root = next(root for root in roots if path.is_relative_to(root))
+                target = context.output_dir / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+    return code, messages
 
 
 def stage_run_info(

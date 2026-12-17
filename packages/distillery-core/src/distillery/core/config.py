@@ -29,11 +29,13 @@ from distillery.core.api.events import DEFAULT_NOTIFIED, EVENT_NAMES, EventName
 from distillery.core.api.mesh import MESH_PROXY_ENV
 from distillery.core.api.notify import Notifier
 from distillery.core.api.plugin import (
+    STORE_ENV,
     Plugin,
     PluginGroup,
     PluginSection,
     UnknownPluginError,
     load_plugin,
+    section_from_env,
 )
 from distillery.core.api.secrets import (
     SECRET_SCHEME,
@@ -49,7 +51,6 @@ from distillery.core.node import (
     MESH_AUTH_KEY_ENV,
     MESH_PROXY,
     RESERVED_ENV,
-    STORE_ENV,
     TRACKER_ENV,
     NodeEnvironment,
 )
@@ -256,13 +257,12 @@ def _plugin_from_env(
     environ: Mapping[str, str], group: PluginGroup, variable: str
 ) -> object | None:
     """The plugin of the section ``_node_section`` put in ``variable``, if it is set."""
-    raw = environ.get(variable)
-    if raw is None:
-        return None
     try:
-        section = PluginSection.model_validate_json(raw)
+        section = section_from_env(environ, variable)
     except ValidationError as error:
         raise ConfigError(f"{variable} is invalid:\n{error}") from None
+    if section is None:
+        return None
     return _construct(_plugin(group, section.kind), section.kind, section.settings)
 
 

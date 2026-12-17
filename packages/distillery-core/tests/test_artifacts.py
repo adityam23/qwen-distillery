@@ -1,5 +1,5 @@
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from io import BytesIO
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -25,9 +25,9 @@ from distillery.core.run import (
     StageCheckpoint,
     StaleAttemptError,
 )
-from distillery.core.run.artifacts import InputMissingError
+from distillery.core.run.artifacts import ArtifactFile, InputMissingError, carried_files
 from distillery.core.run.checkpoints import CheckpointManifest
-from distillery.core.run.files import download_tree, upload_tree
+from distillery.core.run.files import download_file, upload_tree
 from distillery.core.run.layout import RunLayout
 from distillery.core.testing import FIRST, InMemoryStore, lose_attempt, start_attempt
 
@@ -46,6 +46,7 @@ def _commit(
     local: Path,
     key: StageKey = KEY,
     inputs: Mapping[StageName, ArtifactManifest] | None = None,
+    carried: Sequence[ArtifactFile] = (),
 ) -> ArtifactManifest:
     return cache.commit(
         key,
@@ -54,6 +55,7 @@ def _commit(
         inputs=inputs or {},
         run_id=RunId("r1"),
         stage=FIRST,
+        carried=carried,
     )
 
 
@@ -72,6 +74,47 @@ def test_commit_then_get_and_download(tmp_path: Path) -> None:
     assert cache.get(KEY) == manifest
     cache.download(manifest, tmp_path / "copy")
     assert (tmp_path / "copy" / "sub" / "b.txt").read_text() == "B"
+
+
+def test_carried_input_files_are_outputs_kept_where_the_first_stage_stored_them(
+    tmp_path: Path,
+) -> None:
+    store = InMemoryStore()
+    cache = ArtifactCache(store)
+    files = {"tests/a": "A", "tests/b": "B", "problems": "p"}
+    first = _commit(cache, _tree(tmp_path / "first", files), StageKey("first"))
+    copied = _commit(cache, _tree(tmp_path / "copied", files), StageKey("copied"))
+    manifest = first
+    for name in ("second", "third"):
+        given = tmp_path / f"{name}-in"
+        tests = [given / "tests" / "a", given / "tests" / "b"]
+        carried = carried_files(tests, {"in": given}, {StageName("in"): manifest})
+        manifest = _commit(
+            cache, _tree(tmp_path / name, {"problems": "p"}), StageKey(name), carried=carried
+        )
+    assert manifest.content_hash == copied.content_hash
+    assert {f.path: f.stored_in for f in manifest.files} == {
+        "problems": None,
+        "tests/a": StageKey("first"),
+        "tests/b": StageKey("first"),
+    }
+    assert not list(store.list("artifacts/third/files/tests/"))
+    cache.download(manifest, tmp_path / "all")
+    assert (tmp_path / "all" / "tests" / "b").read_text() == "B"
+    cache.download(manifest, tmp_path / "some", unread=("tests/*",))
+    assert [p.name for p in (tmp_path / "some").rglob("*")] == ["problems"]
+
+
+def test_only_input_files_can_be_carried_and_never_also_written(tmp_path: Path) -> None:
+    cache = ArtifactCache(InMemoryStore())
+    given = _commit(cache, _tree(tmp_path / "given", {"a": "x"}), StageKey("given"))
+    manifests = {StageName("in"): given}
+    for path in (tmp_path / "in" / "b", tmp_path / "elsewhere" / "a"):
+        with pytest.raises(ValueError, match="not a file of an input"):
+            carried_files([path], {"in": tmp_path / "in"}, manifests)
+    carried = carried_files([tmp_path / "in" / "a"], {"in": tmp_path / "in"}, manifests)
+    with pytest.raises(ValueError, match="both wrote and carried a"):
+        _commit(cache, _tree(tmp_path / "out", {"a": "y"}), carried=carried)
 
 
 def test_a_stages_inputs_are_the_committed_outputs_of_its_needs(tmp_path: Path, plan: Plan) -> None:
@@ -106,7 +149,7 @@ def test_download_refuses_paths_outside_target(tmp_path: Path) -> None:
     store = InMemoryStore()
     store.put("p/../../escape", BytesIO(b"x"))
     with pytest.raises(ValueError, match="outside"):
-        download_tree(store, "p/", tmp_path / "t")
+        download_file(store, "p/../../escape", tmp_path / "t", "../../escape")
 
 
 @pytest.fixture

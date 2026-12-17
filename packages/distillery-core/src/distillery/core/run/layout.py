@@ -5,8 +5,10 @@
 - ``runs/<run_id>/``: the run, see ``RunLayout``.
 - ``artifacts/<stage_key>/files/``: a stage's committed outputs.
 - ``cache/<stage_key>.json``: the manifest that commits those outputs.
+- ``teacher/completions/<sha256>.json``: a teacher completion kept for later runs, whose key
+  ``distillery.core.api.teacher`` builds, since stage processes keep them.
 
-Nothing else builds a store key, so the layout can only change here.
+Nothing else builds a store key, so the layout can only change here and there.
 """
 
 from dataclasses import dataclass
@@ -67,6 +69,10 @@ class RunLayout:
     def notified(self) -> str:
         """How many events the watcher has sent to the notifiers."""
         return f"{self.root}notified.json"
+
+    def log(self, stage: StageName, attempt_id: AttemptId, number: int) -> str:
+        """Segment ``number`` of what one attempt's node logged, counting from 1."""
+        return f"{self.root}logs/{stage}/{attempt_id}/{number:06d}.log"
 
     def lease(self, stage: StageName, attempt_id: AttemptId) -> str:
         """The heartbeat of one attempt."""

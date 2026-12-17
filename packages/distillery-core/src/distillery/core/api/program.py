@@ -6,7 +6,8 @@ ADR-0037).
 - The supervisor starts the stage with ``--context <file>``, a JSON ``StageContext``.
 - Commands go to the stage's stdin, one JSON ``Command`` per line.
 - The stage reports on stdout, one JSON ``StageMessage`` per line. Logs go to stderr.
-- Exit code 0: finished, outputs are in ``output_dir``. ``EXIT_RESUMABLE``: checkpointed and
+- Exit code 0: finished, outputs are in ``output_dir``, with the input files the stage reported
+  ``Carried``. ``EXIT_RESUMABLE``: checkpointed and
   exited on request. Anything else: a crash.
 - Once the stage reports a checkpoint directory, the directory belongs to the supervisor. The
   stage must not change or delete it: the supervisor uploads it while the stage runs on, and
@@ -17,12 +18,13 @@ import argparse
 import os
 import sys
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 from enum import StrEnum
 from importlib.metadata import version
+from itertools import batched
 from pathlib import Path
 from typing import Annotated, Final, Literal, Protocol, TextIO
 
@@ -87,8 +89,9 @@ class CheckpointSaved(ApiModel):
 
 
 class TeacherCost(ApiModel):
-    """What the teacher completions the stage received since its last report cost, as the
-    provider reported it; the supervisor books it in the run's ledger."""
+    """What teacher completions the stage received cost, as the provider reported it; report
+    each before it is checkpointed. The supervisor adds the reports up by ``source`` and books
+    them in the run's ledger at each heartbeat and when the stage ends."""
 
     type: Literal["teacher_cost"] = "teacher_cost"
     amount_usd: Decimal = Field(ge=0)
@@ -96,7 +99,25 @@ class TeacherCost(ApiModel):
     """Who reported the figure, for example the teacher plugin and its models."""
 
 
-StageMessage = Annotated[Progress | CheckpointSaved | TeacherCost, Field(discriminator="type")]
+class Carried(ApiModel):
+    """Files of the stage's inputs that are outputs of the stage too, at the path they have
+    under their input's directory, without being copied there (ADR-0066). The supervisor commits
+    them as outputs that stay where they are in the store, so they are never uploaded again, and
+    they may be files the stage never downloaded (``StageInputs.unread``). Only the reports of
+    the try that exits 0 count."""
+
+    type: Literal["carried"] = "carried"
+    paths: tuple[Path, ...] = Field(min_length=1)
+    """Paths under a directory of ``StageContext.inputs``."""
+
+
+CARRIED_PER_MESSAGE: Final = 100
+"""The most paths ``StageChannel.carry`` puts in one ``Carried``, which keeps each line of the
+protocol well within what the supervisor reads at once."""
+
+StageMessage = Annotated[
+    Progress | CheckpointSaved | TeacherCost | Carried, Field(discriminator="type")
+]
 
 _MESSAGE: TypeAdapter[StageMessage] = TypeAdapter(StageMessage)
 
@@ -114,6 +135,9 @@ class StageInputs:
     least: int = 0
     most: int | None = 0
     """``None`` for any number."""
+    unread: tuple[str, ...] = ()
+    """``fnmatch`` patterns of the paths of input files, under their input's directory, that the
+    stage never reads, so the supervisor does not download them."""
 
     def check(self, kinds: Sequence[StageKind]) -> None:
         """Raises ``ValueError`` unless a stage may need stages of ``kinds``."""
@@ -130,9 +154,10 @@ class StageInputs:
 NO_INPUTS: Final = StageInputs()
 
 
-def one_input(kind: StageKind) -> StageInputs:
-    """Exactly one stage of ``kind``."""
-    return StageInputs(frozenset({kind}), least=1, most=1)
+def one_input(kind: StageKind, *, unread: tuple[str, ...] = ()) -> StageInputs:
+    """Exactly one stage of ``kind``, of whose outputs the stage never reads those ``unread``
+    matches."""
+    return StageInputs(frozenset({kind}), least=1, most=1, unread=unread)
 
 
 class StageProgram(Protocol):
@@ -148,6 +173,12 @@ class StageProgram(Protocol):
     @property
     def params_model(self) -> type[BaseModel]:
         """Validates the stage's settings from the plan, and marks non-semantic ones."""
+        ...
+
+    @property
+    def inputs(self) -> StageInputs:
+        """Which stages a stage of the kind may need, and which of their files it never
+        reads."""
         ...
 
     def estimate_duration(self, params: BaseModel) -> timedelta:
@@ -284,6 +315,11 @@ class StageChannel:
 
     def report(self, message: StageMessage) -> None:
         print(message.model_dump_json(), file=self._stdout, flush=True)
+
+    def carry(self, paths: Iterable[Path]) -> None:
+        """Report ``paths`` ``Carried``, ``CARRIED_PER_MESSAGE`` at a time."""
+        for batch in batched(paths, CARRIED_PER_MESSAGE):
+            self.report(Carried(paths=batch))
 
     def stop_requested(self) -> bool:
         """Whether the supervisor has asked the stage to checkpoint and exit. Once it has, this

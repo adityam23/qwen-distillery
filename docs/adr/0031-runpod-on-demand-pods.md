@@ -46,6 +46,7 @@ Runpod also gives pod create no tags, has no machine-readable code for "no capac
 
 - Pod create takes no tags, so a pod's name carries them: `distillery.<run_id>.<stage>.<attempt_id>`. Ids and stage names never contain `.`, so the name parses back unambiguously. The orphan sweep (ADR-0027) lists pods by this name.
 - When a launch has a deadline, the pod's command is wrapped as `distillery-runpod-lifetime --until <deadline> -- <command>`. The guard runs the command and forwards termination signals to it. When the command exits, or is still running at the deadline and is stopped, the guard deletes its own pod with the pod-scoped `RUNPOD_API_KEY` that Runpod injects into every pod. It retries 10 times, 60 seconds apart, and after that leaves the pod to the watcher or `distillery gc`.
+- Amended 2026-12-16 by ADR-0066: the guard sends the command `SIGTERM` `NODE_STOP_GRACE` (15 minutes) before the deadline, so the supervisor can have its stage checkpoint and hand the stage back, and kills the command at the deadline, instead of stopping it at the deadline with 30 seconds of grace.
 - The deadline is an absolute time, so a container restart cannot extend it. A node runs one attempt only, so its pod is deleted when the command ends rather than left to restart.
 - The deadline is the stage's estimated duration from the plan plus `lifetime_reserve` (one hour by default), counted from the attempt's start. This replaces the supervisor-run self-destruct timer of ADR-0027.
 

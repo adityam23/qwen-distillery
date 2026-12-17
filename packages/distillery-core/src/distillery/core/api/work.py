@@ -10,7 +10,7 @@ records it holds.
 import errno
 import os
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Final
@@ -41,9 +41,7 @@ class WorkLog[D: Done]:
     ``interval`` as it is recorded.
 
     ``files``, when given, is a directory of files the work writes, each once and never changed
-    after; the checkpoints hold them as hard links, and a resumed stage gets them back there.
-    ``before_save`` runs before each checkpoint, for whatever the supervisor must hear before
-    the work is saved, such as what it cost."""
+    after; the checkpoints hold them as hard links, and a resumed stage gets them back there."""
 
     def __init__(
         self,
@@ -53,14 +51,12 @@ class WorkLog[D: Done]:
         interval: timedelta,
         *,
         files: Path | None = None,
-        before_save: Callable[[], None] = lambda: None,
         clock: Clock = system_clock,
     ) -> None:
         self._context = context
         self._channel = channel
         self._interval = interval
         self._files = files
-        self._before_save = before_save
         self._clock = clock
         self._done: dict[str, D] = {}
         self._segments: list[Path] = []
@@ -103,7 +99,6 @@ class WorkLog[D: Done]:
         then still holds it all."""
         if not self._unsaved:
             return
-        self._before_save()
         directory = new_checkpoint(self._context, len(self._done))
         segments = directory / SEGMENTS_DIR
         segments.mkdir()
