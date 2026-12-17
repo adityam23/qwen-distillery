@@ -33,7 +33,7 @@ The supervisor keeps what its process logs, and what the stage process writes to
 
 ### Teacher completions are kept for later runs
 
-- `CachedTeacher` (in `distillery.core.api`) wraps a teacher client and keeps every completion in the store as `teacher/completions/<sha256>.json`, keyed by the digest of the request without `max_tokens`, with the request it answered.
+- `CachedTeacher` (in `distillery.core.api`) wraps a teacher client and keeps every completion in the store as `teacher/completions/<sha256>.json`, keyed by the digest of the request without `max_tokens`, with the request it answered. A request's `sample` index, which teachers ignore, is part of the key, so a stage that asks the same request for several samples gets a kept completion for each.
 - A request is answered from a kept completion, at no cost, when its `max_tokens` could not have changed it: a whole completion that used no more tokens than the new `max_tokens`, or one cut short at a `max_tokens` at least as high as the new one. Any other request is asked of the teacher, and its completion replaces the one kept. A failed request keeps nothing.
 - `node_store()` builds the store a stage process's node was given, from `DISTILLERY_STORE`, which the supervisor's environment passes on. `generate` asks its teachers through `CachedTeacher` over it, so a rerun with a higher `max_tokens` pays only for the completions that were cut short.
 
@@ -42,7 +42,7 @@ The supervisor keeps what its process logs, and what the stage process writes to
 - A stage's `StageInputs` may name `unread` patterns (fnmatch, relative to an input's root). The supervisor does not download the input files they match.
 - A stage reports with `Carried` the input files it passes on unchanged as its own outputs, at most `CARRIED_PER_MESSAGE` paths a message so that no line outgrows the supervisor's reader. A carried file is committed as an entry of the stage's manifest whose `stored_in` names the stage key that holds its bytes, so it is neither downloaded nor uploaded again; downloads follow the manifest. Committed artifacts are never deleted, so the reference stays valid.
 - A stage that carries a path that is not a file of one of its inputs, or both writes and carries the same path, fails its attempt.
-- `generate` leaves the official tests of its `collect` input unread, and `generate`, `agree` and `filter` carry the tests they did not write instead of copying them.
+- `generate` leaves the official tests of its `collect` input unread, and `generate`, `agree` and `filter` carry the tests they did not write instead of copying them. `publish` downloads its input, because it uploads every file to the Hub, but carries all of it, so its output adds only the subsets, the card and the published commit.
 
 ## Consequences
 
@@ -50,4 +50,4 @@ The supervisor keeps what its process logs, and what the stage process writes to
 - `distillery status` shows teacher spend within a heartbeat of its arrival.
 - A node's log can be read from the store after its pod is gone.
 - Completions are kept for every run, whether it succeeds or not, so the store grows with every new prompt asked.
-- Known gaps: the completion key has no sample index, so a stage that asks the same request several times for several samples gets the first answer each time (no stage does this yet); `publish` still downloads the whole set, since it uploads it to the Hub.
+- No stage asks for more than one sample of a request yet, so every request has sample 0.

@@ -124,6 +124,17 @@ def test_a_completion_asked_again_replaces_the_one_kept() -> None:
     assert len(teacher.requests) == 2
 
 
+def test_each_sample_of_a_request_is_kept_apart() -> None:
+    teacher, cached, _ = _cached()
+    first = _ask(ECHO_MODEL, _TEN_WORDS)
+    second = first.model_copy(update={"sample": 1})
+    cached.generate(first)
+    cached.generate(second)
+    assert teacher.requests == [first, second]
+    assert cached.generate(second).cost == 0
+    assert len(teacher.requests) == 2
+
+
 def test_other_requests_and_failures_are_not_answered_from_the_store() -> None:
     teacher, cached, store = _cached()
     cached.generate(_ask(ECHO_MODEL, _TEN_WORDS))

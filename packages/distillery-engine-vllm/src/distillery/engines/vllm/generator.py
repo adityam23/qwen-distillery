@@ -20,7 +20,7 @@ from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 from transformers import AutoTokenizer
 
-from distillery.core.api import EvalProblem, require_release
+from distillery.core.api import EvalProblem, files_under, require_release
 from distillery.engines.vllm.params import EvalParams
 from distillery.engines.vllm.program import VLLM_VERSION
 from distillery.engines.vllm.runtime import Answered, Sample
@@ -143,7 +143,7 @@ def merge_adapter(base: Path, adapter: Path, destination: Path) -> Path:
             f"for example {missing[:3]}; it was trained on another model"
         )
     destination.mkdir(parents=True)
-    for path in sorted(p for p in base.rglob("*") if p.is_file()):
+    for path in files_under(base):
         target = destination / path.relative_to(base)
         target.parent.mkdir(parents=True, exist_ok=True)
         if changed := shards.get(path, set()) & set(targets):

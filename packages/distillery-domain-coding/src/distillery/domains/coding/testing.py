@@ -19,6 +19,7 @@ from typing import Any, Final, Literal
 import httpx
 import yaml
 
+from distillery.core.api import files_under
 from distillery.domains.coding.atcoder import LISTS as ATCODER_LISTS
 from distillery.domains.coding.atcoder import SITE as ATCODER_SITE
 from distillery.domains.coding.coci import SITE as COCI_SITE
@@ -1109,11 +1110,7 @@ def _package_files(package: Package) -> dict[str, bytes]:
 
     with tempfile.TemporaryDirectory() as scratch:
         root = package.write(Path(scratch, package.name))
-        return {
-            str(path.relative_to(root.parent)): path.read_bytes()
-            for path in root.rglob("*")
-            if path.is_file()
-        }
+        return {str(path.relative_to(root.parent)): path.read_bytes() for path in files_under(root)}
 
 
 def _zip(files: Mapping[str, bytes]) -> bytes:

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.files import files_under
 from distillery.core.api.store import ArtifactStore
 
 
@@ -22,7 +23,7 @@ def upload_tree(store: ArtifactStore, local: Path, prefix: str) -> tuple[FileEnt
     """Upload every file under ``local`` to ``prefix`` and return what was uploaded, by path.
     Each file is read once: its digest and size come from the bytes the store read."""
     entries: list[FileEntry] = []
-    for file in sorted(p for p in local.rglob("*") if p.is_file()):
+    for file in files_under(local):
         relative = file.relative_to(local).as_posix()
         with file.open("rb") as data:
             reader = _Hashing(data)
