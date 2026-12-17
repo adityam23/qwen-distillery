@@ -31,6 +31,9 @@ class GenerationRequest(ApiModel):
     reasoning_tokens: int = Field(ge=1)
     """The most of ``max_tokens`` the teacher may spend reasoning."""
     temperature: float = Field(ge=0)
+    sample: int = Field(default=0, ge=0)
+    """Which of several completions of the same request this is. Teachers ignore it; a cache
+    that keeps completions keeps each sample apart."""
 
     @model_validator(mode="after")
     def _leaves_room_to_answer(self) -> Self:

@@ -4,6 +4,7 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -23,6 +24,7 @@ from distillery.core.api import (
     TeacherCost,
     TeacherError,
     TeacherRejectedError,
+    files_under,
 )
 from distillery.core.testing import (
     REPLY_COST,
@@ -905,7 +907,7 @@ def _publish_input(tmp_path: Path) -> Path:
 
 
 def _publish(
-    tmp_path: Path, uploaded: list[tuple[Path, str]], *, stopping: bool = False
+    tmp_path: Path, uploaded: list[tuple[list[str], str]], *, stopping: bool = False
 ) -> tuple[int, Path]:
     params: dict[str, JsonValue] = {
         "repository": "owner/set",
@@ -915,23 +917,24 @@ def _publish(
     }
     context = stage_context(tmp_path, params, inputs={"filter": _publish_input(tmp_path)})
 
-    def upload(directory: Path, repository: str) -> str:
-        uploaded.append((directory, repository))
+    def upload(files: Mapping[str, Path], repository: str) -> str:
+        uploaded.append((sorted(files), repository))
         return "c" * 40
 
-    return publish.run(
-        context, stage_channel(io.StringIO(), stopping=stopping), upload
-    ), context.output_dir
+    code, _ = run_stage(partial(publish.run, upload=upload), context, stopping=stopping)
+    return code, context.output_dir
 
 
 def test_publishes_the_set_with_its_subsets_and_card(tmp_path: Path) -> None:
-    uploaded: list[tuple[Path, str]] = []
+    uploaded: list[tuple[list[str], str]] = []
     code, output = _publish(tmp_path, uploaded)
     assert code == 0
-    dataset = output / publish.DATASET_DIR
-    assert uploaded == [(dataset, "owner/set")]
-    assert SetFiles(dataset).read_subsets() == choose_subsets(_problems(), 7, 4, 2)
-    assert (dataset / publish.CARD_FILE).read_text().startswith("---\n")
+    written = SetFiles(output)
+    assert written.read_subsets() == choose_subsets(_problems(), 7, 4, 2)
+    assert list(written.read_problems(Problem)) == _problems()
+    assert (output / publish.CARD_FILE).read_text().startswith("---\n")
+    sent = [path.relative_to(output).as_posix() for path in files_under(output)]
+    assert uploaded == [([name for name in sent if name != publish.PUBLISHED_FILE], "owner/set")]
     published = json.loads((output / publish.PUBLISHED_FILE).read_text())
     assert Published.model_validate(published) == Published(
         repository="owner/set", revision="c" * 40
@@ -939,7 +942,7 @@ def test_publishes_the_set_with_its_subsets_and_card(tmp_path: Path) -> None:
 
 
 def test_publish_does_not_upload_when_asked_to_stop(tmp_path: Path) -> None:
-    uploaded: list[tuple[Path, str]] = []
+    uploaded: list[tuple[list[str], str]] = []
     code, output = _publish(tmp_path, uploaded, stopping=True)
     assert code == EXIT_RESUMABLE
     assert uploaded == []

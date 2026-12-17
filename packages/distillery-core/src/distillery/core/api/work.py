@@ -17,6 +17,7 @@ from typing import Final
 
 from distillery.core.api._model import FrozenModel
 from distillery.core.api.clock import Clock, system_clock
+from distillery.core.api.files import files_under
 from distillery.core.api.program import (
     CheckpointSaved,
     Progress,
@@ -116,11 +117,10 @@ class WorkLog[D: Done]:
 
 def _link_tree(source: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
-    for path in source.rglob("*"):
-        if path.is_file():
-            target = destination / path.relative_to(source)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _link(path, target)
+    for path in files_under(source):
+        target = destination / path.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _link(path, target)
 
 
 def _link(source: Path, target: Path) -> None:

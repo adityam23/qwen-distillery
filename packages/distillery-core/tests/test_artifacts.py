@@ -13,6 +13,7 @@ from distillery.core.api import (
     StageKey,
     StageKind,
     StageName,
+    files_under,
 )
 from distillery.core.run import (
     ArtifactCache,
@@ -182,7 +183,7 @@ def _held_by_latest(repo: RunRepository) -> list[str]:
 
 def _restored(checkpoints: Checkpoints, local: Path) -> dict[str, str]:
     checkpoints.download_latest(local)
-    return {p.relative_to(local).as_posix(): p.read_text() for p in local.rglob("*") if p.is_file()}
+    return {p.relative_to(local).as_posix(): p.read_text() for p in files_under(local)}
 
 
 def _blob_puts(store: InMemoryStore) -> list[str]:

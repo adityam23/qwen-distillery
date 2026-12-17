@@ -39,6 +39,7 @@ from distillery.core.api.events import (
     event_name,
 )
 from distillery.core.api.execution import execute, run_concurrently
+from distillery.core.api.files import files_under
 from distillery.core.api.hub import HUB_COMMIT_PATTERN, HUB_REPOSITORY_PATTERN, HubModelParams
 from distillery.core.api.ids import NAME_PATTERN, AttemptId, RunId, StageKey, StageName
 from distillery.core.api.mesh import MESH_PROXY_ENV, mesh_proxy
@@ -219,6 +220,7 @@ __all__ = [
     "build_plugin",
     "event_name",
     "execute",
+    "files_under",
     "fixed_duration_program",
     "load_plugin",
     "mesh_proxy",

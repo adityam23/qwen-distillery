@@ -19,6 +19,7 @@ import io
 from pathlib import Path
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.files import files_under
 from distillery.core.api.ids import AttemptId, StageName
 from distillery.core.run.files import FileEntry, download_file
 from distillery.core.run.layout import RunLayout
@@ -77,7 +78,7 @@ class Checkpoints:
         stored = {entry.sha256: entry.attempt_id for entry in held.files}
         uploaded: list[str] = []
         files: list[CheckpointFile] = []
-        for path in sorted(p for p in local.rglob("*") if p.is_file()):
+        for path in files_under(local):
             identity = _identity(path)
             digest = self._digest(path, identity)
             if digest not in stored:

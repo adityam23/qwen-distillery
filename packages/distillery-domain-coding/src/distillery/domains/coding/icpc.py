@@ -12,6 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Final
 
+from distillery.core.api import files_under
 from distillery.domains.coding.files import (
     FormatError,
     as_list,
@@ -144,7 +145,7 @@ def _judge(directory: Path, config: Mapping[str, Any], *, legacy: bool) -> Judge
         return _default_judge(arguments)
     if len(validators) > 1:
         raise FormatError("more than one output validator")
-    files = [path for path in validators[0].rglob("*") if path.is_file()]
+    files = files_under(validators[0])
     if not any(path.suffix in _CPP for path in files):
         raise FormatError("output validator is not C++")
     sources = {
