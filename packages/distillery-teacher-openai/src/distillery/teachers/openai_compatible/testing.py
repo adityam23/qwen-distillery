@@ -142,12 +142,11 @@ def _stream(*chunks: dict[str, Any], done: bool = False) -> bytes:
 
 
 def _request(body: dict[str, Any]) -> GenerationRequest:
-    reasoning = body["reasoning"]
     asked = {
         "model": body["model"],
         "messages": body["messages"],
         "max_tokens": body["max_tokens"],
-        "reasoning": reasoning.get("max_tokens", reasoning.get("effort")),
+        "reasoning": body["reasoning"]["effort"],
         "temperature": body["temperature"],
     }
     return GenerationRequest.model_validate_json(json.dumps(asked))

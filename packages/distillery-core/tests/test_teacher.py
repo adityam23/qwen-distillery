@@ -1,12 +1,9 @@
 from decimal import Decimal
 
 import pytest
-from pydantic import ValidationError
 
 from distillery.core.api import (
     CachedTeacher,
-    GenerationRequest,
-    ReasoningEffort,
     TeacherClient,
     TeacherRejectedError,
 )
@@ -41,16 +38,6 @@ class TestCachedTeacher(TeacherClientContract):
     @pytest.fixture
     def model(self) -> str:
         return ECHO_MODEL
-
-
-def test_a_request_with_an_effort_may_give_reasoning_any_share_of_max_tokens() -> None:
-    request = teacher_request(ECHO_MODEL, "hi", 2, ReasoningEffort.XHIGH)
-    assert GenerationRequest.model_validate_json(request.model_dump_json()) == request
-
-
-def test_a_request_must_leave_tokens_to_answer_after_a_reasoning_budget() -> None:
-    with pytest.raises(ValidationError, match="fewer tokens than max_tokens"):
-        teacher_request(ECHO_MODEL, "hi", 8)
 
 
 def test_answers_with_scripted_replies_and_keeps_the_requests() -> None:
@@ -95,19 +82,19 @@ def test_a_whole_completion_is_kept_for_any_max_tokens_it_fits_in(
         assert again == paid.model_copy(update={"cost": Decimal(0)})
 
 
-@pytest.mark.parametrize(("then", "asked"), [(12, 1), (10, 1), (13, 2)])
+@pytest.mark.parametrize(("then", "asked"), [(8, 1), (6, 1), (9, 2)])
 def test_a_completion_cut_short_is_kept_only_for_a_max_tokens_no_higher(
     then: int, asked: int
 ) -> None:
     teacher, cached, _ = _cached()
-    assert cached.generate(teacher_request(ECHO_MODEL, _TEN_WORDS, 12)).truncated
+    assert cached.generate(teacher_request(ECHO_MODEL, _TEN_WORDS, 8)).truncated
     cached.generate(teacher_request(ECHO_MODEL, _TEN_WORDS, then))
     assert len(teacher.requests) == asked
 
 
 def test_a_completion_asked_again_replaces_the_one_kept() -> None:
     teacher, cached, _ = _cached()
-    cached.generate(teacher_request(ECHO_MODEL, _TEN_WORDS, 12))
+    cached.generate(teacher_request(ECHO_MODEL, _TEN_WORDS, 8))
     whole = cached.generate(teacher_request(ECHO_MODEL, _TEN_WORDS, 64))
     assert not whole.truncated
     assert cached.generate(teacher_request(ECHO_MODEL, _TEN_WORDS, 20)) == whole.model_copy(

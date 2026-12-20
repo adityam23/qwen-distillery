@@ -4,10 +4,11 @@ ADR-0043, ADR-0054, ADR-0059).
 
 For each such problem, ``kit_model`` writes its test kit (``distillery.domains.coding.
 generation``), and once the kit is read, each of ``solvers`` writes one solution in each
-language. Problems are taken in turn from each source and difficulty in a seeded order, and
-only the first ``sample`` of them when it is set. Up to ``concurrency`` completions are asked
-for at once. A completion cut short at ``max_tokens`` counts as a failure, which names the
-provider and how many tokens it spent reasoning; its reasoning is never kept.
+language. ``models`` gives each of them its ``max_tokens`` and reasoning effort. Problems are
+taken in turn from each source and difficulty in a seeded order, and only the first ``sample``
+of them when it is set. Up to ``concurrency`` completions are asked for at once. A completion
+cut short at its ``max_tokens`` counts as a failure, which names the provider and how many
+tokens it spent reasoning; its reasoning is never kept.
 
 For each problem with official tests that needs a checker, ``kit_model`` and each of ``solvers``
 write one, before any test kit is asked for and whatever ``sample`` is. Such a problem is
@@ -32,9 +33,9 @@ from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from decimal import Decimal
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from distillery.core.api import (
     EXIT_RESUMABLE,
@@ -95,6 +96,16 @@ BUDGET_SPENT: Final = "the teacher budget was spent before its tests were genera
 OUTSIDE_SAMPLE: Final = "not in the sample of problems tests were generated for"
 
 
+class TeacherModel(FrozenModel):
+    """How a teacher model is asked for its completions (ADR-0067)."""
+
+    max_tokens: int = Field(ge=2)
+    """The most tokens a completion may take, reasoning included: room for a test kit, whose
+    files are long, after the model's reasoning, within what its providers allow."""
+    reasoning: ReasoningEffort
+    """How hard the model reasons, one of the efforts it accepts."""
+
+
 class GenerateParams(FixedDurationParams, CheckpointedParams):
     teacher: Annotated[PluginSection, NonSemantic]
     """The teacher plugin the completions are asked of, such as ``openai_compatible``."""
@@ -102,12 +113,8 @@ class GenerateParams(FixedDurationParams, CheckpointedParams):
     """The teacher model that writes each problem's test kit."""
     solvers: tuple[str, ...] = Field(min_length=MIN_SOLUTIONS)
     """The teacher models that each write one solution in each language."""
-    max_tokens: int = Field(default=65536, ge=2)
-    """The most tokens a completion may take, reasoning included: room for a test kit, whose
-    files are long, after the teacher's reasoning."""
-    reasoning: Annotated[int, Field(ge=1)] | ReasoningEffort = 32768
-    """The most tokens a teacher may spend reasoning, which only some models keep to, or how
-    hard it reasons (ADR-0067)."""
+    models: dict[str, TeacherModel]
+    """How each of ``kit_model`` and ``solvers`` is asked, and no other model."""
     temperature: float = Field(default=0.6, ge=0)
     budget_usd: Decimal = Field(gt=0)
     seed: int
@@ -116,6 +123,13 @@ class GenerateParams(FixedDurationParams, CheckpointedParams):
     """How many problems to generate tests for, at most; all of them when unset."""
     concurrency: Annotated[int, NonSemantic, Field(ge=1)] = 16
     """How many completions are asked for at once."""
+
+    @model_validator(mode="after")
+    def _names_every_model_once(self) -> Self:
+        named = {self.kit_model, *self.solvers}
+        if set(self.models) != named:
+            raise ValueError(f"models must give exactly the kit model and solvers: {sorted(named)}")
+        return self
 
 
 PROGRAM: Final = builder_program(
@@ -371,11 +385,12 @@ class _Asking:
                 prompt = checker_prompt(candidate)
             case language:
                 prompt = solution_prompt(candidate, language)
+        model = self._params.models[call.model]
         return GenerationRequest(
             model=call.model,
             messages=(ChatMessage(role=Role.USER, content=prompt),),
-            max_tokens=self._params.max_tokens,
-            reasoning=self._params.reasoning,
+            max_tokens=model.max_tokens,
+            reasoning=model.reasoning,
             temperature=self._params.temperature,
         )
 

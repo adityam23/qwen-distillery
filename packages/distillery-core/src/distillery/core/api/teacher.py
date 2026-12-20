@@ -8,9 +8,9 @@ Every implementation must pass the conformance suite in
 import hashlib
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Final, Protocol, Self
+from typing import Final, Protocol
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from distillery.core.api._model import ApiModel
 from distillery.core.api.documents import find_document, put_document
@@ -40,19 +40,12 @@ class GenerationRequest(ApiModel):
     messages: tuple[ChatMessage, ...] = Field(min_length=1)
     max_tokens: int = Field(ge=2)
     """The most tokens the teacher may write, reasoning and answer together."""
-    reasoning: Annotated[int, Field(ge=1)] | ReasoningEffort
-    """The most of ``max_tokens`` the teacher may spend reasoning, which only some models keep
-    to, or how hard it reasons, which reserves a share of ``max_tokens`` for reasoning."""
+    reasoning: ReasoningEffort
+    """How hard the teacher reasons. Its reasoning counts against ``max_tokens``."""
     temperature: float = Field(ge=0)
     sample: int = Field(default=0, ge=0)
     """Which of several completions of the same request this is. Teachers ignore it; a cache
     that keeps completions keeps each sample apart."""
-
-    @model_validator(mode="after")
-    def _leaves_room_to_answer(self) -> Self:
-        if isinstance(self.reasoning, int) and self.reasoning >= self.max_tokens:
-            raise ValueError("a reasoning budget must be fewer tokens than max_tokens")
-        return self
 
 
 class GenerationResult(ApiModel):

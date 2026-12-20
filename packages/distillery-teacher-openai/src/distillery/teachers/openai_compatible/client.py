@@ -308,14 +308,11 @@ def _events(lines: Iterable[str]) -> Iterator[str]:
 def request_body(request: GenerationRequest) -> dict[str, object]:
     """The chat completions body that streams ``request``, routed only to providers that
     support every parameter it sends."""
-    reasoning = request.reasoning
     return {
         "model": request.model,
         "messages": [message.model_dump(mode="json") for message in request.messages],
         "max_tokens": request.max_tokens,
-        "reasoning": (
-            {"max_tokens": reasoning} if isinstance(reasoning, int) else {"effort": reasoning.value}
-        ),
+        "reasoning": {"effort": request.reasoning.value},
         "temperature": request.temperature,
         "stream": True,
         "provider": {"require_parameters": True},

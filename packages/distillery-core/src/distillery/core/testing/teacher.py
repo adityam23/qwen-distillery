@@ -32,7 +32,7 @@ class EchoTeacher:
     """Answers a request whose model and last message ``replies`` holds with that reply: a text
     with some reasoning at ``REPLY_COST``, a result as it is, or an error raised. Answers any
     other request of ``ECHO_MODEL`` with the words of its last message, a word per token, cut
-    to the tokens left after a reasoning budget, and charges a millionth of a dollar per token.
+    to ``max_tokens``, and charges a millionth of a dollar per token.
     Keeps every request in ``requests``, in the order they came, from any thread."""
 
     def __init__(self, replies: Mapping[tuple[str, str], Reply] | None = None) -> None:
@@ -62,15 +62,14 @@ class EchoTeacher:
         return _echo(request)
 
 
-def teacher_request(
-    model: str, content: str, max_tokens: int = 64, reasoning: int | ReasoningEffort = 8
-) -> GenerationRequest:
-    """A request of ``model`` with ``content`` as its one user message, at temperature 0."""
+def teacher_request(model: str, content: str, max_tokens: int = 64) -> GenerationRequest:
+    """A request of ``model`` with ``content`` as its one user message, at low effort and
+    temperature 0."""
     return GenerationRequest(
         model=model,
         messages=(ChatMessage(role=Role.USER, content=content),),
         max_tokens=max_tokens,
-        reasoning=reasoning,
+        reasoning=ReasoningEffort.LOW,
         temperature=0,
     )
 
@@ -93,13 +92,12 @@ def _echo(request: GenerationRequest) -> GenerationResult:
     if request.model != ECHO_MODEL:
         raise TeacherError(f"{request.model} is not a model of the echo teacher")
     words = request.messages[-1].content.split()
-    room = request.max_tokens - (request.reasoning if isinstance(request.reasoning, int) else 0)
     prompt = sum(len(message.content.split()) for message in request.messages)
-    answer = words[:room]
+    answer = words[: request.max_tokens]
     return GenerationResult(
         text=" ".join(answer),
         reasoning="",
-        truncated=len(words) > room,
+        truncated=len(words) > request.max_tokens,
         input_tokens=prompt,
         output_tokens=len(answer),
         reasoning_tokens=0,

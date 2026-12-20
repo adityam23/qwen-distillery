@@ -36,7 +36,7 @@ REQUEST = GenerationRequest(
         ChatMessage(role=Role.USER, content="hello there"),
     ),
     max_tokens=64,
-    reasoning=16,
+    reasoning=ReasoningEffort.MEDIUM,
     temperature=0.6,
 )
 
@@ -60,15 +60,10 @@ def test_the_entry_point_builds_the_teacher() -> None:
     check_entry_point(PluginGroup.TEACHERS, "openai_compatible", PLUGIN, {"api_key": "sk-test"})
 
 
-@pytest.mark.parametrize(
-    ("reasoning", "asked"),
-    [(16, {"max_tokens": 16}), (ReasoningEffort.MEDIUM, {"effort": "medium"})],
-    ids=["budget", "effort"],
-)
-def test_a_request_streams_with_its_reasoning_from_providers_that_take_every_parameter(
-    openrouter: FakeOpenRouter, reasoning: int | ReasoningEffort, asked: dict[str, object]
+def test_a_request_streams_with_its_effort_from_providers_that_take_every_parameter(
+    openrouter: FakeOpenRouter,
 ) -> None:
-    openrouter.teacher().generate(REQUEST.model_copy(update={"reasoning": reasoning}))
+    openrouter.teacher().generate(REQUEST)
     assert openrouter.requests == [
         {
             "model": ECHO_MODEL,
@@ -77,7 +72,7 @@ def test_a_request_streams_with_its_reasoning_from_providers_that_take_every_par
                 {"role": "user", "content": "hello there"},
             ],
             "max_tokens": 64,
-            "reasoning": asked,
+            "reasoning": {"effort": "medium"},
             "temperature": 0.6,
             "stream": True,
             "provider": {"require_parameters": True},
