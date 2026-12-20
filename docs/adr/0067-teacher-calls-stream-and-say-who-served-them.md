@@ -8,6 +8,12 @@
 
 In the pilot retry of 2026-12-16, `deepseek/deepseek-v4-flash` and `thinkingmachines/inkling-2-mini` wrote the whole 131,072 tokens `max_tokens` allowed for five problems. A diagnostic call on 2026-12-19 had inkling answer one of those prompts in 26,895 tokens, 18,463 of them reasoning, on the provider OpenRouter chose; the same call to deepseek had not finished after an hour. Nothing recorded which provider served a completion or how much of it was reasoning, so the runs could not say why.
 
+Streamed diagnostic calls on 2026-12-20, with this ADR's request body, `max_tokens` 131,072 and a 32,768-token reasoning budget, kept every part on disk and showed:
+
+- With `provider.require_parameters`, inkling-2-mini was served by Inworld and answered both prompts it had been cut short on: AtCoder ABC461 C in 20,693 tokens (16,733 reasoning) and CodeChef START238 STSMDM in 53,412 (35,373 reasoning).
+- deepseek-v4-flash was served by Cohere, which caps a completion at 131,072 tokens, and did not keep to the budget: it reasoned 65,134 tokens on ABC461 C before answering, and all 131,072 on STSMDM without starting an answer, over 24 minutes. Its reasoning read as steady work on the problem, not repetition. Every deepseek completion cut short in the 2026-12-16 retry cost exactly 131,072 tokens at Cohere's price.
+- OpenRouter answered `404` for the generation of a stream cut off midway for 12 to 24 minutes after it ended.
+
 OpenRouter's documentation says:
 
 - A reasoning token budget (`reasoning.max_tokens`) is passed on only to models that keep to one, such as Gemini, Anthropic and some Qwen models. For others it becomes an effort, and an effort reserves a share of `max_tokens` for reasoning, about 80% at `high`, so a larger `max_tokens` lets reasoning run longer. Each model accepts some efforts: deepseek-v4-flash `xhigh`, `high` and `none`; inkling-2-mini `max`, `high`, `medium`, `low`, `minimal` and `none`.
