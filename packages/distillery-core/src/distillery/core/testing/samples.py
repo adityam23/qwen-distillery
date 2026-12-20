@@ -151,9 +151,11 @@ def stage_messages(stdout: str) -> list[StageMessage]:
 def run_stage(
     run: StageRun, context: StageContext, *, stopping: bool = False
 ) -> tuple[int, list[StageMessage]]:
-    """Run a stage in this process with a ``stage_channel`` and return its exit code and
-    reports. Once it exits 0, the input files it carried are copied into its output directory,
-    where a stage that needs it finds them."""
+    """Run a stage in this process with a ``stage_channel``, in an output directory created as
+    the supervisor creates it, and return its exit code and reports. Once it exits 0, the input
+    files it carried are copied into its output directory, where a stage that needs it finds
+    them."""
+    context.output_dir.mkdir(parents=True, exist_ok=True)
     stdout = io.StringIO()
     code = run(context, stage_channel(stdout, stopping=stopping))
     messages = stage_messages(stdout.getvalue())

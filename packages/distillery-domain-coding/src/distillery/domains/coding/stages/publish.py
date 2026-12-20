@@ -3,15 +3,15 @@ private dataset on the Hugging Face Hub (ADR-0042, ADR-0048, ADR-0049).
 
 The fixed subset takes problems in turn from each source and difficulty, in a seeded order, so
 it stays balanced however small it is; the intermediate subset is the fixed subset's first
-problems, so it is balanced the same way. The stage's output holds the set as uploaded, in
-``dataset/``, and the repository and commit it was uploaded to, in ``published.json``. The Hub
-token comes from ``HF_TOKEN`` in the environment.
+problems, so it is balanced the same way. The stage's output holds the set as uploaded: the
+files of its input, carried rather than copied (ADR-0066), with the subsets and the card it
+writes, and the repository and commit it was uploaded to, in ``published.json``. The Hub token
+comes from ``HF_TOKEN`` in the environment.
 """
 
-import shutil
 import sys
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Self
 
@@ -25,6 +25,7 @@ from distillery.core.api import (
     StageChannel,
     StageContext,
     StageKind,
+    files_under,
     one_input,
     stage_main,
 )
@@ -36,7 +37,6 @@ from distillery.domains.coding.stages import (
     input_set,
 )
 
-DATASET_DIR: Final = "dataset"
 PUBLISHED_FILE: Final = "published.json"
 CARD_FILE: Final = "README.md"
 
@@ -68,19 +68,23 @@ PROGRAM: Final = builder_program(
 )
 """What the ``publish`` entry point names."""
 
-type Upload = Callable[[Path, str], str]
-"""Uploads the directory to the private dataset repository; returns the commit."""
+type Upload = Callable[[Mapping[str, Path], str], str]
+"""Uploads the files, each to the path it is keyed by, to the private dataset repository, in
+one commit; returns the commit."""
 
 
-def upload_to_hub(directory: Path, repository: str) -> str:
-    from huggingface_hub import HfApi
+def upload_to_hub(files: Mapping[str, Path], repository: str) -> str:
+    from huggingface_hub import CommitOperationAdd, HfApi
 
     hub = HfApi()
     hub.create_repo(repository, repo_type="dataset", private=True, exist_ok=True)
-    commit = hub.upload_folder(
+    commit = hub.create_commit(
         repo_id=repository,
         repo_type="dataset",
-        folder_path=directory,
+        operations=[
+            CommitOperationAdd(path_in_repo=name, path_or_fileobj=path)
+            for name, path in sorted(files.items())
+        ],
         commit_message="Publish the coding eval set",
     )
     return commit.oid
@@ -88,18 +92,26 @@ def upload_to_hub(directory: Path, repository: str) -> str:
 
 def run(context: StageContext, channel: StageChannel, upload: Upload = upload_to_hub) -> int:
     params = PublishParams.model_validate(context.params)
-    dataset = context.output_dir / DATASET_DIR
-    shutil.copytree(input_set(context).root, dataset)
-    files = SetFiles(dataset)
-    problems = list(files.read_problems(Problem))
+    given = input_set(context)
+    problems = list(given.read_problems(Problem))
     subsets = choose_subsets(problems, params.seed, params.fixed, params.intermediate)
-    files.write_subsets(subsets)
-    (dataset / CARD_FILE).write_text(dataset_card(problems, list(files.read_excluded()), subsets))
+    written = SetFiles(context.output_dir)
+    written.write_subsets(subsets)
+    card = dataset_card(problems, list(given.read_excluded()), subsets)
+    (context.output_dir / CARD_FILE).write_text(card)
+    carried = _files(given.root)
+    files = carried | _files(context.output_dir)
     if channel.stop_requested():
         return EXIT_RESUMABLE
-    published = Published(repository=params.repository, revision=upload(dataset, params.repository))
+    published = Published(repository=params.repository, revision=upload(files, params.repository))
+    channel.carry(carried.values())
     (context.output_dir / PUBLISHED_FILE).write_text(published.model_dump_json(indent=2) + "\n")
     return 0
+
+
+def _files(root: Path) -> dict[str, Path]:
+    """Each file under ``root``, by its path relative to ``root``."""
+    return {path.relative_to(root).as_posix(): path for path in files_under(root)}
 
 
 def choose_subsets(

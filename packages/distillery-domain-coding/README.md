@@ -13,7 +13,7 @@ Five stage kinds, registered under the `distillery.stages` entry point, build th
 - `filter` compiles each problem's output validator and runs its Python reference solutions in the sandbox, sets each problem's Python time limit from them (three times the slowest for LeetCode, which states none), and drops the problems it cannot check.
 - `publish` chooses the fixed and intermediate subsets, writes the dataset card and uploads the set to a private Hugging Face dataset with the `HF_TOKEN` in its environment.
 
-Each stage's output, like the published dataset, holds `problems/` (gzip JSONL shards), `tests/<problem id>.jsonl.gz` and `excluded.jsonl.gz`, which records every problem left out and why. `generate`, `agree` and `filter` pass on the tests they did not write by reference to the stage that stored them, so those tests are not uploaded again (ADR-0066).
+Each stage's output, like the published dataset, holds `problems/` (gzip JSONL shards), `tests/<problem id>.jsonl.gz` and `excluded.jsonl.gz`, which records every problem left out and why. `generate`, `agree` and `filter` pass on the tests they did not write by reference to the stage that stored them, so those tests are not uploaded again, and `publish` passes on its whole input the same way (ADR-0066).
 
 ## The domain pack
 
