@@ -24,7 +24,7 @@ OpenRouter's documentation says:
   - streams every completion, with `timeout_seconds` as the wait for the reply to start and then for each next part, so a long completion is never cut off by a total timeout;
   - sends the budget as `reasoning.max_tokens` and an effort as `reasoning.effort`, and every request with `provider.require_parameters: true`; it pins no provider;
   - also retries a completion that stops arriving midway;
-  - adds to the request's cost what each failed attempt cost: the usage it reported, nothing if no generation was started, or else the generation's cost from `/generation`, asked again with the same backoff while OpenRouter answers `404`. A request whose attempt's cost cannot be looked up fails, so no spend goes unbooked.
+  - adds to the request's cost what each failed attempt cost: the usage it reported, nothing if no generation was started, or else the generation's cost from `/generation`. OpenRouter records a generation cut off midway only minutes after it ends (12 to 24 minutes for those seen on 2026-12-20), so the client retries the completion at once and looks those costs up after the request's last attempt, asking again after waits that double up to 60 seconds while OpenRouter answers `404` or fails in a way a retry may get past, for up to 30 minutes. A request whose attempt's cost is not found by then fails with what it is known to have spent, so no spend goes unbooked without an error saying so.
 
 ## Consequences
 

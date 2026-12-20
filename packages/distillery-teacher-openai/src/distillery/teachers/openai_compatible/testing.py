@@ -26,8 +26,8 @@ class FakeOpenRouter(FakeService):
     """Streams completions in OpenRouter's shape with what ``models`` answers, such as the core's
     ``EchoTeacher``, and answers a ``400`` for a model it does not serve. It keeps every body
     sent in ``requests`` and answers with the replies in ``queued`` first, one per request. It
-    answers the cost of a generation from ``generations``, after answering ``404`` for the
-    number of lookups ``unknown_for`` gives, and keeps each id looked up in ``lookups``.
+    answers a lookup of a generation's cost with the replies in ``queued_lookups`` first, then
+    from ``generations``, and keeps each id looked up in ``lookups``.
     ``slept`` holds the waits of the teachers it made."""
 
     url = _URL
@@ -38,7 +38,7 @@ class FakeOpenRouter(FakeService):
         self.requests: list[dict[str, Any]] = []
         self.queued: deque[httpx.Response] = deque()
         self.generations: dict[str, Decimal] = {}
-        self.unknown_for = 0
+        self.queued_lookups: deque[httpx.Response] = deque()
         self.lookups: list[str] = []
         self.slept: list[float] = []
 
@@ -73,9 +73,11 @@ class FakeOpenRouter(FakeService):
 
     def _generation(self, generation: str) -> httpx.Response:
         self.lookups.append(generation)
+        if self.queued_lookups:
+            return self.queued_lookups.popleft()
         cost = self.generations.get(generation)
-        if cost is None or len(self.lookups) <= self.unknown_for:
-            return error_reply(404, "Resource not found")
+        if cost is None:
+            return not_found()
         return httpx.Response(200, json={"data": {"id": generation, "total_cost": float(cost)}})
 
 
@@ -120,6 +122,11 @@ def dropped_midway() -> httpx.Response:
 def error_reply(status: int, message: str) -> httpx.Response:
     """An error reply in OpenRouter's shape."""
     return httpx.Response(status, json={"error": {"message": message, "code": status}})
+
+
+def not_found() -> httpx.Response:
+    """OpenRouter's reply to a lookup of a generation it has not recorded yet."""
+    return error_reply(404, "Resource not found")
 
 
 def _chunk(delta: dict[str, Any], finish_reason: str | None = None) -> dict[str, Any]:

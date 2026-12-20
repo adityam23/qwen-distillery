@@ -17,7 +17,7 @@ from distillery.core.api import (
 from distillery.core.testing import ECHO_MODEL, EchoTeacher, check_entry_point
 from distillery.core.testing.contracts import TeacherClientContract
 from distillery.teachers.openai_compatible import PLUGIN
-from distillery.teachers.openai_compatible.client import MAX_BACKOFF_SECONDS
+from distillery.teachers.openai_compatible.client import COST_LOOKUP_SECONDS, MAX_BACKOFF_SECONDS
 from distillery.teachers.openai_compatible.testing import (
     GENERATION,
     PROVIDER,
@@ -26,6 +26,7 @@ from distillery.teachers.openai_compatible.testing import (
     dropped_midway,
     error_reply,
     failed_midway,
+    not_found,
 )
 
 REQUEST = GenerationRequest(
@@ -119,17 +120,17 @@ def test_failures_a_retry_may_get_past_are_retried_after_growing_waits(
     assert all(0 <= wait <= limit for wait, limit in zip(openrouter.slept, (1, 2, 4), strict=True))
 
 
-def test_what_attempts_cut_off_midway_cost_is_looked_up_and_added(
+def test_what_attempts_cut_off_midway_cost_is_looked_up_after_the_retries_and_added(
     openrouter: FakeOpenRouter,
 ) -> None:
     openrouter.generations[GENERATION] = Decimal("0.003")
-    openrouter.unknown_for = 2
+    openrouter.queued_lookups.extend([not_found(), error_reply(503, "busy")])
     openrouter.queued.extend([dropped_midway(), failed_midway("upstream died")])
     openrouter.queued.append(completion("done", cost=0.001))
-    result = openrouter.teacher().generate(REQUEST)
+    result = openrouter.teacher(backoff_seconds=2).generate(REQUEST)
     assert (result.text, result.cost) == ("done", Decimal("0.007"))
     assert openrouter.lookups == [GENERATION] * 4
-    assert len(openrouter.slept) == 4
+    assert openrouter.slept[2:] == [2, 4]
 
 
 def test_a_failure_after_every_attempt_carries_what_the_attempts_cost(
@@ -142,14 +143,27 @@ def test_a_failure_after_every_attempt_carries_what_the_attempts_cost(
     assert raised.value.cost == Decimal("0.004")
 
 
-def test_an_attempt_whose_cost_cannot_be_looked_up_fails_the_request(
+def test_an_attempt_whose_cost_is_not_found_in_time_fails_the_request_with_what_it_spent(
     openrouter: FakeOpenRouter,
 ) -> None:
+    openrouter.queued.extend([dropped_midway(), completion("done", cost=0.001)])
+    with pytest.raises(
+        TeacherError, match=f"the cost of {GENERATION} could not be looked up in"
+    ) as raised:
+        openrouter.teacher().generate(REQUEST)
+    assert raised.value.cost == Decimal("0.001")
+    assert sum(openrouter.slept[1:-1]) < COST_LOOKUP_SECONDS <= sum(openrouter.slept[1:])
+    assert len(openrouter.requests) == 2
+
+
+def test_a_lookup_only_the_user_can_fix_fails_the_request_at_once(
+    openrouter: FakeOpenRouter,
+) -> None:
+    openrouter.queued_lookups.append(error_reply(401, "bad key"))
     openrouter.queued.append(dropped_midway())
-    with pytest.raises(TeacherError, match=f"the cost of {GENERATION} could not be looked up"):
-        openrouter.teacher(attempts=3).generate(REQUEST)
-    assert openrouter.lookups == [GENERATION] * 3
-    assert len(openrouter.requests) == 1
+    with pytest.raises(TeacherError, match=r"could not be looked up: .*401 bad key"):
+        openrouter.teacher().generate(REQUEST)
+    assert openrouter.lookups == [GENERATION]
 
 
 def test_waits_never_exceed_the_cap(openrouter: FakeOpenRouter) -> None:

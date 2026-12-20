@@ -8,7 +8,8 @@ take as long as it needs while its parts keep arriving, and every request asks t
 only to providers that support all its parameters. Requests that time out, are rate limited,
 fail on the provider's side or stop arriving midway are sent again after a random wait that
 doubles in range each time (exponential backoff with full jitter). What an attempt the provider
-started but did not finish cost is looked up and added to the request's cost.
+started but did not finish cost is looked up once the request ends, for up to
+``COST_LOOKUP_SECONDS``, and added to the request's cost.
 """
 
 import random
@@ -32,7 +33,10 @@ from distillery.http import Reply, Service, connect
 
 OPENROUTER_URL: Final = "https://openrouter.ai/api/v1"
 MAX_BACKOFF_SECONDS: Final = 60.0
-"""The longest wait before a retry."""
+"""The longest wait before a retry, and between lookups of a generation's cost."""
+COST_LOOKUP_SECONDS: Final = 1800.0
+"""How long the cost of a generation cut off midway is looked up for: OpenRouter records it
+only minutes after it ends, 12 to 24 minutes for those seen on 2026-12-20."""
 
 _RETRIED: Final = frozenset({408, 429})
 """Statuses below 500 worth sending again: a timeout and a rate limit."""
@@ -195,6 +199,20 @@ class OpenAICompatibleTeacher:
         self._api = _Provider(client, _RetryableError)
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
+        unpriced: list[str] = []
+        try:
+            result = self._complete(request, unpriced)
+        except TeacherError as error:
+            error.cost += self._costs_of(unpriced, error.cost)
+            raise
+        return result.model_copy(
+            update={"cost": result.cost + self._costs_of(unpriced, result.cost)}
+        )
+
+    def _complete(self, request: GenerationRequest, unpriced: list[str]) -> GenerationResult:
+        """The completion, sent again after each failure a retry may get past. Its cost, or the
+        ``TeacherError``'s, includes what failed attempts reported; the generations of those
+        that reported nothing are added to ``unpriced``."""
         spent = Decimal(0)
         attempt = 0
         while True:
@@ -202,19 +220,18 @@ class OpenAICompatibleTeacher:
             try:
                 result = self._attempt(request, received)
             except TeacherError as error:
-                spent += self._cost_of_failed(received, spent)
+                spent += _cost_reported(received, unpriced)
                 attempt += 1
                 if attempt == self._settings.attempts or not isinstance(error, _RetryableError):
                     error.cost = spent
                     raise
-                self._sleep(self._backoff(attempt - 1))
+                self._sleep(random.uniform(0, self._backoff_limit(attempt - 1)))
             else:
                 return result.model_copy(update={"cost": result.cost + spent})
 
-    def _backoff(self, attempt: int) -> float:
-        return random.uniform(
-            0, min(MAX_BACKOFF_SECONDS, self._settings.backoff_seconds * 2**attempt)
-        )
+    def _backoff_limit(self, attempt: int) -> float:
+        """The longest wait after ``attempt`` earlier tries."""
+        return min(MAX_BACKOFF_SECONDS, self._settings.backoff_seconds * 2**attempt)
 
     def _attempt(self, request: GenerationRequest, received: _Received) -> GenerationResult:
         with self._api.stream("POST", "/chat/completions", json=request_body(request)) as reply:
@@ -227,28 +244,52 @@ class OpenAICompatibleTeacher:
                     raise _RetryableError(f"{request.model}: unreadable part: {error}") from None
         return received.result(request.model, self._settings.base_url)
 
-    def _cost_of_failed(self, received: _Received, spent: Decimal) -> Decimal:
-        """What the failed attempt ``received`` holds cost: the usage it reported, nothing if
-        the provider never started it, or else its generation's cost, looked up. Raises
-        ``TeacherError`` carrying ``spent`` if that cost cannot be looked up."""
-        if received.usage is not None:
-            return received.usage.cost or Decimal(0)
-        if received.generation is None:
-            return Decimal(0)
-        return self._looked_up_cost(received.generation, spent)
+    def _costs_of(self, generations: list[str], spent: Decimal) -> Decimal:
+        """What ``generations`` cost, looked up. Raises ``TeacherError`` carrying ``spent`` and
+        the costs found before if one cannot be looked up."""
+        total = Decimal(0)
+        for generation in generations:
+            total += self._looked_up_cost(generation, spent + total)
+        return total
 
     def _looked_up_cost(self, generation: str, spent: Decimal) -> Decimal:
-        """The cost of ``generation``, asked for again while the endpoint does not know it yet."""
-        failure = f"not found after {self._settings.attempts} lookups"
-        try:
-            for attempt in range(self._settings.attempts):
+        """The cost of ``generation``, asked for again after growing waits while the endpoint
+        does not know it yet or fails in a way a retry may get past, for up to
+        ``COST_LOOKUP_SECONDS``. Raises ``TeacherError`` carrying ``spent`` if it is not found."""
+        waited = 0.0
+        attempt = 0
+        while True:
+            try:
                 response = self._api.request("GET", "/generation", params={"id": generation})
                 if response.status_code != httpx.codes.NOT_FOUND.value:
                     return self._api.parse(response, _GenerationReply).data.total_cost
-                self._sleep(self._backoff(attempt))
-        except TeacherError as error:
-            failure = str(error)
-        raise TeacherError(f"the cost of {generation} could not be looked up: {failure}", spent)
+                failure = "not found"
+            except _RetryableError as error:
+                failure = str(error)
+            except TeacherError as error:
+                raise TeacherError(
+                    f"the cost of {generation} could not be looked up: {error}", spent
+                ) from None
+            if waited >= COST_LOOKUP_SECONDS:
+                raise TeacherError(
+                    f"the cost of {generation} could not be looked up in "
+                    f"{COST_LOOKUP_SECONDS:.0f} seconds: {failure}",
+                    spent,
+                )
+            wait = self._backoff_limit(attempt)
+            self._sleep(wait)
+            waited += wait
+            attempt += 1
+
+
+def _cost_reported(received: _Received, unpriced: list[str]) -> Decimal:
+    """What the failed attempt ``received`` reported it cost: its usage's cost, or nothing,
+    adding its generation to ``unpriced`` when the provider started one."""
+    if received.usage is not None:
+        return received.usage.cost or Decimal(0)
+    if received.generation is not None:
+        unpriced.append(received.generation)
+    return Decimal(0)
 
 
 def _events(lines: Iterable[str]) -> Iterator[str]:
