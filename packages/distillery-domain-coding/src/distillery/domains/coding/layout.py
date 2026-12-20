@@ -18,6 +18,8 @@ from pydantic import BaseModel
 from distillery.core.api import FrozenModel, read_records, write_records
 from distillery.domains.coding.records import Exclusion, Test
 
+TESTS_DIR: Final = "tests"
+
 SHARD_SIZE: Final = 100
 """Records per shard: small enough that a shard of problems with their statements stays a few
 megabytes."""
@@ -67,7 +69,7 @@ class SetFiles:
 
     @property
     def tests_dir(self) -> Path:
-        return self.root / "tests"
+        return self.root / TESTS_DIR
 
     def tests_file(self, problem_id: str) -> Path:
         return self.tests_dir / f"{problem_id}.jsonl.gz"

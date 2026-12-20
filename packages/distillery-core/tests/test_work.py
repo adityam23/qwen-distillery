@@ -30,19 +30,16 @@ class _Log:
         context: StageContext,
         *,
         files: Path | None = None,
-        before_save: list[str] | None = None,
         stopping: bool = False,
     ) -> None:
         self.stdout = io.StringIO()
         self.clock = ManualClock()
-        notes = before_save if before_save is not None else []
         self.work = WorkLog(
             context,
             stage_channel(self.stdout, stopping=stopping),
             _Scored,
             INTERVAL,
             files=files,
-            before_save=lambda: notes.append(f"saving {len(self.work.done)}"),
             clock=self.clock,
         )
 
@@ -74,8 +71,7 @@ def test_a_fresh_attempt_has_no_work_done(tmp_path: Path) -> None:
 
 
 def test_checkpoints_once_the_interval_has_passed(tmp_path: Path) -> None:
-    notes: list[str] = []
-    log = _Log(stage_context(tmp_path), before_save=notes)
+    log = _Log(stage_context(tmp_path))
     first, second, third = _scored("a", "b", "c")
     log.work.record(first)
     log.clock.advance(INTERVAL - timedelta(seconds=1))
@@ -84,20 +80,17 @@ def test_checkpoints_once_the_interval_has_passed(tmp_path: Path) -> None:
     log.clock.advance(timedelta(seconds=1))
     log.work.record(third)
     assert [s.step for s in log.saved()] == [3]
-    assert notes == ["saving 3"]
     progress = [m for m in stage_messages(log.stdout.getvalue()) if isinstance(m, Progress)]
     assert [p.step for p in progress] == [1, 2, 3]
 
 
 def test_save_does_nothing_when_nothing_was_recorded_since(tmp_path: Path) -> None:
-    notes: list[str] = []
-    log = _Log(stage_context(tmp_path), before_save=notes)
+    log = _Log(stage_context(tmp_path))
     log.work.save()
     log.work.record(_Scored(id="a", score=1))
     log.work.save()
     log.work.save()
     assert [s.step for s in log.saved()] == [1]
-    assert notes == ["saving 1"]
 
 
 def test_an_id_is_recorded_once(tmp_path: Path) -> None:

@@ -22,7 +22,10 @@ def _in(seconds: float) -> datetime:
     return datetime.now(UTC) + timedelta(seconds=seconds)
 
 
-_FOREVER = _python("import time; time.sleep(60)")
+_STUBBORN = _python(
+    "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+)
+_NO_GRACE = timedelta(0)
 
 
 class _Deleter:
@@ -41,13 +44,32 @@ def test_a_command_that_ends_in_time_keeps_its_exit_code_and_the_pod_is_deleted(
     code: int,
 ) -> None:
     deleter = _Deleter()
-    assert guard(_python(f"raise SystemExit({code})"), _in(30), deleter) == code
+    assert guard(_python(f"raise SystemExit({code})"), _in(3600), deleter) == code
     assert deleter.calls == 1
 
 
-def test_an_outlived_command_is_stopped_and_the_pod_deleted() -> None:
+def test_the_command_is_asked_to_stop_before_the_deadline_and_keeps_its_exit_code(
+    tmp_path: Path,
+) -> None:
+    marker = tmp_path / "stopped"
+    command = _python(
+        "import signal, sys, time\n"
+        "def stop(*_):\n"
+        f"    open({str(marker)!r}, 'w')\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "time.sleep(60)\n"
+    )
     deleter = _Deleter()
-    assert guard(_FOREVER, _in(0.2), deleter) == 124
+    assert guard(command, _in(30), deleter, stop_grace=timedelta(seconds=29.5)) == 0
+    assert marker.exists()
+    assert deleter.calls == 1
+
+
+def test_a_command_that_ignores_the_stop_is_killed_at_the_deadline() -> None:
+    deleter = _Deleter()
+    stop_grace = timedelta(seconds=0.2)
+    assert guard(_STUBBORN, _in(0.5), deleter, stop_grace=stop_grace) == 124
     assert deleter.calls == 1
 
 
@@ -63,7 +85,7 @@ def test_a_restart_past_the_deadline_deletes_the_pod_without_running(tmp_path: P
 def test_a_failed_delete_is_retried() -> None:
     deleter = _Deleter(failures=2)
     waits: list[float] = []
-    guard(_FOREVER, _in(0.2), deleter, retry_every=7, sleep=waits.append)
+    guard(_STUBBORN, _in(0.2), deleter, stop_grace=_NO_GRACE, retry_every=7, sleep=waits.append)
     assert deleter.calls == 3
     assert waits == [7, 7]
 
@@ -71,7 +93,10 @@ def test_a_failed_delete_is_retried() -> None:
 def test_the_guard_gives_up_after_its_attempts() -> None:
     deleter = _Deleter(failures=99)
     waits: list[float] = []
-    assert guard(_FOREVER, _in(0.2), deleter, attempts=3, sleep=waits.append) == 124
+    assert (
+        guard(_STUBBORN, _in(0.2), deleter, stop_grace=_NO_GRACE, attempts=3, sleep=waits.append)
+        == 124
+    )
     assert deleter.calls == 3
     assert len(waits) == 2
 
@@ -106,7 +131,7 @@ def test_main_runs_the_command_after_the_separator(monkeypatch: pytest.MonkeyPat
         return deleter
 
     monkeypatch.setattr(lifetime, "own_pod_deleter", own_pod_deleter)
-    until = _in(30).isoformat()
+    until = _in(3600).isoformat()
     assert main(["--until", until, "--", *_python("raise SystemExit(5)")]) == 5
     assert deleter.calls == 1
 

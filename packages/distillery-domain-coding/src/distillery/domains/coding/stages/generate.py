@@ -19,10 +19,11 @@ and missing, or when fewer than two solutions are written. Once the completions 
 budget by what they cost, and the problems left unfinished are excluded. Any other problem
 with official tests is passed on unchanged.
 
-The stage checkpoints its completions every ``checkpoint_interval`` and when asked to stop,
-reports what they cost before each checkpoint and before it exits, and asks again only for the
-completions it has not received when it resumes. The ``agree`` stage runs what the
-teachers wrote; this stage runs nothing.
+The stage reports what each completion cost as it receives it, checkpoints its completions
+every ``checkpoint_interval`` and when asked to stop, and asks again only for the completions
+it has not received when it resumes. On a node, the teacher is a ``CachedTeacher``, so a later
+run asks again only for the completions that failed or were cut short at a lower ``max_tokens``
+(ADR-0066). The ``agree`` stage runs what the teachers wrote; this stage runs nothing.
 """
 
 import sys
@@ -36,6 +37,7 @@ from pydantic import Field
 
 from distillery.core.api import (
     EXIT_RESUMABLE,
+    CachedTeacher,
     ChatMessage,
     CheckpointedParams,
     Done,
@@ -54,6 +56,7 @@ from distillery.core.api import (
     TeacherRejectedError,
     WorkLog,
     node_plugin,
+    node_store,
     one_input,
     stage_main,
 )
@@ -67,6 +70,7 @@ from distillery.domains.coding.generation import (
     read_program,
     solution_prompt,
 )
+from distillery.domains.coding.layout import TESTS_DIR
 from distillery.domains.coding.records import (
     MIN_SOLUTIONS,
     Candidate,
@@ -111,7 +115,9 @@ class GenerateParams(FixedDurationParams, CheckpointedParams):
 
 
 PROGRAM: Final = builder_program(
-    "distillery.domains.coding.stages.generate", GenerateParams, one_input(StageKind.COLLECT)
+    "distillery.domains.coding.stages.generate",
+    GenerateParams,
+    one_input(StageKind.COLLECT, unread=(f"{TESTS_DIR}/*",)),
 )
 """What the ``generate`` entry point names."""
 
@@ -142,7 +148,9 @@ class Completion(Done):
 def run(context: StageContext, channel: StageChannel, teacher: TeacherClient | None = None) -> int:
     params = GenerateParams.model_validate(context.params)
     if teacher is None:
-        teacher = node_plugin(TeacherClient, PluginGroup.TEACHERS, params.teacher)
+        teacher = CachedTeacher(
+            node_plugin(TeacherClient, PluginGroup.TEACHERS, params.teacher), node_store()
+        )
     given = input_set(context)
     candidates = list(given.read_problems(Candidate))
     generated = [candidate for candidate in candidates if candidate.tests is TestKind.GENERATED]
@@ -157,8 +165,7 @@ def run(context: StageContext, channel: StageChannel, teacher: TeacherClient | N
     if not asking.ask(calls):
         return EXIT_RESUMABLE
     problems, excluded = decide(candidates, {*checked, *chosen}, asking.work.done, params)
-    write_set(given, context.output_dir, problems, excluded)
-    asking.report_costs()
+    write_set(given, context.output_dir, channel, problems, excluded)
     return 0
 
 
@@ -284,14 +291,7 @@ class _Asking:
         self._params = params
         self._channel = channel
         self._candidates = candidates
-        self._unreported: dict[str, Decimal] = {}
-        self.work = WorkLog(
-            context,
-            channel,
-            Completion,
-            params.checkpoint_interval,
-            before_save=self.report_costs,
-        )
+        self.work = WorkLog(context, channel, Completion, params.checkpoint_interval)
         done = self.work.done.values()
         self._spent = sum((completion.cost_usd for completion in done), Decimal())
 
@@ -334,17 +334,13 @@ class _Asking:
             self.work.save()
         return not stopping
 
-    def report_costs(self) -> None:
-        """Report what the completions received since the last report cost, by model."""
-        for model, amount in sorted(self._unreported.items()):
-            source = f"{self._params.teacher.kind} {model}"
-            self._channel.report(TeacherCost(amount_usd=amount, source=source))
-        self._unreported.clear()
-
     def _record(self, completion: Completion) -> None:
+        """Report what ``completion`` cost, then record it, so a checkpoint never holds a
+        completion whose cost was not reported."""
         self._spent += completion.cost_usd
-        model = completion.call.model
-        self._unreported[model] = self._unreported.get(model, Decimal()) + completion.cost_usd
+        if completion.cost_usd:
+            source = f"{self._params.teacher.kind} {completion.call.model}"
+            self._channel.report(TeacherCost(amount_usd=completion.cost_usd, source=source))
         self.work.record(completion)
 
     def _follow_up(self, completion: Completion) -> list[Call]:

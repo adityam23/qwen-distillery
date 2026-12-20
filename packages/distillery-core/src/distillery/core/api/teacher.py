@@ -1,16 +1,22 @@
-"""The TeacherClient interface for asking a teacher model for completions (ADR-0005, ADR-0013).
+"""The TeacherClient interface for asking a teacher model for completions (ADR-0005, ADR-0013),
+and ``CachedTeacher``, which keeps them in the store for later runs (ADR-0066).
 
 Every implementation must pass the conformance suite in
 ``distillery.core.testing.contracts.teacher``.
 """
 
+import hashlib
 from decimal import Decimal
-from typing import Protocol, Self
+from typing import Final, Protocol, Self
 
 from pydantic import Field, model_validator
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.documents import find_document, put_document
 from distillery.core.api.eval import ChatMessage
+from distillery.core.api.store import ArtifactStore
+
+KEPT_COMPLETIONS: Final = "teacher/completions/"
 
 
 class GenerationRequest(ApiModel):
@@ -64,3 +70,43 @@ class TeacherClient(Protocol):
         """The completion of ``request``. Raises ``TeacherRejectedError`` if no request can
         succeed until the user acts, and ``TeacherError`` if this one failed."""
         ...
+
+
+class _Kept(ApiModel):
+    request: GenerationRequest
+    result: GenerationResult
+
+    def answers(self, request: GenerationRequest) -> bool:
+        """Whether ``result`` is what ``request``, which differs at most in ``max_tokens``,
+        would get: a whole completion that fits in its ``max_tokens``, or one cut short at a
+        ``max_tokens`` no lower than its own."""
+        if self.result.truncated:
+            return self.request.max_tokens >= request.max_tokens
+        return self.result.output_tokens <= request.max_tokens
+
+
+class CachedTeacher:
+    """Asks ``teacher`` for completions and keeps each in ``store`` under
+    ``teacher/completions/<sha256>.json``, the digest of its request without ``max_tokens``.
+    Answers a request from a kept completion, at no cost, when its ``max_tokens`` could not
+    have changed it, so that a later run asks again only for completions that failed or were
+    cut short at a lower limit than it gives. A completion asked again replaces the one kept;
+    a failed request keeps nothing."""
+
+    def __init__(self, teacher: TeacherClient, store: ArtifactStore) -> None:
+        self._teacher = teacher
+        self._store = store
+
+    def generate(self, request: GenerationRequest) -> GenerationResult:
+        key = _kept_key(request)
+        kept = find_document(self._store, key, _Kept)
+        if kept is not None and kept.answers(request):
+            return kept.result.model_copy(update={"cost": Decimal(0)})
+        result = self._teacher.generate(request)
+        put_document(self._store, key, _Kept(request=request, result=result))
+        return result
+
+
+def _kept_key(request: GenerationRequest) -> str:
+    digest = hashlib.sha256(request.model_dump_json(exclude={"max_tokens"}).encode()).hexdigest()
+    return f"{KEPT_COMPLETIONS}{digest}.json"

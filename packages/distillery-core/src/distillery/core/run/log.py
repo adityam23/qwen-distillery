@@ -2,8 +2,8 @@
 
 from pydantic import BaseModel
 
+from distillery.core.api.documents import get_document, put_document
 from distillery.core.api.store import ArtifactStore, PreconditionFailedError
-from distillery.core.run.documents import get_document, put_document
 
 
 class AppendLog[T: BaseModel]:

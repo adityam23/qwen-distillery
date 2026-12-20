@@ -10,6 +10,7 @@ never frees the claim the resume took.
 from pydantic import Field
 
 from distillery.core.api._model import ApiModel
+from distillery.core.api.documents import find_document, get_document, put_document
 from distillery.core.api.ids import RunId
 from distillery.core.api.store import (
     ArtifactStore,
@@ -17,7 +18,6 @@ from distillery.core.api.store import (
     ObjectNotFoundError,
     PreconditionFailedError,
 )
-from distillery.core.run.documents import find_document, get_document, put_document
 from distillery.core.run.layout import RUN_CLAIM, RunLayout
 from distillery.core.run.state import RunState
 

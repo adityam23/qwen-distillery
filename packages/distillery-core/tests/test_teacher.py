@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from distillery.core.api import (
+    CachedTeacher,
     ChatMessage,
     GenerationRequest,
     GenerationResult,
@@ -11,7 +12,7 @@ from distillery.core.api import (
     TeacherClient,
     TeacherRejectedError,
 )
-from distillery.core.testing import ECHO_MODEL, REPLY_COST, EchoTeacher
+from distillery.core.testing import ECHO_MODEL, REPLY_COST, EchoTeacher, InMemoryStore
 from distillery.core.testing.contracts import TeacherClientContract
 
 SCRIPTED = "scripted/model"
@@ -27,11 +28,21 @@ class TestEchoTeacher(TeacherClientContract):
         return ECHO_MODEL
 
 
-def _ask(model: str, content: str) -> GenerationRequest:
+class TestCachedTeacher(TeacherClientContract):
+    @pytest.fixture
+    def teacher(self) -> TeacherClient:
+        return CachedTeacher(EchoTeacher(), InMemoryStore())
+
+    @pytest.fixture
+    def model(self) -> str:
+        return ECHO_MODEL
+
+
+def _ask(model: str, content: str, max_tokens: int = 64) -> GenerationRequest:
     return GenerationRequest(
         model=model,
         messages=(ChatMessage(role=Role.USER, content=content),),
-        max_tokens=64,
+        max_tokens=max_tokens,
         reasoning_tokens=8,
         temperature=0,
     )
@@ -69,3 +80,56 @@ def test_answers_with_scripted_replies_and_keeps_the_requests() -> None:
         "result",
         "error",
     ]
+
+
+_TEN_WORDS = " ".join(str(n) for n in range(10))
+
+
+def _cached() -> tuple[EchoTeacher, CachedTeacher, InMemoryStore]:
+    teacher = EchoTeacher({(SCRIPTED, "error"): TeacherRejectedError("no credit")})
+    store = InMemoryStore()
+    return teacher, CachedTeacher(teacher, store), store
+
+
+@pytest.mark.parametrize(("first", "then", "asked"), [(64, 64, 1), (64, 10, 1), (64, 9, 2)])
+def test_a_whole_completion_is_kept_for_any_max_tokens_it_fits_in(
+    first: int, then: int, asked: int
+) -> None:
+    teacher, cached, _ = _cached()
+    paid = cached.generate(_ask(ECHO_MODEL, _TEN_WORDS, first))
+    again = cached.generate(_ask(ECHO_MODEL, _TEN_WORDS, then))
+    assert len(teacher.requests) == asked
+    if asked == 1:
+        assert again == paid.model_copy(update={"cost": Decimal(0)})
+
+
+@pytest.mark.parametrize(("then", "asked"), [(12, 1), (10, 1), (13, 2)])
+def test_a_completion_cut_short_is_kept_only_for_a_max_tokens_no_higher(
+    then: int, asked: int
+) -> None:
+    teacher, cached, _ = _cached()
+    assert cached.generate(_ask(ECHO_MODEL, _TEN_WORDS, 12)).truncated
+    cached.generate(_ask(ECHO_MODEL, _TEN_WORDS, then))
+    assert len(teacher.requests) == asked
+
+
+def test_a_completion_asked_again_replaces_the_one_kept() -> None:
+    teacher, cached, _ = _cached()
+    cached.generate(_ask(ECHO_MODEL, _TEN_WORDS, 12))
+    whole = cached.generate(_ask(ECHO_MODEL, _TEN_WORDS, 64))
+    assert not whole.truncated
+    assert cached.generate(_ask(ECHO_MODEL, _TEN_WORDS, 20)) == whole.model_copy(
+        update={"cost": Decimal(0)}
+    )
+    assert len(teacher.requests) == 2
+
+
+def test_other_requests_and_failures_are_not_answered_from_the_store() -> None:
+    teacher, cached, store = _cached()
+    cached.generate(_ask(ECHO_MODEL, _TEN_WORDS))
+    cached.generate(_ask(ECHO_MODEL, "something else"))
+    for _ in range(2):
+        with pytest.raises(TeacherRejectedError):
+            cached.generate(_ask(SCRIPTED, "error"))
+    assert len(teacher.requests) == 4
+    assert len(list(store.list("teacher/completions/"))) == 2

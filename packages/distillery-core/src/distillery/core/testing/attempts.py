@@ -24,7 +24,7 @@ def lose_attempt(
 ) -> None:
     """End attempt ``attempt`` as lost and put the stage back to ``pending``."""
     repo.update(
-        lambda s: s.requeue_lost(
+        lambda s: s.requeue(
             stage, attempt_id=AttemptId(attempt), outcome=StageStatus.FAILED, now=now, reason="lost"
         )
     )

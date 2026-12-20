@@ -31,12 +31,6 @@ def upload_tree(store: ArtifactStore, local: Path, prefix: str) -> tuple[FileEnt
     return tuple(entries)
 
 
-def download_tree(store: ArtifactStore, prefix: str, local: Path) -> None:
-    """Download every object under ``prefix`` into ``local``, keeping relative paths."""
-    for info in store.list(prefix):
-        download_file(store, info.key, local, info.key.removeprefix(prefix))
-
-
 def download_file(store: ArtifactStore, key: str, local: Path, relative: str) -> Path:
     """Download the object ``key`` to ``relative`` under ``local`` and return its path. Raises
     ``ValueError`` when the path would be outside ``local``."""

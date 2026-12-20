@@ -133,7 +133,7 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
         if work.stop_requested():
             return EXIT_RESUMABLE
     problems, excluded = decide(candidates, work.done)
-    write_set(given, context.output_dir, problems, excluded)
+    write_set(given, context.output_dir, channel, problems, excluded)
     return 0
 
 

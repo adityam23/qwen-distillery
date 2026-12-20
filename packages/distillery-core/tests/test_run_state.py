@@ -196,7 +196,7 @@ def test_each_change_of_state_records_its_events(
     repo.update(lambda s: s.start_attempt(FIRST, attempt_id=a1, stage_key=StageKey("k"), now=T0))
     repo.update(lambda s: s.note_waiting(SECOND, now=T0))
     repo.update(
-        lambda s: s.requeue_lost(
+        lambda s: s.requeue(
             FIRST, attempt_id=a1, outcome=StageStatus.PREEMPTED, now=T0, reason="node gone"
         )
     )

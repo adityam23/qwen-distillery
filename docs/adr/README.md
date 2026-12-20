@@ -15,7 +15,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0009](0009-networking.md) | Networking | Accepted (amended by [0030](0030-m1-spike-results.md)) |
 | [0010](0010-stage-supervisor-and-relay.md) | Stage supervisor and relay protocol | Accepted (amended by [0028](0028-run-watcher.md), [0032](0032-watcher-protocol-as-built.md), [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0039](0039-a-failed-stage-says-why.md)) |
 | [0011](0011-budget-calculator-and-cost-control.md) | Budget calculator and cost control | Accepted (amended by [0053](0053-teacher-costs-in-the-ledger.md)) |
-| [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted (amended by [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
+| [0012](0012-checkpointing-and-resume.md) | Checkpointing and resume | Accepted (amended by [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) and [0066](0066-no-wasted-spend.md)) |
 | [0013](0013-teachers-and-generation.md) | Teachers and generation | Accepted (amended by [0054](0054-generate-stage.md)) |
 | [0014](0014-data-pipeline-decontamination-and-licensing.md) | Data pipeline, decontamination and licensing | Accepted |
 | [0015](0015-sandbox.md) | Sandbox | Accepted (amended by [0029](0029-local-sandbox-isolation-on-runpod.md), [0041](0041-synchronous-sandbox-interface.md)) |
@@ -34,7 +34,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0028](0028-run-watcher.md) | Run watcher | Accepted (amended by [0032](0032-watcher-protocol-as-built.md)) |
 | [0029](0029-local-sandbox-isolation-on-runpod.md) | Local sandbox isolation on Runpod | Accepted (amended by [0045](0045-local-sandbox-as-built.md)) |
 | [0030](0030-m1-spike-results.md) | M1 spike results | Accepted |
-| [0031](0031-runpod-on-demand-pods.md) | Runpod on-demand pods | Accepted (amended by [0043](0043-eval-set-builder-as-stages.md)) |
+| [0031](0031-runpod-on-demand-pods.md) | Runpod on-demand pods | Accepted (amended by [0043](0043-eval-set-builder-as-stages.md) and [0066](0066-no-wasted-spend.md)) |
 | [0032](0032-watcher-protocol-as-built.md) | The watcher protocol as built in M1 | Accepted (amended by [0039](0039-a-failed-stage-says-why.md)) |
 | [0033](0033-user-config-and-node-secrets-in-m1.md) | User config and node secrets in M1 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0051](0051-stage-plugin-secrets-from-the-node-environment.md)) |
 | [0034](0034-tracking-and-notifications-in-m1.md) | Tracking and notifications in M1 | Accepted |
@@ -56,7 +56,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0050](0050-checks-run-on-github-and-gate-merges.md) | The checks run on GitHub and gate every merge | Accepted |
 | [0051](0051-stage-plugin-secrets-from-the-node-environment.md) | Stage processes get their plugins' secrets from the node environment | Accepted |
 | [0052](0052-codeforces-source.md) | Codeforces as a source of the coding eval set | Accepted (amended by [0054](0054-generate-stage.md), [0056](0056-atcoder-and-codechef-sources.md) and [0065](0065-codeforces-routes.md)) |
-| [0053](0053-teacher-costs-in-the-ledger.md) | Stages report teacher costs, and the supervisor books them in the ledger | Accepted |
+| [0053](0053-teacher-costs-in-the-ledger.md) | Stages report teacher costs, and the supervisor books them in the ledger | Accepted (amended by [0066](0066-no-wasted-spend.md)) |
 | [0054](0054-generate-stage.md) | Generated tests: the generate stage | Accepted (amended by [0055](0055-agree-stage.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0059](0059-teacher-checkers-for-official-tests.md), [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) and [0063](0063-generate-token-budget.md)) |
 | [0055](0055-agree-stage.md) | Generated tests: the agree stage | Accepted (amended by [0057](0057-leetcode-source-and-function-call-problems.md), [0059](0059-teacher-checkers-for-official-tests.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0056](0056-atcoder-and-codechef-sources.md) | AtCoder and CodeChef as sources of the coding eval set | Accepted |
@@ -64,8 +64,9 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0058](0058-coci-and-usaco-sources.md) | COCI and USACO as sources with official tests | Accepted (amended by [0059](0059-teacher-checkers-for-official-tests.md)) |
 | [0059](0059-teacher-checkers-for-official-tests.md) | Teacher-written checkers for problems with official tests | Accepted |
 | [0060](0060-eval-stage-as-built.md) | The `eval` stage as built | Accepted |
-| [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md)) |
+| [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md) and [0066](0066-no-wasted-spend.md)) |
 | [0062](0062-collect-checkpoints-each-problem.md) | `collect` checkpoints each problem it reads | Accepted |
 | [0063](0063-generate-token-budget.md) | `generate` gives each completion room for a test kit | Accepted |
 | [0064](0064-free-inference-tiers-as-teachers.md) | Free inference tiers as extra teachers | Proposed |
 | [0065](0065-codeforces-routes.md) | `collect` reaches Codeforces through a relay, and reads Luogu's copy as a last resort | Accepted |
+| [0066](0066-no-wasted-spend.md) | Nodes stop resumably before their deadline, teacher completions are kept, and stages carry inputs they do not change | Accepted |

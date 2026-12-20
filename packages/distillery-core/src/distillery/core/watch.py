@@ -214,9 +214,7 @@ class RunWatcher:
         outcome = StageStatus.PREEMPTED if preempted else StageStatus.FAILED
         _apply(
             repo,
-            lambda s: s.requeue_lost(
-                name, attempt_id=attempt_id, outcome=outcome, now=now, reason=lost
-            ),
+            lambda s: s.requeue(name, attempt_id=attempt_id, outcome=outcome, now=now, reason=lost),
         )
 
     def _node_deadline(self, placement: StagePlacement, started_at: datetime) -> datetime:
