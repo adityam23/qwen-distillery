@@ -15,7 +15,6 @@ from distillery.core.api import (
     EXIT_RESUMABLE,
     Carried,
     CheckpointSaved,
-    GenerationResult,
     ModuleProgram,
     Progress,
     StageKind,
@@ -31,6 +30,7 @@ from distillery.core.testing import (
     EchoTeacher,
     SubprocessPool,
     check_stage_entry_point,
+    cut_short,
     run_stage,
     stage_channel,
     stage_context,
@@ -333,9 +333,6 @@ def _costs(messages: Sequence[StageMessage]) -> dict[str, Decimal]:
 def test_generates_what_makes_the_tests_of_problems_without_official_ones(
     tmp_path: Path,
 ) -> None:
-    cut_short = GenerationResult(
-        text="", reasoning="", truncated=True, input_tokens=1, output_tokens=9, cost=REPLY_COST
-    )
     official = sample_candidate("icpc-fpc2026-addition")
     unique = _generated("codeforces-2290-a")
     any_answer = _generated("codeforces-2290-b")
@@ -343,8 +340,8 @@ def test_generates_what_makes_the_tests_of_problems_without_official_ones(
     unreadable = _generated("codeforces-2290-d")
     few = _generated("codeforces-2290-e")
     failing: dict[tuple[str, Language], Reply] = {
-        (SOLVERS[0], Language.PYTHON): cut_short,
-        (SOLVERS[0], Language.CPP): TeacherError("provider down"),
+        (SOLVERS[0], Language.PYTHON): cut_short(9),
+        (SOLVERS[0], Language.CPP): TeacherError("provider down", REPLY_COST),
         (SOLVERS[1], Language.CPP): "I cannot solve this.",
     }
     teacher = EchoTeacher(
@@ -373,14 +370,15 @@ def test_generates_what_makes_the_tests_of_problems_without_official_ones(
         "codeforces-2290-c": "no test kit: provider down",
         "codeforces-2290-d": "test kit unreadable: no ANSWERS line",
         "codeforces-2290-e": "fewer than 2 solutions written: "
-        "teacher/a python: cut short at max_tokens; teacher/a cpp: provider down; "
+        "teacher/a python: cut short at max_tokens by echo after 9 reasoning tokens; "
+        "teacher/a cpp: provider down; "
         "teacher/b cpp: no cpp code block",
         "codeforces-2290-z": "interactive problem",
     }
     assert len(teacher.requests) == 5 * 3 + 2
     assert _costs(messages) == {
         f"openai_compatible {KIT_MODEL}": 4 * REPLY_COST,
-        f"openai_compatible {SOLVERS[0]}": 5 * REPLY_COST,
+        f"openai_compatible {SOLVERS[0]}": 6 * REPLY_COST,
         f"openai_compatible {SOLVERS[1]}": 6 * REPLY_COST,
     }
 
@@ -444,7 +442,7 @@ def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
     tmp_path: Path,
 ) -> None:
     candidates = [_generated(f"codeforces-2290-{n}") for n in "ab"]
-    rejected = TeacherRejectedError("credit spent")
+    rejected = TeacherRejectedError("credit spent", REPLY_COST)
     teacher = EchoTeacher({**_script(candidates[0]), **_script(candidates[1], kit=rejected)})
     stdout = io.StringIO()
     given = _generate_input(tmp_path, candidates)
@@ -462,9 +460,11 @@ def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
     )
     with pytest.raises(TeacherRejectedError, match="credit spent"):
         generate.run(context, stage_channel(stdout), teacher)
-    saved = stage_messages(stdout.getvalue())[-1]
+    messages = stage_messages(stdout.getvalue())
+    saved = messages[-1]
     assert isinstance(saved, CheckpointSaved)
     assert saved.step == 5
+    assert _costs(messages)[f"openai_compatible {KIT_MODEL}"] == 2 * REPLY_COST
 
 
 def _checker_script(candidate: Candidate, **replies: Reply) -> dict[tuple[str, str], Reply]:

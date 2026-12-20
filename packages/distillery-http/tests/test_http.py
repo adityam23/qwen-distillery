@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from distillery.core.api import MESH_PROXY_ENV
 from distillery.http import Service, connect, field
-from distillery.http.testing import FakeService, json_body
+from distillery.http.testing import FakeService, dropped_reply, json_body
 
 PROXY: Final = "http://localhost:1055"
 
@@ -36,6 +36,8 @@ class Echo(FakeService):
             return httpx.Response(200, json={"name": json_body(request)["name"]})
         if request.url.path == "/v1/text":
             return httpx.Response(200, text="not json")
+        if request.url.path == "/v1/dropped":
+            return dropped_reply(b"first\n")
         return httpx.Response(404, json={"detail": "no such thing", "code": "MISSING"})
 
 
@@ -85,6 +87,31 @@ def test_a_request_without_a_reply_raises_the_service_error(echo: Echo, service:
     echo.unreachable = True
     with pytest.raises(ServiceError, match=r"^GET /things: unreachable$"):
         service.request("GET", "/things")
+
+
+def test_a_streamed_reply_is_read_as_it_arrives(service: Service) -> None:
+    with service.stream("GET", "/text") as response:
+        assert list(response.iter_lines()) == ["not json"]
+
+
+def test_a_streamed_error_reply_raises_the_error_failed_gives(service: Service) -> None:
+    with (
+        pytest.raises(ServiceError, match=r"^GET /v1/nope: 404 no such thing$"),
+        service.stream("GET", "/nope"),
+    ):
+        pass
+
+
+def test_a_streamed_reply_whose_body_stops_arriving_raises_the_service_error(
+    service: Service,
+) -> None:
+    lines: list[str] = []
+    with (
+        pytest.raises(ServiceError, match=r"^GET /dropped: the connection dropped$"),
+        service.stream("GET", "/dropped") as response,
+    ):
+        lines.extend(response.iter_lines())
+    assert lines == ["first"]
 
 
 def test_failed_gives_an_error_that_carries_more_of_the_reply(echo: Echo) -> None:

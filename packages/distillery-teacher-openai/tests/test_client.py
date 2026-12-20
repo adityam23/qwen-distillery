@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from decimal import Decimal
 
 import httpx
@@ -7,6 +8,7 @@ from distillery.core.api import (
     ChatMessage,
     GenerationRequest,
     PluginGroup,
+    ReasoningEffort,
     Role,
     TeacherClient,
     TeacherError,
@@ -17,9 +19,13 @@ from distillery.core.testing.contracts import TeacherClientContract
 from distillery.teachers.openai_compatible import PLUGIN
 from distillery.teachers.openai_compatible.client import MAX_BACKOFF_SECONDS
 from distillery.teachers.openai_compatible.testing import (
+    GENERATION,
+    PROVIDER,
     FakeOpenRouter,
     completion,
+    dropped_midway,
     error_reply,
+    failed_midway,
 )
 
 REQUEST = GenerationRequest(
@@ -29,7 +35,7 @@ REQUEST = GenerationRequest(
         ChatMessage(role=Role.USER, content="hello there"),
     ),
     max_tokens=64,
-    reasoning_tokens=16,
+    reasoning=16,
     temperature=0.6,
 )
 
@@ -53,8 +59,15 @@ def test_the_entry_point_builds_the_teacher() -> None:
     check_entry_point(PluginGroup.TEACHERS, "openai_compatible", PLUGIN, {"api_key": "sk-test"})
 
 
-def test_a_request_asks_for_capped_reasoning(openrouter: FakeOpenRouter) -> None:
-    openrouter.teacher().generate(REQUEST)
+@pytest.mark.parametrize(
+    ("reasoning", "asked"),
+    [(16, {"max_tokens": 16}), (ReasoningEffort.MEDIUM, {"effort": "medium"})],
+    ids=["budget", "effort"],
+)
+def test_a_request_streams_with_its_reasoning_from_providers_that_take_every_parameter(
+    openrouter: FakeOpenRouter, reasoning: int | ReasoningEffort, asked: dict[str, object]
+) -> None:
+    openrouter.teacher().generate(REQUEST.model_copy(update={"reasoning": reasoning}))
     assert openrouter.requests == [
         {
             "model": ECHO_MODEL,
@@ -63,39 +76,80 @@ def test_a_request_asks_for_capped_reasoning(openrouter: FakeOpenRouter) -> None
                 {"role": "user", "content": "hello there"},
             ],
             "max_tokens": 64,
-            "reasoning": {"max_tokens": 16},
+            "reasoning": asked,
             "temperature": 0.6,
+            "stream": True,
+            "provider": {"require_parameters": True},
         }
     ]
 
 
-def test_the_answer_its_reasoning_and_the_reported_cost_are_read(
+def test_the_answer_its_reasoning_the_provider_and_the_reported_cost_are_read(
     openrouter: FakeOpenRouter,
 ) -> None:
-    openrouter.queued.append(completion(None, "length", completion_tokens=64, cost=0.00002))
+    openrouter.queued.append(
+        completion(None, "length", completion_tokens=64, reasoning_tokens=60, cost=0.00002)
+    )
     result = openrouter.teacher().generate(REQUEST)
     assert (result.text, result.reasoning, result.truncated) == ("", "thought", True)
-    assert (result.output_tokens, result.cost) == (64, Decimal("0.00002"))
+    assert (result.output_tokens, result.reasoning_tokens) == (64, 60)
+    assert (result.provider, result.cost) == (PROVIDER, Decimal("0.00002"))
 
 
 @pytest.mark.parametrize(
     "failure",
     [
-        error_reply(429, "rate limited"),
-        error_reply(502, "upstream failed"),
-        httpx.Response(200, text="not json"),
-        completion("partial", "error"),
+        lambda: error_reply(429, "rate limited"),
+        lambda: error_reply(502, "upstream failed"),
+        lambda: httpx.Response(200, text="not json"),
+        lambda: httpx.Response(200, text="data: {not json}\n\n"),
+        lambda: failed_midway("upstream died"),
+        dropped_midway,
     ],
-    ids=["rate-limit", "provider", "unreadable", "failed-midway"],
+    ids=["rate-limit", "provider", "not-a-stream", "unreadable", "failed-midway", "dropped"],
 )
 def test_failures_a_retry_may_get_past_are_retried_after_growing_waits(
-    openrouter: FakeOpenRouter, failure: httpx.Response
+    openrouter: FakeOpenRouter, failure: Callable[[], httpx.Response]
 ) -> None:
-    openrouter.queued.extend([failure] * 3)
+    openrouter.generations[GENERATION] = Decimal(0)
+    openrouter.queued.extend(failure() for _ in range(3))
     result = openrouter.teacher(backoff_seconds=1).generate(REQUEST)
     assert result.text == "hello there"
     assert len(openrouter.requests) == 4
     assert all(0 <= wait <= limit for wait, limit in zip(openrouter.slept, (1, 2, 4), strict=True))
+
+
+def test_what_attempts_cut_off_midway_cost_is_looked_up_and_added(
+    openrouter: FakeOpenRouter,
+) -> None:
+    openrouter.generations[GENERATION] = Decimal("0.003")
+    openrouter.unknown_for = 2
+    openrouter.queued.extend([dropped_midway(), failed_midway("upstream died")])
+    openrouter.queued.append(completion("done", cost=0.001))
+    result = openrouter.teacher().generate(REQUEST)
+    assert (result.text, result.cost) == ("done", Decimal("0.007"))
+    assert openrouter.lookups == [GENERATION] * 4
+    assert len(openrouter.slept) == 4
+
+
+def test_a_failure_after_every_attempt_carries_what_the_attempts_cost(
+    openrouter: FakeOpenRouter,
+) -> None:
+    openrouter.generations[GENERATION] = Decimal("0.002")
+    openrouter.queued.extend([dropped_midway(), failed_midway("upstream died")])
+    with pytest.raises(TeacherError, match="upstream died") as raised:
+        openrouter.teacher(attempts=2).generate(REQUEST)
+    assert raised.value.cost == Decimal("0.004")
+
+
+def test_an_attempt_whose_cost_cannot_be_looked_up_fails_the_request(
+    openrouter: FakeOpenRouter,
+) -> None:
+    openrouter.queued.append(dropped_midway())
+    with pytest.raises(TeacherError, match=f"the cost of {GENERATION} could not be looked up"):
+        openrouter.teacher(attempts=3).generate(REQUEST)
+    assert openrouter.lookups == [GENERATION] * 3
+    assert len(openrouter.requests) == 1
 
 
 def test_waits_never_exceed_the_cap(openrouter: FakeOpenRouter) -> None:

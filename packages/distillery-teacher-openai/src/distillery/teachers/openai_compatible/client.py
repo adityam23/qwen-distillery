@@ -1,14 +1,20 @@
-"""The ``openai_compatible`` teacher: chat completions from an OpenAI-compatible API (ADR-0013).
+"""The ``openai_compatible`` teacher: chat completions from an OpenAI-compatible API (ADR-0013,
+ADR-0046, ADR-0067).
 
 OpenRouter is the default endpoint. The client needs an endpoint that reports each completion's
-cost in ``usage.cost``, as OpenRouter does, because every completion is booked in the run's
-ledger. Requests that time out, are rate limited or fail on the provider's side are sent again
-after a random wait that doubles in range each time (exponential backoff with full jitter).
+cost in ``usage.cost`` and each generation's cost at ``/generation``, as OpenRouter does,
+because every completion is booked in the run's ledger. Completions are streamed, so one may
+take as long as it needs while its parts keep arriving, and every request asks to be routed
+only to providers that support all its parameters. Requests that time out, are rate limited,
+fail on the provider's side or stop arriving midway are sent again after a random wait that
+doubles in range each time (exponential backoff with full jitter). What an attempt the provider
+started but did not finish cost is looked up and added to the request's cost.
 """
 
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Final
 
@@ -35,6 +41,9 @@ _REJECTED: Final = frozenset({401, 402, 404})
 account cannot use, unknown or excluded by its data policy."""
 _CUT_SHORT: Final = "length"
 _PROVIDER_FAILED: Final = "error"
+_DONE: Final = "[DONE]"
+"""The data of the server-sent event that ends a streamed completion."""
+_DATA: Final = "data:"
 
 
 class OpenAICompatibleSettings(FrozenModel):
@@ -44,7 +53,7 @@ class OpenAICompatibleSettings(FrozenModel):
     """A reference such as ``secret://OPENROUTER_API_KEY``, resolved by the core (ADR-0019)."""
     base_url: str = OPENROUTER_URL
     timeout_seconds: float = Field(default=600, gt=0)
-    """How long one completion may take, reasoning included."""
+    """How long to wait for a reply to start, and then for each next part of it."""
     attempts: int = Field(default=5, ge=1)
     """How many times a request is sent before a failure a retry may get past is given up on."""
     backoff_seconds: float = Field(default=2, gt=0)
@@ -53,8 +62,8 @@ class OpenAICompatibleSettings(FrozenModel):
 
 
 class _RetryableError(TeacherError):
-    """A failure a retry may get past: no reply, a reply that cannot be read, a timeout, a rate
-    limit or a failure on the provider's side."""
+    """A failure a retry may get past: no reply, a reply that cannot be read or stops arriving,
+    a timeout, a rate limit or a failure on the provider's side."""
 
 
 class _ErrorBody(Reply):
@@ -65,25 +74,89 @@ class _ErrorReply(Reply):
     error: _ErrorBody
 
 
-class _Message(Reply):
+class _Delta(Reply):
     content: str | None = None
     reasoning: str | None = None
 
 
 class _Choice(Reply):
-    message: _Message
+    delta: _Delta = _Delta()
     finish_reason: str | None = None
+
+
+class _CompletionDetails(Reply):
+    reasoning_tokens: int = 0
 
 
 class _Usage(Reply):
     prompt_tokens: int
     completion_tokens: int
+    completion_tokens_details: _CompletionDetails = _CompletionDetails()
     cost: Decimal | None = None
 
 
-class _Completion(Reply):
-    choices: tuple[_Choice, ...] = Field(min_length=1)
-    usage: _Usage
+class _Chunk(Reply):
+    """One server-sent event of a streamed completion."""
+
+    id: str | None = None
+    provider: str | None = None
+    choices: tuple[_Choice, ...] = ()
+    usage: _Usage | None = None
+    error: _ErrorBody | None = None
+
+
+class _Generation(Reply):
+    total_cost: Decimal
+
+
+class _GenerationReply(Reply):
+    data: _Generation
+
+
+@dataclass
+class _Received:
+    """What has arrived of one attempt at a streamed completion."""
+
+    generation: str | None = None
+    """The id the provider gave the completion, once its first part arrived."""
+    provider: str = ""
+    text: list[str] = field(default_factory=list[str])
+    reasoning: list[str] = field(default_factory=list[str])
+    finish_reason: str | None = None
+    usage: _Usage | None = None
+    error: str = ""
+
+    def add(self, chunk: _Chunk) -> None:
+        self.generation = self.generation or chunk.id
+        self.provider = chunk.provider or self.provider
+        for choice in chunk.choices:
+            self.text.append(choice.delta.content or "")
+            self.reasoning.append(choice.delta.reasoning or "")
+            self.finish_reason = choice.finish_reason or self.finish_reason
+        self.usage = chunk.usage or self.usage
+        self.error = chunk.error.message if chunk.error else self.error
+
+    def result(self, model: str, base_url: str) -> GenerationResult:
+        """The completion that arrived. Raises ``_RetryableError`` if the provider failed or
+        it stopped arriving before its usage did."""
+        if self.finish_reason == _PROVIDER_FAILED:
+            raise _RetryableError(
+                f"{model}: the provider failed during the completion: {self.error}"
+            )
+        if self.usage is None:
+            raise _RetryableError(f"{model}: the completion stopped arriving before it ended")
+        if self.usage.cost is None:
+            raise TeacherRejectedError(f"{base_url} does not report the cost of a completion")
+        return GenerationResult(
+            text="".join(self.text),
+            reasoning="".join(self.reasoning),
+            truncated=self.finish_reason == _CUT_SHORT,
+            input_tokens=self.usage.prompt_tokens,
+            output_tokens=self.usage.completion_tokens,
+            reasoning_tokens=self.usage.completion_tokens_details.reasoning_tokens,
+            provider=self.provider,
+            cost=self.usage.cost,
+        )
 
 
 class _Provider(Service):
@@ -122,44 +195,87 @@ class OpenAICompatibleTeacher:
         self._api = _Provider(client, _RetryableError)
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
-        for attempt in range(self._settings.attempts - 1):
+        spent = Decimal(0)
+        attempt = 0
+        while True:
+            received = _Received()
             try:
-                return self._complete(request)
-            except _RetryableError:
-                self._sleep(self._backoff(attempt))
-        return self._complete(request)
+                result = self._attempt(request, received)
+            except TeacherError as error:
+                spent += self._cost_of_failed(received, spent)
+                attempt += 1
+                if attempt == self._settings.attempts or not isinstance(error, _RetryableError):
+                    error.cost = spent
+                    raise
+                self._sleep(self._backoff(attempt - 1))
+            else:
+                return result.model_copy(update={"cost": result.cost + spent})
 
     def _backoff(self, attempt: int) -> float:
         return random.uniform(
             0, min(MAX_BACKOFF_SECONDS, self._settings.backoff_seconds * 2**attempt)
         )
 
-    def _complete(self, request: GenerationRequest) -> GenerationResult:
-        response = self._api.request("POST", "/chat/completions", json=request_body(request))
-        completion = self._api.parse(response, _Completion)
-        choice, usage = completion.choices[0], completion.usage
-        if choice.finish_reason == _PROVIDER_FAILED:
-            raise _RetryableError(f"{request.model}: the provider failed during the completion")
-        if usage.cost is None:
-            raise TeacherRejectedError(
-                f"{self._settings.base_url} does not report the cost of a completion"
-            )
-        return GenerationResult(
-            text=choice.message.content or "",
-            reasoning=choice.message.reasoning or "",
-            truncated=choice.finish_reason == _CUT_SHORT,
-            input_tokens=usage.prompt_tokens,
-            output_tokens=usage.completion_tokens,
-            cost=usage.cost,
-        )
+    def _attempt(self, request: GenerationRequest, received: _Received) -> GenerationResult:
+        with self._api.stream("POST", "/chat/completions", json=request_body(request)) as reply:
+            for event in _events(reply.iter_lines()):
+                if event == _DONE:
+                    break
+                try:
+                    received.add(_Chunk.model_validate_json(event))
+                except ValidationError as error:
+                    raise _RetryableError(f"{request.model}: unreadable part: {error}") from None
+        return received.result(request.model, self._settings.base_url)
+
+    def _cost_of_failed(self, received: _Received, spent: Decimal) -> Decimal:
+        """What the failed attempt ``received`` holds cost: the usage it reported, nothing if
+        the provider never started it, or else its generation's cost, looked up. Raises
+        ``TeacherError`` carrying ``spent`` if that cost cannot be looked up."""
+        if received.usage is not None:
+            return received.usage.cost or Decimal(0)
+        if received.generation is None:
+            return Decimal(0)
+        return self._looked_up_cost(received.generation, spent)
+
+    def _looked_up_cost(self, generation: str, spent: Decimal) -> Decimal:
+        """The cost of ``generation``, asked for again while the endpoint does not know it yet."""
+        failure = f"not found after {self._settings.attempts} lookups"
+        try:
+            for attempt in range(self._settings.attempts):
+                response = self._api.request("GET", "/generation", params={"id": generation})
+                if response.status_code != httpx.codes.NOT_FOUND.value:
+                    return self._api.parse(response, _GenerationReply).data.total_cost
+                self._sleep(self._backoff(attempt))
+        except TeacherError as error:
+            failure = str(error)
+        raise TeacherError(f"the cost of {generation} could not be looked up: {failure}", spent)
+
+
+def _events(lines: Iterable[str]) -> Iterator[str]:
+    """The data of each server-sent event in ``lines``; comments and other fields are skipped."""
+    data: list[str] = []
+    for line in lines:
+        if line.startswith(_DATA):
+            data.append(line.removeprefix(_DATA).removeprefix(" "))
+        elif not line and data:
+            yield "\n".join(data)
+            data = []
+    if data:
+        yield "\n".join(data)
 
 
 def request_body(request: GenerationRequest) -> dict[str, object]:
-    """The chat completions body that asks for ``request``."""
+    """The chat completions body that streams ``request``, routed only to providers that
+    support every parameter it sends."""
+    reasoning = request.reasoning
     return {
         "model": request.model,
         "messages": [message.model_dump(mode="json") for message in request.messages],
         "max_tokens": request.max_tokens,
-        "reasoning": {"max_tokens": request.reasoning_tokens},
+        "reasoning": (
+            {"max_tokens": reasoning} if isinstance(reasoning, int) else {"effort": reasoning.value}
+        ),
         "temperature": request.temperature,
+        "stream": True,
+        "provider": {"require_parameters": True},
     }

@@ -49,7 +49,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted (amended by [0049](0049-coding-eval-set-builder-as-built.md), [0054](0054-generate-stage.md) and [0055](0055-agree-stage.md)) |
 | [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted (amended by [0060](0060-eval-stage-as-built.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0045](0045-local-sandbox-as-built.md) | The local sandbox as built | Accepted |
-| [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted |
+| [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted (amended by [0067](0067-teacher-calls-stream-and-say-who-served-them.md)) |
 | [0047](0047-one-run-claim.md) | One run at a time, enforced by a run claim | Accepted |
 | [0048](0048-intermediate-eval-subset.md) | The intermediate-eval subset and what degradation compares | Accepted |
 | [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted (amended by [0051](0051-stage-plugin-secrets-from-the-node-environment.md), [0052](0052-codeforces-source.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0058](0058-coci-and-usaco-sources.md), [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md), [0062](0062-collect-checkpoints-each-problem.md) and [0065](0065-codeforces-routes.md)) |
@@ -66,7 +66,8 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0060](0060-eval-stage-as-built.md) | The `eval` stage as built | Accepted |
 | [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md) and [0066](0066-no-wasted-spend.md)) |
 | [0062](0062-collect-checkpoints-each-problem.md) | `collect` checkpoints each problem it reads | Accepted |
-| [0063](0063-generate-token-budget.md) | `generate` gives each completion room for a test kit | Accepted |
+| [0063](0063-generate-token-budget.md) | `generate` gives each completion room for a test kit | Accepted (amended by [0067](0067-teacher-calls-stream-and-say-who-served-them.md)) |
 | [0064](0064-free-inference-tiers-as-teachers.md) | Free inference tiers as extra teachers | Proposed |
 | [0065](0065-codeforces-routes.md) | `collect` reaches Codeforces through a relay, and reads Luogu's copy as a last resort | Accepted |
 | [0066](0066-no-wasted-spend.md) | Nodes stop resumably before their deadline, teacher completions are kept, and stages carry inputs they do not change | Accepted |
+| [0067](0067-teacher-calls-stream-and-say-who-served-them.md) | Teacher calls stream, ask only providers that take every parameter, and say who served them | Accepted |
