@@ -46,11 +46,19 @@ from distillery.core.testing.sandbox import SubprocessPool
 from distillery.core.testing.secrets import InMemorySecrets
 from distillery.core.testing.site import InProcessSite
 from distillery.core.testing.store import InMemoryStore
-from distillery.core.testing.teacher import ECHO_MODEL, REPLY_COST, EchoTeacher
+from distillery.core.testing.teacher import (
+    ECHO_MODEL,
+    ECHO_PROVIDER,
+    REPLY_COST,
+    EchoTeacher,
+    cut_short,
+    teacher_request,
+)
 from distillery.core.testing.tracker import RecordedStage, RecordingTracker
 
 __all__ = [
     "ECHO_MODEL",
+    "ECHO_PROVIDER",
     "EXEC_LIMITS",
     "FIRST",
     "IMAGE",
@@ -79,6 +87,7 @@ __all__ = [
     "check_entry_point",
     "check_stage_entry_point",
     "cpu_offer",
+    "cut_short",
     "every_event",
     "gpu_offer",
     "lose_attempt",
@@ -97,4 +106,5 @@ __all__ = [
     "stage_messages",
     "stage_run_info",
     "start_attempt",
+    "teacher_request",
 ]

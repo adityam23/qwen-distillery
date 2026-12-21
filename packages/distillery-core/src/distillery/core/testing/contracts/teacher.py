@@ -8,24 +8,10 @@ Subclass ``TeacherClientContract`` and provide:
 
 import pytest
 
-from distillery.core.api.eval import ChatMessage, Role
-from distillery.core.api.teacher import (
-    GenerationRequest,
-    TeacherClient,
-    TeacherError,
-)
+from distillery.core.api.teacher import TeacherClient, TeacherError
+from distillery.core.testing.teacher import teacher_request
 
 _LONG_ANSWER = "Count from 1 to 200, one number per line, and nothing else."
-
-
-def _ask(model: str, content: str, *, max_tokens: int, reasoning_tokens: int) -> GenerationRequest:
-    return GenerationRequest(
-        model=model,
-        messages=(ChatMessage(role=Role.USER, content=content),),
-        max_tokens=max_tokens,
-        reasoning_tokens=reasoning_tokens,
-        temperature=0,
-    )
 
 
 class TeacherClientContract:
@@ -34,24 +20,21 @@ class TeacherClientContract:
     def test_a_completion_comes_with_its_usage_and_cost(
         self, teacher: TeacherClient, model: str
     ) -> None:
-        result = teacher.generate(
-            _ask(model, "Reply with exactly: ok", max_tokens=512, reasoning_tokens=128)
-        )
+        result = teacher.generate(teacher_request(model, "Reply with exactly: ok", 512))
         assert result.text
         assert not result.truncated
         assert result.input_tokens > 0
         assert result.output_tokens > 0
+        assert 0 <= result.reasoning_tokens <= result.output_tokens
         assert result.cost >= 0
 
     def test_a_completion_cut_short_by_max_tokens_says_so(
         self, teacher: TeacherClient, model: str
     ) -> None:
-        result = teacher.generate(_ask(model, _LONG_ANSWER, max_tokens=16, reasoning_tokens=8))
+        result = teacher.generate(teacher_request(model, _LONG_ANSWER, 8))
         assert result.truncated
-        assert result.output_tokens <= 16
+        assert result.output_tokens <= 8
 
     def test_a_model_the_provider_does_not_know_raises(self, teacher: TeacherClient) -> None:
         with pytest.raises(TeacherError):
-            teacher.generate(
-                _ask("distillery/no-such-model", "hi", max_tokens=16, reasoning_tokens=8)
-            )
+            teacher.generate(teacher_request("distillery/no-such-model", "hi", 16))

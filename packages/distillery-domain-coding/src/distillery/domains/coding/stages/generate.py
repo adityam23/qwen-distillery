@@ -4,10 +4,11 @@ ADR-0043, ADR-0054, ADR-0059).
 
 For each such problem, ``kit_model`` writes its test kit (``distillery.domains.coding.
 generation``), and once the kit is read, each of ``solvers`` writes one solution in each
-language. Problems are taken in turn from each source and difficulty in a seeded order, and
-only the first ``sample`` of them when it is set. Up to ``concurrency`` completions are asked
-for at once. A completion cut short at ``max_tokens`` counts as a failure, and its reasoning is
-never kept.
+language. ``models`` gives each of them its ``max_tokens`` and reasoning effort. Problems are
+taken in turn from each source and difficulty in a seeded order, and only the first ``sample``
+of them when it is set. Up to ``concurrency`` completions are asked for at once. A completion
+cut short at its ``max_tokens`` counts as a failure, which names the provider and how many
+tokens it spent reasoning; its reasoning is never kept.
 
 For each problem with official tests that needs a checker, ``kit_model`` and each of ``solvers``
 write one, before any test kit is asked for and whatever ``sample`` is. Such a problem is
@@ -19,11 +20,12 @@ and missing, or when fewer than two solutions are written. Once the completions 
 budget by what they cost, and the problems left unfinished are excluded. Any other problem
 with official tests is passed on unchanged.
 
-The stage reports what each completion cost as it receives it, checkpoints its completions
-every ``checkpoint_interval`` and when asked to stop, and asks again only for the completions
-it has not received when it resumes. On a node, the teacher is a ``CachedTeacher``, so a later
-run asks again only for the completions that failed or were cut short at a lower ``max_tokens``
-(ADR-0066). The ``agree`` stage runs what the teachers wrote; this stage runs nothing.
+The stage reports what each request cost as it ends, failed ones included, checkpoints its
+completions every ``checkpoint_interval`` and when asked to stop, and asks again only for the
+completions it has not received when it resumes. On a node, the teacher is a ``CachedTeacher``,
+so a later run asks again only for the completions that failed or were cut short at a lower
+``max_tokens`` (ADR-0066). The ``agree`` stage runs what the teachers wrote; this stage runs
+nothing.
 """
 
 import sys
@@ -31,9 +33,9 @@ from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from decimal import Decimal
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from distillery.core.api import (
     EXIT_RESUMABLE,
@@ -46,6 +48,7 @@ from distillery.core.api import (
     GenerationRequest,
     PluginGroup,
     PluginSection,
+    ReasoningEffort,
     Role,
     StageChannel,
     StageContext,
@@ -93,6 +96,16 @@ BUDGET_SPENT: Final = "the teacher budget was spent before its tests were genera
 OUTSIDE_SAMPLE: Final = "not in the sample of problems tests were generated for"
 
 
+class TeacherModel(FrozenModel):
+    """How a teacher model is asked for its completions (ADR-0067)."""
+
+    max_tokens: int = Field(ge=2)
+    """The most tokens a completion may take, reasoning included: room for a test kit, whose
+    files are long, after the model's reasoning, within what its providers allow."""
+    reasoning: ReasoningEffort
+    """How hard the model reasons, one of the efforts it accepts."""
+
+
 class GenerateParams(FixedDurationParams, CheckpointedParams):
     teacher: Annotated[PluginSection, NonSemantic]
     """The teacher plugin the completions are asked of, such as ``openai_compatible``."""
@@ -100,10 +113,8 @@ class GenerateParams(FixedDurationParams, CheckpointedParams):
     """The teacher model that writes each problem's test kit."""
     solvers: tuple[str, ...] = Field(min_length=MIN_SOLUTIONS)
     """The teacher models that each write one solution in each language."""
-    max_tokens: int = Field(default=65536, ge=2)
-    """The most tokens a completion may take, reasoning included: room for a test kit, whose
-    files are long, after reasoning that some teachers let run past ``reasoning_tokens``."""
-    reasoning_tokens: int = Field(default=32768, ge=1)
+    models: dict[str, TeacherModel]
+    """How each of ``kit_model`` and ``solvers`` is asked, and no other model."""
     temperature: float = Field(default=0.6, ge=0)
     budget_usd: Decimal = Field(gt=0)
     seed: int
@@ -112,6 +123,13 @@ class GenerateParams(FixedDurationParams, CheckpointedParams):
     """How many problems to generate tests for, at most; all of them when unset."""
     concurrency: Annotated[int, NonSemantic, Field(ge=1)] = 16
     """How many completions are asked for at once."""
+
+    @model_validator(mode="after")
+    def _names_every_model_once(self) -> Self:
+        named = {self.kit_model, *self.solvers}
+        if set(self.models) != named:
+            raise ValueError(f"models must give exactly the kit model and solvers: {sorted(named)}")
+        return self
 
 
 PROGRAM: Final = builder_program(
@@ -318,10 +336,11 @@ class _Asking:
                     break
                 finished, _ = wait(running, return_when=FIRST_COMPLETED)
                 for future in finished:
-                    del running[future]
+                    call = running.pop(future)
                     try:
                         completion = future.result()
                     except TeacherRejectedError as error:
+                        self._spend(call.model, error.cost)
                         rejected, stopping = error, True
                         continue
                     self._record(completion)
@@ -337,11 +356,15 @@ class _Asking:
     def _record(self, completion: Completion) -> None:
         """Report what ``completion`` cost, then record it, so a checkpoint never holds a
         completion whose cost was not reported."""
-        self._spent += completion.cost_usd
-        if completion.cost_usd:
-            source = f"{self._params.teacher.kind} {completion.call.model}"
-            self._channel.report(TeacherCost(amount_usd=completion.cost_usd, source=source))
+        self._spend(completion.call.model, completion.cost_usd)
         self.work.record(completion)
+
+    def _spend(self, model: str, amount: Decimal) -> None:
+        """Count ``amount`` against the budget and report it as what ``model`` cost."""
+        self._spent += amount
+        if amount:
+            source = f"{self._params.teacher.kind} {model}"
+            self._channel.report(TeacherCost(amount_usd=amount, source=source))
 
     def _follow_up(self, completion: Completion) -> list[Call]:
         """The calls a received completion leads to: a readable kit's solutions."""
@@ -362,11 +385,12 @@ class _Asking:
                 prompt = checker_prompt(candidate)
             case language:
                 prompt = solution_prompt(candidate, language)
+        model = self._params.models[call.model]
         return GenerationRequest(
             model=call.model,
             messages=(ChatMessage(role=Role.USER, content=prompt),),
-            max_tokens=self._params.max_tokens,
-            reasoning_tokens=self._params.reasoning_tokens,
+            max_tokens=model.max_tokens,
+            reasoning=model.reasoning,
             temperature=self._params.temperature,
         )
 
@@ -379,8 +403,13 @@ def _complete(teacher: TeacherClient, call: Call, request: GenerationRequest) ->
     except TeacherRejectedError:
         raise
     except TeacherError as error:
-        return Completion(id=call.id, call=call, text="", failure=str(error), cost_usd=Decimal())
-    failure = "cut short at max_tokens" if result.truncated else None
+        return Completion(id=call.id, call=call, text="", failure=str(error), cost_usd=error.cost)
+    failure = (
+        f"cut short at max_tokens by {result.provider or 'the provider'} after "
+        f"{result.reasoning_tokens} reasoning tokens"
+        if result.truncated
+        else None
+    )
     text = "" if result.truncated else result.text
     return Completion(id=call.id, call=call, text=text, failure=failure, cost_usd=result.cost)
 

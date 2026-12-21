@@ -2,6 +2,7 @@
 
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from typing import Any, ClassVar
 
 import httpx
@@ -43,3 +44,17 @@ class FakeService(ABC):
 def json_body(request: httpx.Request) -> dict[str, Any]:
     """The JSON object ``request`` sent."""
     return json.loads(request.content)
+
+
+class _Dropped(httpx.SyncByteStream):
+    def __init__(self, chunks: tuple[bytes, ...]) -> None:
+        self._chunks = chunks
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._chunks
+        raise httpx.ReadError("the connection dropped")
+
+
+def dropped_reply(*chunks: bytes) -> httpx.Response:
+    """A successful reply whose body stops arriving after ``chunks``."""
+    return httpx.Response(200, stream=_Dropped(chunks))

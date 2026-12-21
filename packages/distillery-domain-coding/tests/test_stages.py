@@ -15,7 +15,6 @@ from distillery.core.api import (
     EXIT_RESUMABLE,
     Carried,
     CheckpointSaved,
-    GenerationResult,
     ModuleProgram,
     Progress,
     StageKind,
@@ -31,6 +30,7 @@ from distillery.core.testing import (
     EchoTeacher,
     SubprocessPool,
     check_stage_entry_point,
+    cut_short,
     run_stage,
     stage_channel,
     stage_context,
@@ -297,6 +297,24 @@ def _generate_input(tmp_path: Path, candidates: Sequence[Candidate]) -> Path:
     return given.root
 
 
+def _models(*names: str) -> dict[str, JsonValue]:
+    """Generate's ``models`` param, asking each of ``names`` at high effort."""
+    return {name: {"max_tokens": 65536, "reasoning": "high"} for name in names}
+
+
+def _generate_params(**params: JsonValue) -> dict[str, JsonValue]:
+    """Generate's params: ``params`` over a kit model, two solvers and a $10 budget."""
+    return {
+        "teacher": {"kind": "openai_compatible"},
+        "kit_model": KIT_MODEL,
+        "solvers": list(SOLVERS),
+        "models": _models(KIT_MODEL, *SOLVERS),
+        "budget_usd": "10",
+        "seed": 5,
+        **params,
+    }
+
+
 def _generate(
     tmp_path: Path,
     given: Path,
@@ -306,15 +324,8 @@ def _generate(
     stopping: bool = False,
     **params: JsonValue,
 ) -> tuple[int, SetFiles, list[StageMessage]]:
-    defaults: dict[str, JsonValue] = {
-        "teacher": {"kind": "openai_compatible"},
-        "kit_model": KIT_MODEL,
-        "solvers": list(SOLVERS),
-        "budget_usd": "10",
-        "seed": 5,
-    }
     context = stage_context(
-        tmp_path, {**defaults, **params}, inputs={"collect": given}, resume_from=resume_from
+        tmp_path, _generate_params(**params), inputs={"collect": given}, resume_from=resume_from
     )
     code, messages = run_stage(
         lambda context, channel: generate.run(context, channel, teacher), context, stopping=stopping
@@ -333,9 +344,6 @@ def _costs(messages: Sequence[StageMessage]) -> dict[str, Decimal]:
 def test_generates_what_makes_the_tests_of_problems_without_official_ones(
     tmp_path: Path,
 ) -> None:
-    cut_short = GenerationResult(
-        text="", reasoning="", truncated=True, input_tokens=1, output_tokens=9, cost=REPLY_COST
-    )
     official = sample_candidate("icpc-fpc2026-addition")
     unique = _generated("codeforces-2290-a")
     any_answer = _generated("codeforces-2290-b")
@@ -343,8 +351,8 @@ def test_generates_what_makes_the_tests_of_problems_without_official_ones(
     unreadable = _generated("codeforces-2290-d")
     few = _generated("codeforces-2290-e")
     failing: dict[tuple[str, Language], Reply] = {
-        (SOLVERS[0], Language.PYTHON): cut_short,
-        (SOLVERS[0], Language.CPP): TeacherError("provider down"),
+        (SOLVERS[0], Language.PYTHON): cut_short(9),
+        (SOLVERS[0], Language.CPP): TeacherError("provider down", REPLY_COST),
         (SOLVERS[1], Language.CPP): "I cannot solve this.",
     }
     teacher = EchoTeacher(
@@ -373,14 +381,15 @@ def test_generates_what_makes_the_tests_of_problems_without_official_ones(
         "codeforces-2290-c": "no test kit: provider down",
         "codeforces-2290-d": "test kit unreadable: no ANSWERS line",
         "codeforces-2290-e": "fewer than 2 solutions written: "
-        "teacher/a python: cut short at max_tokens; teacher/a cpp: provider down; "
+        "teacher/a python: cut short at max_tokens by echo after 9 reasoning tokens; "
+        "teacher/a cpp: provider down; "
         "teacher/b cpp: no cpp code block",
         "codeforces-2290-z": "interactive problem",
     }
     assert len(teacher.requests) == 5 * 3 + 2
     assert _costs(messages) == {
         f"openai_compatible {KIT_MODEL}": 4 * REPLY_COST,
-        f"openai_compatible {SOLVERS[0]}": 5 * REPLY_COST,
+        f"openai_compatible {SOLVERS[0]}": 6 * REPLY_COST,
         f"openai_compatible {SOLVERS[1]}": 6 * REPLY_COST,
     }
 
@@ -417,6 +426,32 @@ def test_starts_no_completion_once_the_budget_is_spent(tmp_path: Path) -> None:
     assert sum(_costs(messages).values()) == 7 * REPLY_COST
 
 
+def test_asks_each_model_with_its_own_max_tokens_and_effort(tmp_path: Path) -> None:
+    candidate = _generated("codeforces-2290-a")
+    teacher = EchoTeacher(_script(candidate))
+    models: dict[str, JsonValue] = {
+        KIT_MODEL: {"max_tokens": 393216, "reasoning": "high"},
+        SOLVERS[0]: {"max_tokens": 131072, "reasoning": "low"},
+        SOLVERS[1]: {"max_tokens": 65536, "reasoning": "none"},
+    }
+    given = _generate_input(tmp_path, [candidate])
+    code, _, _ = _generate(tmp_path, given, teacher, models=models)
+    assert code == 0
+    assert {(r.model, r.max_tokens, r.reasoning) for r in teacher.requests} == {
+        (KIT_MODEL, 393216, "high"),
+        (SOLVERS[0], 131072, "low"),
+        (SOLVERS[1], 65536, "none"),
+    }
+
+
+@pytest.mark.parametrize(
+    "names", [(KIT_MODEL, SOLVERS[0]), (KIT_MODEL, *SOLVERS, "teacher/c")], ids=["fewer", "more"]
+)
+def test_models_give_exactly_the_kit_model_and_solvers(names: tuple[str, ...]) -> None:
+    with pytest.raises(ValidationError, match="exactly the kit model and solvers"):
+        generate.GenerateParams.model_validate(_generate_params(models=_models(*names)))
+
+
 def test_generate_resumes_from_the_completions_it_received(tmp_path: Path) -> None:
     candidates = [_generated(f"codeforces-2290-{n}") for n in "ab"]
     teacher = EchoTeacher({key: reply for c in candidates for key, reply in _script(c).items()})
@@ -444,27 +479,18 @@ def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
     tmp_path: Path,
 ) -> None:
     candidates = [_generated(f"codeforces-2290-{n}") for n in "ab"]
-    rejected = TeacherRejectedError("credit spent")
+    rejected = TeacherRejectedError("credit spent", REPLY_COST)
     teacher = EchoTeacher({**_script(candidates[0]), **_script(candidates[1], kit=rejected)})
     stdout = io.StringIO()
     given = _generate_input(tmp_path, candidates)
-    context = stage_context(
-        tmp_path,
-        {
-            "teacher": {"kind": "openai_compatible"},
-            "kit_model": KIT_MODEL,
-            "solvers": list(SOLVERS),
-            "budget_usd": "10",
-            "seed": 5,
-            "concurrency": 1,
-        },
-        inputs={"collect": given},
-    )
+    context = stage_context(tmp_path, _generate_params(concurrency=1), inputs={"collect": given})
     with pytest.raises(TeacherRejectedError, match="credit spent"):
         generate.run(context, stage_channel(stdout), teacher)
-    saved = stage_messages(stdout.getvalue())[-1]
+    messages = stage_messages(stdout.getvalue())
+    saved = messages[-1]
     assert isinstance(saved, CheckpointSaved)
     assert saved.step == 5
+    assert _costs(messages)[f"openai_compatible {KIT_MODEL}"] == 2 * REPLY_COST
 
 
 def _checker_script(candidate: Candidate, **replies: Reply) -> dict[tuple[str, str], Reply]:
@@ -525,6 +551,7 @@ def test_asks_each_model_for_one_checker_before_any_test_kit(tmp_path: Path) -> 
         given,
         teacher,
         solvers=[KIT_MODEL, SOLVERS[0]],
+        models=_models(KIT_MODEL, SOLVERS[0]),
         budget_usd=str(2 * REPLY_COST),
         concurrency=1,
     )

@@ -6,7 +6,8 @@ unexpected reply or a request that got no reply, so no ``httpx`` error escapes a
 Successful replies are parsed into ``Reply`` models.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from typing import Any, Final
 
 import httpx
@@ -65,6 +66,20 @@ class Service:
         """The reply to the request, whatever its status. Raises ``error`` if none came."""
         try:
             return self._client.request(method, path, **kwargs)
+        except httpx.HTTPError as failure:
+            raise self._error(f"{method} {path}: {failure or type(failure).__name__}") from None
+
+    @contextmanager
+    def stream(self, method: str, path: str, **kwargs: Any) -> Generator[httpx.Response]:
+        """The successful reply to the request, open while its body arrives. Raises the error
+        ``failed`` gives for an error reply, and ``error`` if no reply came or its body stopped
+        arriving."""
+        try:
+            with self._client.stream(method, path, **kwargs) as response:
+                if response.is_error:
+                    response.read()
+                    raise self.failed(response)
+                yield response
         except httpx.HTTPError as failure:
             raise self._error(f"{method} {path}: {failure or type(failure).__name__}") from None
 

@@ -7,9 +7,10 @@ Every implementation must pass the conformance suite in
 
 import hashlib
 from decimal import Decimal
-from typing import Final, Protocol, Self
+from enum import StrEnum
+from typing import Final, Protocol
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from distillery.core.api._model import ApiModel
 from distillery.core.api.documents import find_document, put_document
@@ -19,27 +20,32 @@ from distillery.core.api.store import ArtifactStore
 KEPT_COMPLETIONS: Final = "teacher/completions/"
 
 
+class ReasoningEffort(StrEnum):
+    """How hard a teacher reasons, as OpenRouter names the levels; each model accepts some."""
+
+    NONE = "none"
+    MINIMAL = "minimal"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
 class GenerationRequest(ApiModel):
-    """One completion asked of a teacher. Reasoning is always on, within ``reasoning_tokens``
-    (ADR-0013)."""
+    """One completion asked of a teacher (ADR-0013, ADR-0067)."""
 
     model: str = Field(min_length=1)
     """The teacher as its provider names it, such as ``deepseek/deepseek-v4-flash``."""
     messages: tuple[ChatMessage, ...] = Field(min_length=1)
     max_tokens: int = Field(ge=2)
     """The most tokens the teacher may write, reasoning and answer together."""
-    reasoning_tokens: int = Field(ge=1)
-    """The most of ``max_tokens`` the teacher may spend reasoning."""
+    reasoning: ReasoningEffort
+    """How hard the teacher reasons. Its reasoning counts against ``max_tokens``."""
     temperature: float = Field(ge=0)
     sample: int = Field(default=0, ge=0)
     """Which of several completions of the same request this is. Teachers ignore it; a cache
     that keeps completions keeps each sample apart."""
-
-    @model_validator(mode="after")
-    def _leaves_room_to_answer(self) -> Self:
-        if self.reasoning_tokens >= self.max_tokens:
-            raise ValueError("reasoning_tokens must be fewer than max_tokens")
-        return self
 
 
 class GenerationResult(ApiModel):
@@ -53,12 +59,22 @@ class GenerationResult(ApiModel):
     input_tokens: int = Field(ge=0)
     output_tokens: int = Field(ge=0)
     """The tokens written, reasoning included."""
+    reasoning_tokens: int = Field(ge=0)
+    """The part of ``output_tokens`` spent reasoning."""
+    provider: str
+    """Who served the completion, such as ``DeepInfra``; empty when the endpoint does not say."""
     cost: Decimal = Field(ge=0)
-    """What the completion cost, in US dollars, as the provider reports it."""
+    """What the request cost, in US dollars, as the provider reports it, including attempts
+    that failed after the provider started them."""
 
 
 class TeacherError(Exception):
-    """The teacher gave no completion for a request. Other requests may still get one."""
+    """The teacher gave no completion for a request. Other requests may still get one. ``cost``
+    is what the request cost nonetheless, for attempts the provider started and bills."""
+
+    def __init__(self, message: str, cost: Decimal = Decimal(0)) -> None:
+        super().__init__(message)
+        self.cost = cost
 
 
 class TeacherRejectedError(TeacherError):
