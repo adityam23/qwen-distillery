@@ -21,7 +21,8 @@ class StageKind(StrEnum):
 class StageStatus(StrEnum):
     """Status of a stage in ``state.json``.
 
-    ADR-0004's stage statuses plus ADR-0010's ``bootstrapping``. ``relaying``,
+    ADR-0004's stage statuses plus ADR-0010's ``bootstrapping`` and ADR-0069's
+    ``stopped:quota``. ``relaying``,
     ``stopped:budget`` and ``stopped:degraded`` come with the relay, budget and eval work that
     sets them.
     """
@@ -35,6 +36,8 @@ class StageStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     STOPPED_USER = "stopped:user"
+    STOPPED_QUOTA = "stopped:quota"
+    """A teacher's quota, such as a free tier's daily cap, was spent (ADR-0069)."""
     PREEMPTED = "preempted"
     STALLED = "stalled"
 
@@ -61,6 +64,7 @@ ACTIVE_STATUSES: Final = frozenset(
 _RESUMABLE: Final = frozenset(
     {
         StageStatus.STOPPED_USER,
+        StageStatus.STOPPED_QUOTA,
         StageStatus.PREEMPTED,
         StageStatus.STALLED,
     }

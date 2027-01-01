@@ -1,15 +1,18 @@
 """The ``openai_compatible`` teacher: chat completions from an OpenAI-compatible API (ADR-0013,
-ADR-0046, ADR-0067).
+ADR-0046, ADR-0064, ADR-0067).
 
-OpenRouter is the default endpoint. The client needs an endpoint that reports each completion's
-cost in ``usage.cost`` and each generation's cost at ``/generation``, as OpenRouter does,
-because every completion is booked in the run's ledger. Completions are streamed, so one may
-take as long as it needs while its parts keep arriving, and every request asks to be routed
-only to providers that support all its parameters. Requests that time out, are rate limited,
-fail on the provider's side or stop arriving midway are sent again after a random wait that
-doubles in range each time (exponential backoff with full jitter). What an attempt the provider
-started but did not finish cost is looked up once the request ends, for up to
-``COST_LOOKUP_SECONDS``, and added to the request's cost.
+OpenRouter is the default endpoint. With ``api: openrouter`` the client needs an endpoint that
+reports each completion's cost in ``usage.cost`` and each generation's cost at ``/generation``, as
+OpenRouter does, because every completion is booked in the run's ledger, and every request asks to
+be routed only to providers that support all its parameters. With ``api: openai`` it speaks the
+plain OpenAI dialect of free tiers such as NVIDIA NIM, and of self-hosted servers: it sends only the
+standard parameters, and every completion costs nothing. Completions are streamed, so one may take
+as long as it needs while its parts keep arriving. Requests that time out, are rate limited, fail on
+the provider's side or stop arriving midway are sent again after a random wait that doubles in range
+each time (exponential backoff with full jitter), except when OpenRouter's daily cap of free-model
+requests is spent, which raises ``TeacherQuotaError`` at once. What an attempt the provider started
+but did not finish cost is looked up once the request ends, for up to ``COST_LOOKUP_SECONDS``, and
+added to the request's cost.
 """
 
 import random
@@ -17,6 +20,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal
+from enum import StrEnum
 from typing import Final
 
 import httpx
@@ -26,7 +30,9 @@ from distillery.core.api import (
     FrozenModel,
     GenerationRequest,
     GenerationResult,
+    ReasoningEffort,
     TeacherError,
+    TeacherQuotaError,
     TeacherRejectedError,
 )
 from distillery.http import Reply, Service, connect
@@ -43,11 +49,24 @@ _RETRIED: Final = frozenset({408, 429})
 _REJECTED: Final = frozenset({401, 402, 404})
 """Statuses no request gets past until the user acts: a bad key, no credit, and a model the
 account cannot use, unknown or excluded by its data policy."""
+_DAILY_CAP: Final = "free-models-per-day"
+"""What OpenRouter's rate-limit reply names when the account's daily cap of requests to free
+models is spent, until midnight UTC."""
 _CUT_SHORT: Final = "length"
 _PROVIDER_FAILED: Final = "error"
 _DONE: Final = "[DONE]"
 """The data of the server-sent event that ends a streamed completion."""
 _DATA: Final = "data:"
+
+
+class Api(StrEnum):
+    """The dialect an endpoint speaks."""
+
+    OPENROUTER = "openrouter"
+    """OpenRouter's: routing and reasoning parameters, and the cost of every completion."""
+    OPENAI = "openai"
+    """The plain OpenAI dialect of a free tier or a self-hosted server, whose completions cost
+    nothing."""
 
 
 class OpenAICompatibleSettings(FrozenModel):
@@ -56,6 +75,7 @@ class OpenAICompatibleSettings(FrozenModel):
     api_key: SecretStr
     """A reference such as ``secret://OPENROUTER_API_KEY``, resolved by the core (ADR-0019)."""
     base_url: str = OPENROUTER_URL
+    api: Api = Api.OPENROUTER
     timeout_seconds: float = Field(default=600, gt=0)
     """How long to wait for a reply to start, and then for each next part of it."""
     attempts: int = Field(default=5, ge=1)
@@ -81,6 +101,9 @@ class _ErrorReply(Reply):
 class _Delta(Reply):
     content: str | None = None
     reasoning: str | None = None
+    """The reasoning, as OpenRouter names it."""
+    reasoning_content: str | None = None
+    """The reasoning, as vLLM-based servers such as NVIDIA NIM name it."""
 
 
 class _Choice(Reply):
@@ -135,31 +158,45 @@ class _Received:
         self.provider = chunk.provider or self.provider
         for choice in chunk.choices:
             self.text.append(choice.delta.content or "")
-            self.reasoning.append(choice.delta.reasoning or "")
+            self.reasoning.append(choice.delta.reasoning or choice.delta.reasoning_content or "")
             self.finish_reason = choice.finish_reason or self.finish_reason
         self.usage = chunk.usage or self.usage
         self.error = chunk.error.message if chunk.error else self.error
 
-    def result(self, model: str, base_url: str) -> GenerationResult:
+    def result(self, model: str, settings: OpenAICompatibleSettings) -> GenerationResult:
         """The completion that arrived. Raises ``_RetryableError`` if the provider failed or
-        it stopped arriving before its usage did."""
+        it stopped arriving before it ended: on OpenRouter, before its usage did."""
         if self.finish_reason == _PROVIDER_FAILED:
             raise _RetryableError(
                 f"{model}: the provider failed during the completion: {self.error}"
             )
+        if settings.api is Api.OPENAI:
+            return self._free(model)
         if self.usage is None:
             raise _RetryableError(f"{model}: the completion stopped arriving before it ended")
         if self.usage.cost is None:
-            raise TeacherRejectedError(f"{base_url} does not report the cost of a completion")
+            raise TeacherRejectedError(
+                f"{settings.base_url} does not report the cost of a completion"
+            )
+        return self._completed(self.usage, self.usage.cost)
+
+    def _free(self, model: str) -> GenerationResult:
+        """The completion of an endpoint that prices nothing, whose usage is optional."""
+        if self.finish_reason is None:
+            raise _RetryableError(f"{model}: the completion stopped arriving before it ended")
+        usage = self.usage or _Usage(prompt_tokens=0, completion_tokens=0)
+        return self._completed(usage, Decimal(0))
+
+    def _completed(self, usage: _Usage, cost: Decimal) -> GenerationResult:
         return GenerationResult(
             text="".join(self.text),
             reasoning="".join(self.reasoning),
             truncated=self.finish_reason == _CUT_SHORT,
-            input_tokens=self.usage.prompt_tokens,
-            output_tokens=self.usage.completion_tokens,
-            reasoning_tokens=self.usage.completion_tokens_details.reasoning_tokens,
+            input_tokens=usage.prompt_tokens,
+            output_tokens=usage.completion_tokens,
+            reasoning_tokens=usage.completion_tokens_details.reasoning_tokens,
             provider=self.provider,
-            cost=self.usage.cost,
+            cost=cost,
         )
 
 
@@ -171,6 +208,8 @@ class _Provider(Service):
         status = response.status_code
         if status in _REJECTED:
             return TeacherRejectedError(message)
+        if status == 429 and _DAILY_CAP in message:
+            return TeacherQuotaError(message)
         if status in _RETRIED or status >= httpx.codes.INTERNAL_SERVER_ERROR:
             return _RetryableError(message)
         return TeacherError(message)
@@ -211,8 +250,8 @@ class OpenAICompatibleTeacher:
 
     def _complete(self, request: GenerationRequest, unpriced: list[str]) -> GenerationResult:
         """The completion, sent again after each failure a retry may get past. Its cost, or the
-        ``TeacherError``'s, includes what failed attempts reported; the generations of those
-        that reported nothing are added to ``unpriced``."""
+        ``TeacherError``'s, includes what failed attempts reported; on OpenRouter, the
+        generations of those that reported nothing are added to ``unpriced``."""
         spent = Decimal(0)
         attempt = 0
         while True:
@@ -220,7 +259,8 @@ class OpenAICompatibleTeacher:
             try:
                 result = self._attempt(request, received)
             except TeacherError as error:
-                spent += _cost_reported(received, unpriced)
+                if self._settings.api is Api.OPENROUTER:
+                    spent += _cost_reported(received, unpriced)
                 attempt += 1
                 if attempt == self._settings.attempts or not isinstance(error, _RetryableError):
                     error.cost = spent
@@ -234,7 +274,8 @@ class OpenAICompatibleTeacher:
         return min(MAX_BACKOFF_SECONDS, self._settings.backoff_seconds * 2**attempt)
 
     def _attempt(self, request: GenerationRequest, received: _Received) -> GenerationResult:
-        with self._api.stream("POST", "/chat/completions", json=request_body(request)) as reply:
+        body = request_body(request, self._settings.api)
+        with self._api.stream("POST", "/chat/completions", json=body) as reply:
             for event in _events(reply.iter_lines()):
                 if event == _DONE:
                     break
@@ -242,7 +283,7 @@ class OpenAICompatibleTeacher:
                     received.add(_Chunk.model_validate_json(event))
                 except ValidationError as error:
                     raise _RetryableError(f"{request.model}: unreadable part: {error}") from None
-        return received.result(request.model, self._settings.base_url)
+        return received.result(request.model, self._settings)
 
     def _costs_of(self, generations: list[str], spent: Decimal) -> Decimal:
         """What ``generations`` cost, looked up. Raises ``TeacherError`` carrying ``spent`` and
@@ -305,15 +346,23 @@ def _events(lines: Iterable[str]) -> Iterator[str]:
         yield "\n".join(data)
 
 
-def request_body(request: GenerationRequest) -> dict[str, object]:
-    """The chat completions body that streams ``request``, routed only to providers that
-    support every parameter it sends."""
-    return {
+def request_body(request: GenerationRequest, api: Api) -> dict[str, object]:
+    """The chat completions body that streams ``request`` in ``api``'s dialect: on OpenRouter,
+    routed only to providers that support every parameter it sends; in the plain dialect,
+    asking for the usage at the end of the stream, and with ``reasoning_effort`` only when the
+    request reasons."""
+    body: dict[str, object] = {
         "model": request.model,
         "messages": [message.model_dump(mode="json") for message in request.messages],
         "max_tokens": request.max_tokens,
-        "reasoning": {"effort": request.reasoning.value},
         "temperature": request.temperature,
         "stream": True,
-        "provider": {"require_parameters": True},
     }
+    if api is Api.OPENROUTER:
+        body["reasoning"] = {"effort": request.reasoning.value}
+        body["provider"] = {"require_parameters": True}
+    else:
+        body["stream_options"] = {"include_usage": True}
+        if request.reasoning is not ReasoningEffort.NONE:
+            body["reasoning_effort"] = request.reasoning.value
+    return body

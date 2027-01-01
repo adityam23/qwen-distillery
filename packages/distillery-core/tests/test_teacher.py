@@ -1,12 +1,18 @@
 from decimal import Decimal
 
 import pytest
+from pydantic import ValidationError
 
 from distillery.core.api import (
     CachedTeacher,
+    ChatMessage,
+    ReasoningEffort,
+    Role,
     TeacherClient,
+    TeacherParams,
     TeacherRejectedError,
 )
+from distillery.core.api.teacher import RoutedTeacher
 from distillery.core.testing import (
     ECHO_MODEL,
     REPLY_COST,
@@ -24,6 +30,16 @@ class TestEchoTeacher(TeacherClientContract):
     @pytest.fixture(params=[False, True], ids=["echoing", "scripted"])
     def teacher(self, request: pytest.FixtureRequest) -> TeacherClient:
         return EchoTeacher({(SCRIPTED, "hi"): "hello"} if request.param else None)
+
+    @pytest.fixture
+    def model(self) -> str:
+        return ECHO_MODEL
+
+
+class TestRoutedTeacher(TeacherClientContract):
+    @pytest.fixture
+    def teacher(self) -> TeacherClient:
+        return RoutedTeacher({ECHO_MODEL: EchoTeacher()})
 
     @pytest.fixture
     def model(self) -> str:
@@ -123,3 +139,42 @@ def test_other_requests_and_failures_are_not_answered_from_the_store() -> None:
             cached.generate(teacher_request(SCRIPTED, "error"))
     assert len(teacher.requests) == 4
     assert len(list(store.list("teacher/completions/"))) == 2
+
+
+def _teacher_params(served: dict[str, list[str]], models: list[str]) -> TeacherParams:
+    return TeacherParams.model_validate(
+        {
+            "teachers": {
+                name: {"plugin": {"kind": "openai_compatible"}, "models": names}
+                for name, names in served.items()
+            },
+            "models": {model: {"max_tokens": 64, "reasoning": "low"} for model in models},
+        }
+    )
+
+
+def test_each_request_goes_to_the_teacher_that_serves_its_model() -> None:
+    paid, free = EchoTeacher(), EchoTeacher({(SCRIPTED, "hi"): "hello"})
+    routed = RoutedTeacher({ECHO_MODEL: paid, SCRIPTED: free})
+    routed.generate(teacher_request(SCRIPTED, "hi"))
+    routed.generate(teacher_request(ECHO_MODEL, "hi"))
+    assert [r.model for r in paid.requests] == [ECHO_MODEL]
+    assert [r.model for r in free.requests] == [SCRIPTED]
+
+
+def test_teacher_params_ask_each_model_as_it_is_set_and_name_its_teacher() -> None:
+    params = _teacher_params({"paid": [ECHO_MODEL], "free": [SCRIPTED]}, [ECHO_MODEL, SCRIPTED])
+    message = ChatMessage(role=Role.USER, content="hi")
+    request = params.request(SCRIPTED, [message], temperature=0.6, sample=2)
+    assert (request.max_tokens, request.reasoning, request.sample) == (64, ReasoningEffort.LOW, 2)
+    assert (params.teacher_of(SCRIPTED), params.teacher_of(ECHO_MODEL)) == ("free", "paid")
+
+
+@pytest.mark.parametrize(
+    "served",
+    [{"paid": [ECHO_MODEL]}, {"paid": [ECHO_MODEL, SCRIPTED], "free": [SCRIPTED]}],
+    ids=["unserved", "served-twice"],
+)
+def test_teachers_must_serve_each_model_exactly_once(served: dict[str, list[str]]) -> None:
+    with pytest.raises(ValidationError, match="exactly once"):
+        _teacher_params(served, [ECHO_MODEL, SCRIPTED])

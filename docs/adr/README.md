@@ -7,7 +7,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-product-scope.md) | Product scope | Accepted |
 | [0003](0003-system-architecture-and-package-layout.md) | System architecture and package layout | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md) and [0044](0044-eval-stage-and-m2-scope.md)) |
-| [0004](0004-run-and-stage-domain-model.md) | Run and stage domain model | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md) and [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
+| [0004](0004-run-and-stage-domain-model.md) | Run and stage domain model | Accepted (amended by [0035](0035-m1-as-delivered-and-roadmap.md), [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) and [0069](0069-a-spent-teacher-quota-stops-the-stage.md)) |
 | [0005](0005-plugin-interfaces.md) | Plugin interfaces | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md), [0041](0041-synchronous-sandbox-interface.md), [0044](0044-eval-stage-and-m2-scope.md)) |
 | [0006](0006-configuration-system.md) | Configuration system | Accepted (amended by [0033](0033-user-config-and-node-secrets-in-m1.md)) |
 | [0007](0007-training-engines.md) | Training engines | Accepted (amended by [0030](0030-m1-spike-results.md) and [0038](0038-axolotl-train-sft-stage.md)) |
@@ -49,7 +49,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted (amended by [0049](0049-coding-eval-set-builder-as-built.md), [0054](0054-generate-stage.md) and [0055](0055-agree-stage.md)) |
 | [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted (amended by [0060](0060-eval-stage-as-built.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0045](0045-local-sandbox-as-built.md) | The local sandbox as built | Accepted |
-| [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted (amended by [0067](0067-teacher-calls-stream-and-say-who-served-them.md)) |
+| [0046](0046-teacher-client-as-built.md) | The teacher client as built | Accepted (amended by [0067](0067-teacher-calls-stream-and-say-who-served-them.md) and [0068](0068-teachers-from-several-providers-as-built.md)) |
 | [0047](0047-one-run-claim.md) | One run at a time, enforced by a run claim | Accepted |
 | [0048](0048-intermediate-eval-subset.md) | The intermediate-eval subset and what degradation compares | Accepted |
 | [0049](0049-coding-eval-set-builder-as-built.md) | The coding eval set builder as built, for official-test sources | Accepted (amended by [0051](0051-stage-plugin-secrets-from-the-node-environment.md), [0052](0052-codeforces-source.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0058](0058-coci-and-usaco-sources.md), [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md), [0062](0062-collect-checkpoints-each-problem.md) and [0065](0065-codeforces-routes.md)) |
@@ -67,7 +67,9 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md) and [0066](0066-no-wasted-spend.md)) |
 | [0062](0062-collect-checkpoints-each-problem.md) | `collect` checkpoints each problem it reads | Accepted |
 | [0063](0063-generate-token-budget.md) | `generate` gives each completion room for a test kit | Accepted (amended by [0067](0067-teacher-calls-stream-and-say-who-served-them.md)) |
-| [0064](0064-free-inference-tiers-as-teachers.md) | Free inference tiers as extra teachers | Proposed |
+| [0064](0064-free-inference-tiers-as-teachers.md) | Free inference tiers as extra teachers | Accepted (amended by [0068](0068-teachers-from-several-providers-as-built.md)) |
 | [0065](0065-codeforces-routes.md) | `collect` reaches Codeforces through a relay, and reads Luogu's copy as a last resort | Accepted |
 | [0066](0066-no-wasted-spend.md) | Nodes stop resumably before their deadline, teacher completions are kept, and stages carry inputs they do not change | Accepted |
 | [0067](0067-teacher-calls-stream-and-say-who-served-them.md) | Teacher calls stream, ask only providers that take every parameter, and say who served them | Accepted |
+| [0068](0068-teachers-from-several-providers-as-built.md) | Teachers from several providers, as built | Accepted (amended by [0069](0069-a-spent-teacher-quota-stops-the-stage.md)) |
+| [0069](0069-a-spent-teacher-quota-stops-the-stage.md) | A spent teacher quota stops the stage for the user to resume | Accepted |

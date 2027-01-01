@@ -55,6 +55,7 @@ from distillery.core.api.plugin import (
     node_store,
 )
 from distillery.core.api.program import (
+    EXIT_QUOTA_SPENT,
     EXIT_RESUMABLE,
     NO_INPUTS,
     Carried,
@@ -118,7 +119,11 @@ from distillery.core.api.teacher import (
     ReasoningEffort,
     TeacherClient,
     TeacherError,
+    TeacherModel,
+    TeacherParams,
+    TeacherQuotaError,
     TeacherRejectedError,
+    TeacherSection,
 )
 from distillery.core.api.tracker import RunOutcome, StageRunInfo, TrackedStage, Tracker
 from distillery.core.api.work import Done, WorkLog
@@ -126,6 +131,7 @@ from distillery.core.api.work import Done, WorkLog
 __all__ = [
     "DEFAULT_NOTIFIED",
     "EVENT_NAMES",
+    "EXIT_QUOTA_SPENT",
     "EXIT_RESUMABLE",
     "HUB_COMMIT_PATTERN",
     "HUB_REPOSITORY_PATTERN",
@@ -214,7 +220,11 @@ __all__ = [
     "TeacherClient",
     "TeacherCost",
     "TeacherError",
+    "TeacherModel",
+    "TeacherParams",
+    "TeacherQuotaError",
     "TeacherRejectedError",
+    "TeacherSection",
     "TrackedStage",
     "Tracker",
     "UnknownPluginError",

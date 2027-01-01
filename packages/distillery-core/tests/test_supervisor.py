@@ -26,6 +26,7 @@ from distillery.core.api import (
 )
 from distillery.core.api.plugin import STORE_ENV
 from distillery.core.api.program import (
+    EXIT_QUOTA_SPENT,
     NO_INPUTS,
     Carried,
     StageInputs,
@@ -50,6 +51,7 @@ from distillery.core.run import (
 )
 from distillery.core.run.layout import RunLayout
 from distillery.core.supervisor import (
+    QUOTA_SPENT,
     STDERR_TAIL_LINES,
     STDERR_TAIL_WIDTH,
     Supervisor,
@@ -268,10 +270,10 @@ _PROGRESS = ["bar 1%", "bar 100%" + "x" * 2 * STDERR_TAIL_WIDTH]
 
 class _CrashingProgram:
     """Writes a file named after the try into ``output_dir`` and ``_LOG_LINES`` and the
-    ``_PROGRESS`` bar to stderr, then crashes, ``crashes`` times (always, if ``None``), then
-    succeeds. With ``orphan_seconds``, it first starts a process that keeps its stdout and
-    stderr open that long after it ends. With ``hang_seconds``, it ignores every command for
-    that long before it exits. Each try first reports ``reports`` on stdout."""
+    ``_PROGRESS`` bar to stderr, then exits with ``code``, ``crashes`` times (always, if
+    ``None``), then succeeds. With ``orphan_seconds``, it first starts a process that keeps its
+    stdout and stderr open that long after it ends. With ``hang_seconds``, it ignores every
+    command for that long before it exits. Each try first reports ``reports`` on stdout."""
 
     implementation_version = "1"
     params_model: type[BaseModel] = BaseModel
@@ -283,8 +285,10 @@ class _CrashingProgram:
         orphan_seconds: float = 0,
         hang_seconds: float = 0,
         reports: Sequence[StageMessage] = (),
+        code: int = 3,
     ) -> None:
         self.crashes = crashes
+        self.code = code
         self.reports = [report.model_dump_json() for report in reports]
         self.orphan_seconds = orphan_seconds
         self.hang_seconds = hang_seconds
@@ -298,7 +302,7 @@ class _CrashingProgram:
 
     def command(self, context_file: Path) -> list[str]:
         self.starts += 1
-        code = 3 if self.crashes is None or self.starts <= self.crashes else 0
+        code = self.code if self.crashes is None or self.starts <= self.crashes else 0
         script = (
             "import json, pathlib, subprocess, sys, time\n"
             "subprocess.Popen([sys.executable, '-c', "
@@ -331,6 +335,20 @@ def test_crashes_are_retried_then_fail(
     )
     assert stage.attempts[-1].ended is not None
     assert stage.attempts[-1].ended.reason == stage.reason
+
+
+def test_a_stage_whose_teacher_quota_is_spent_ends_stopped_for_the_user_to_resume(
+    store: InMemoryStore, repo: RunRepository, tmp_path: Path
+) -> None:
+    repo.create(_plan())
+    repo.update(_provisioning(FIRST, "a1", "k1"))
+    program = _CrashingProgram(code=EXIT_QUOTA_SPENT)
+    supervisor = _supervisor(store, tmp_path, programs={StageKind.NOOP: program})
+    assert asyncio.run(supervisor.run()) is StageStatus.STOPPED_QUOTA
+    assert program.starts == 1
+    stage = repo.state().stage(FIRST)
+    assert (stage.status, stage.reason) == (StageStatus.STOPPED_QUOTA, QUOTA_SPENT)
+    assert stage.status.is_resumable
 
 
 def test_the_input_files_the_last_try_carried_are_committed_without_being_downloaded(

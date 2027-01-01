@@ -1,6 +1,6 @@
 # ADR-0004: Run and stage domain model
 
-- **Status:** Accepted; the `noop` stage kind added by [ADR-0035](0035-m1-as-delivered-and-roadmap.md)
+- **Status:** Accepted; the `noop` stage kind added by [ADR-0035](0035-m1-as-delivered-and-roadmap.md); the `stopped:quota` status added by [ADR-0069](0069-a-spent-teacher-quota-stops-the-stage.md)
 - **Date:** 2026-12-02
 
 ## Context
