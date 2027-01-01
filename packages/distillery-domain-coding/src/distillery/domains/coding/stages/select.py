@@ -1,11 +1,11 @@
 """The ``select`` stage: chooses the training problems from the ``open-r1/codeforces`` dataset at
 ``revision`` and writes them as a coding set (ADR-0070).
 
-Of the dataset's problems that read standard input, are not interactive, have a rating and are
-judged on tests (``distillery.domains.coding.openr1``), those that could be in the eval set named
-by ``eval_set`` are excluded (``distillery.domains.coding.contamination``). The rest are taken in
-turn from each difficulty in a seeded order until ``size`` of them are read. A problem whose
-samples cannot be read, or that has no tests, is excluded and the next one taken.
+Of the dataset's problems that are stated in text, read standard input, are not interactive,
+have a rating and are judged on tests (``distillery.domains.coding.openr1``), those that could be
+in the eval set named by ``eval_set`` are excluded (``distillery.domains.coding.contamination``).
+The rest are taken in turn from each difficulty in a seeded order until ``size`` of them are read.
+A problem whose samples cannot be read, or that has no tests, is excluded and the next one taken.
 
 Each problem's Python time limit is its Codeforces limit times ``time_factor``, since its limit
 was set for C++ and no Python solution is run to calibrate it. A problem with a checker is judged
