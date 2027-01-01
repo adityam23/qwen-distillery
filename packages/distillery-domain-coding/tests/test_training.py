@@ -7,6 +7,7 @@ import pytest
 from pydantic import JsonValue, ValidationError
 
 from distillery.core.api import (
+    DATASET_FILE,
     EXIT_RESUMABLE,
     Carried,
     ChatMessage,
@@ -45,7 +46,6 @@ from distillery.domains.coding.testing import (
 )
 from distillery.domains.coding.training import (
     COMPLETIONS_FILE,
-    DATASET_FILE,
     Chat,
     Solved,
     read_solutions,

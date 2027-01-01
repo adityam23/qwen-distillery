@@ -199,6 +199,10 @@ class StageProgram(Protocol):
         ...
 
 
+def _runs_anywhere(_params: BaseModel, _inputs: Sequence[StageKind]) -> None:
+    """Refuses no params with any inputs the stage takes."""
+
+
 @dataclass(frozen=True)
 class ModuleProgram[P: BaseModel]:
     """A ``StageProgram`` whose stage process runs ``module`` with the interpreter that runs the
@@ -210,16 +214,16 @@ class ModuleProgram[P: BaseModel]:
     estimate: Callable[[P], timedelta]
     """How long the stage runs with the params the planner validated, without node start-up."""
     inputs: StageInputs
-    check_params: Callable[[P], None] = lambda _: None
-    """Raises ``ValueError`` when the params the planner validated cannot run, for what their
-    model cannot check alone."""
+    check_params: Callable[[P, Sequence[StageKind]], None] = _runs_anywhere
+    """Raises ``ValueError`` when the params the planner validated cannot run with stages of the
+    kinds given as inputs, for what their model cannot check alone."""
 
     def estimate_duration(self, params: BaseModel) -> timedelta:
         return self.estimate(self._own(params))
 
     def check(self, params: BaseModel, inputs: Sequence[StageKind]) -> None:
         self.inputs.check(inputs)
-        self.check_params(self._own(params))
+        self.check_params(self._own(params), inputs)
 
     def _own(self, params: BaseModel) -> P:
         if not isinstance(params, self.params_model):
@@ -244,7 +248,7 @@ def fixed_duration_program[P: FixedDurationParams](
     implementation_version: str,
     params_model: type[P],
     inputs: StageInputs,
-    check_params: Callable[[P], None] = lambda _: None,
+    check_params: Callable[[P, Sequence[StageKind]], None] = _runs_anywhere,
 ) -> ModuleProgram[P]:
     """The program of a stage whose process runs ``module`` and whose params state its
     duration."""

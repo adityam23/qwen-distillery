@@ -6,7 +6,7 @@ problems' tests, and adds its own file::
 
     completions.jsonl.gz   solve: every completion the solvers gave
     solutions.jsonl.gz     verify: the solutions kept; summarise: with their summaries
-    train.jsonl.gz         dataset: one chat per solution
+    train.jsonl.gz         dataset: one chat per solution, which train_sft trains on
 """
 
 from collections.abc import Iterable, Iterator
@@ -17,7 +17,6 @@ from distillery.core.api import ChatMessage, FrozenModel, read_records, write_re
 
 COMPLETIONS_FILE: Final = "completions.jsonl.gz"
 SOLUTIONS_FILE: Final = "solutions.jsonl.gz"
-DATASET_FILE: Final = "train.jsonl.gz"
 
 
 class Solved(FrozenModel):

@@ -19,7 +19,7 @@ Choices that are not settings are fixed here and covered by the program's
 from pathlib import Path
 from typing import Final
 
-from distillery.core.api import StageContext
+from distillery.core.api import DATASET_FILE, StageContext
 from distillery.engines.axolotl.params import TrainSftParams
 
 TRAINER_PLUGIN: Final = "distillery.engines.axolotl.trainer.DistilleryPlugin"
@@ -36,10 +36,8 @@ def axolotl_config(
         "revision_of_model": params.base_model_revision,
         "chat_template": params.chat_template,
         "datasets": [
-            {
-                "path": params.dataset,
-                "revision": params.dataset_revision,
-                "data_files": params.dataset_file,
+            _source(params, context)
+            | {
                 "split": f"train[:{params.max_examples}]",
                 "type": "chat_template",
                 "field_messages": params.messages_field,
@@ -80,3 +78,18 @@ def axolotl_config(
         "auto_resume_from_checkpoints": False,
         "plugins": [TRAINER_PLUGIN],
     }
+
+
+def _source(params: TrainSftParams, context: StageContext) -> dict[str, object]:
+    """Where the chats are read: the pinned file of the Hub dataset the params name, or else the
+    chats file of the ``dataset`` stage the stage needs, as JSON lines."""
+    if params.dataset is not None:
+        return {
+            "path": params.dataset,
+            "revision": params.dataset_revision,
+            "data_files": params.dataset_file,
+        }
+    given = context.only_input()
+    if given is None:
+        raise ValueError("a train_sft stage without a Hub dataset needs a dataset stage")
+    return {"path": str(given / DATASET_FILE), "ds_type": "json"}

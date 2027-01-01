@@ -24,4 +24,4 @@ The stages run in the `coding-builder` image, which has the sandbox and the teac
 
 - The problems that `verify` excludes for want of a passing solution are listed with the reason in its `excluded.jsonl.gz`. Solving those with a paid model is a later stage, not built: the free models solve first, and the $10 left on the account is kept for that.
 - 250 problems, two models and four samples are 2,000 requests, and their summaries some 500 more, so a run with free models takes about three days of OpenRouter's 1,000 requests a day, resumed by hand each day (ADR-0069).
-- `train_sft` trains only on a pinned Hub dataset (ADR-0038), so training on this set needs it to read a stage's output first.
+- `train_sft` trains on the `dataset` stage's output (ADR-0072).

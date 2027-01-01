@@ -102,7 +102,7 @@ from distillery.core.api.secrets import (
     SecretRef,
     resolve_secrets,
 )
-from distillery.core.api.stage import NonSemantic, StageKind, StageStatus
+from distillery.core.api.stage import DATASET_FILE, NonSemantic, StageKind, StageStatus
 from distillery.core.api.store import (
     ArtifactStore,
     ETag,
@@ -129,6 +129,7 @@ from distillery.core.api.tracker import RunOutcome, StageRunInfo, TrackedStage, 
 from distillery.core.api.work import Done, WorkLog
 
 __all__ = [
+    "DATASET_FILE",
     "DEFAULT_NOTIFIED",
     "EVENT_NAMES",
     "EXIT_QUOTA_SPENT",

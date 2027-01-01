@@ -9,7 +9,7 @@ from distillery.core.testing import check_engine_image, check_stage_entry_point
 from distillery.engines.axolotl import runtime
 from distillery.engines.axolotl.params import TrainSftParams
 from distillery.engines.axolotl.program import AXOLOTL_VERSION, PROGRAM
-from distillery.engines.axolotl.testing import sft_params
+from distillery.engines.axolotl.testing import sft_params, staged_sft_params
 
 
 def test_entry_point_names_the_program() -> None:
@@ -48,6 +48,8 @@ def test_estimate_is_startup_plus_time_per_example() -> None:
         {"dataset_revision": "A" * 40},
         {"max_examples": 0},
         {"lora_target_modules": []},
+        {"dataset_file": None},
+        {"dataset": None},
     ],
 )
 def test_rejects_unpinned_or_empty_settings(override: dict[str, object]) -> None:
@@ -55,8 +57,16 @@ def test_rejects_unpinned_or_empty_settings(override: dict[str, object]) -> None
         TrainSftParams.model_validate(sft_params() | override)
 
 
-def test_trains_on_its_hub_dataset_and_takes_no_input_stage() -> None:
-    params = TrainSftParams.model_validate(sft_params())
-    PROGRAM.check(params, [])
-    with pytest.raises(ValueError, match="at most 0"):
-        PROGRAM.check(params, [StageKind.PUBLISH])
+def test_trains_on_its_hub_dataset_or_on_the_chats_of_a_dataset_stage() -> None:
+    hub = TrainSftParams.model_validate(sft_params())
+    staged = TrainSftParams.model_validate(staged_sft_params())
+    PROGRAM.check(hub, [])
+    PROGRAM.check(staged, [StageKind.DATASET])
+    with pytest.raises(ValueError, match="so it takes no Hub dataset"):
+        PROGRAM.check(hub, [StageKind.DATASET])
+    with pytest.raises(ValueError, match="has nothing to train on"):
+        PROGRAM.check(staged, [])
+    with pytest.raises(ValueError, match="cannot take the outputs of publish"):
+        PROGRAM.check(staged, [StageKind.PUBLISH])
+    with pytest.raises(ValueError, match="at most 1"):
+        PROGRAM.check(staged, [StageKind.DATASET] * 2)

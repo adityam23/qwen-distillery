@@ -1,6 +1,6 @@
 # ADR-0038: The Axolotl `train_sft` stage
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0072](0072-train-sft-on-a-dataset-stage.md))
 - **Date:** 2026-12-07
 - **Amends:** ADR-0007 (adapter mechanics and learning-rate schedule in M2 slice 1).
 

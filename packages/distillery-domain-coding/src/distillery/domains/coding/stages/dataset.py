@@ -4,7 +4,7 @@ summary (ADR-0071).
 Each chat is the eval suite's question about the problem (``distillery.domains.coding.suite.
 prompt``) and an answer that thinks through the summary in a ``<think>`` block and then gives the
 program in one ``python`` code block, as Qwen's reasoning models answer. The chats are written in
-``train.jsonl.gz``, in the order of the solutions' ids;
+``train.jsonl.gz``, which ``train_sft`` trains on (ADR-0072), in the order of the solutions' ids;
 the problems and their tests are not passed on.
 """
 
@@ -12,6 +12,7 @@ import sys
 from typing import Final
 
 from distillery.core.api import (
+    DATASET_FILE,
     ChatMessage,
     FixedDurationParams,
     Role,
@@ -26,7 +27,7 @@ from distillery.domains.coding.layout import TESTS_DIR
 from distillery.domains.coding.records import Problem
 from distillery.domains.coding.stages import builder_program, input_set
 from distillery.domains.coding.suite import prompt
-from distillery.domains.coding.training import DATASET_FILE, Chat, Solved, read_solutions
+from distillery.domains.coding.training import Chat, Solved, read_solutions
 
 
 class DatasetParams(FixedDurationParams):

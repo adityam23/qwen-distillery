@@ -4,6 +4,7 @@ It imports neither vLLM nor torch, so the CLI and the watcher can plan a stage w
 The stage process runs ``distillery.engines.vllm.runtime`` in the engine image.
 """
 
+from collections.abc import Sequence
 from typing import Final, cast
 
 from distillery.core.api import (
@@ -23,7 +24,7 @@ _REVISION: Final = "1"
 """The revision of this package's own merge, generation and scoring."""
 
 
-def check_suite(params: EvalParams) -> None:
+def check_suite(params: EvalParams, _inputs: Sequence[StageKind]) -> None:
     """Raises ``ValueError`` unless the domain names the suite. The planner checks this before
     the run spends anything, with the domain plugin built from its settings as the plan holds
     them, no secret resolved."""
