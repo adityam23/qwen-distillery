@@ -6,7 +6,7 @@ program is one execution. A solution of a function-call problem is judged as the
 harness makes of it. Judging runs each program's tests in rounds over every program being
 judged, so the sandbox stays busy, and a program stops at its first failing test. Outputs are
 checked outside the sandbox by the ICPC default validator, or inside it by the problem's own
-validator, compiled there once per problem.
+validator, compiled there once per problem, or by its Python checker.
 """
 
 import hashlib
@@ -24,6 +24,7 @@ from typing import Final
 from distillery.core.api import ExecLimits, ExecRequest, ExecResult, SandboxPool
 from distillery.domains.coding.harness import runnable
 from distillery.domains.coding.records import (
+    CheckerJudge,
     DefaultJudge,
     Judge,
     Language,
@@ -38,6 +39,8 @@ PYTHON: Final = str(Path(sys.base_prefix, "bin", "python3"))
 
 VALIDATOR_ACCEPTS: Final = 42
 VALIDATOR_REJECTS: Final = 43
+CHECKER_ACCEPTS: Final = frozenset({"1", "100"})
+"""What a Python checker prints for a right output, a full score out of 1 or out of 100."""
 
 COMPILE_LIMITS: Final = ExecLimits(
     cpu_seconds=120,
@@ -217,19 +220,20 @@ class Judging:
                 verdicts[check.key] = compare(
                     judge, check.output.decode(errors="replace"), check.test.answer
                 )
+            elif isinstance(judge, CheckerJudge):
+                requests.append(_checker_request(check, judge))
             elif check.problem_id in broken:
                 verdicts[check.key] = f"validator does not compile: {broken[check.problem_id]}"
             else:
                 binary = self._validators[check.problem_id]
                 assert isinstance(binary, bytes)
                 requests.append(_validate_request(check, binary, judge))
+        by_key = {check.key: judges[check.problem_id] for check in checks}
         for result in self._sandbox.run(requests):
-            if result.exit_code == VALIDATOR_ACCEPTS:
-                verdicts[result.id] = None
-            elif result.exit_code == VALIDATOR_REJECTS:
-                verdicts[result.id] = f"wrong answer: {_tail(result.stdout)}"
+            if isinstance(by_key[result.id], CheckerJudge):
+                verdicts[result.id] = _checker_verdict(result)
             else:
-                verdicts[result.id] = f"validator failed ({_ending(result)})"
+                verdicts[result.id] = _validator_verdict(result)
         return {check.key: verdicts[check.key] for check in checks}
 
     def _rounds(
@@ -430,6 +434,37 @@ def _validate_request(check: Check, binary: bytes, judge: ValidatorJudge) -> Exe
         },
         limits=VALIDATE_LIMITS,
     )
+
+
+def _validator_verdict(result: ExecResult) -> str | None:
+    if result.exit_code == VALIDATOR_ACCEPTS:
+        return None
+    if result.exit_code == VALIDATOR_REJECTS:
+        return f"wrong answer: {_tail(result.stdout)}"
+    return f"validator failed ({_ending(result)})"
+
+
+def _checker_request(check: Check, judge: CheckerJudge) -> ExecRequest:
+    return ExecRequest(
+        id=check.key,
+        command=(PYTHON, "-I", "checker.py", "input", "answer", "output"),
+        files={
+            "checker.py": judge.source.encode(),
+            "input": check.test.input.encode(),
+            "answer": check.test.answer.encode(),
+            "output": check.output,
+        },
+        limits=VALIDATE_LIMITS,
+    )
+
+
+def _checker_verdict(result: ExecResult) -> str | None:
+    printed = "".join(result.stdout.decode(errors="replace").split())
+    if printed in CHECKER_ACCEPTS:
+        return None
+    if result.exit_code != 0 or result.timed_out:
+        return f"checker failed ({_ending(result)}): {_tail(result.stderr)}"
+    return f"wrong answer: the checker printed {printed[:40]!r}"
 
 
 def _ending(result: ExecResult) -> str:

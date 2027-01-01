@@ -45,7 +45,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
 | [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
 | [0041](0041-synchronous-sandbox-interface.md) | The sandbox interface is synchronous | Accepted |
-| [0042](0042-post-release-coding-eval-set.md) | A post-release coding eval set | Accepted (amended by [0048](0048-intermediate-eval-subset.md), [0049](0049-coding-eval-set-builder-as-built.md), [0052](0052-codeforces-source.md), [0054](0054-generate-stage.md), [0055](0055-agree-stage.md), [0056](0056-atcoder-and-codechef-sources.md), [0057](0057-leetcode-source-and-function-call-problems.md) and [0058](0058-coci-and-usaco-sources.md)) |
+| [0042](0042-post-release-coding-eval-set.md) | A post-release coding eval set | Accepted (amended by [0048](0048-intermediate-eval-subset.md), [0049](0049-coding-eval-set-builder-as-built.md), [0052](0052-codeforces-source.md), [0054](0054-generate-stage.md), [0055](0055-agree-stage.md), [0056](0056-atcoder-and-codechef-sources.md), [0057](0057-leetcode-source-and-function-call-problems.md), [0058](0058-coci-and-usaco-sources.md) and [0070](0070-training-problems-from-open-r1-codeforces.md)) |
 | [0043](0043-eval-set-builder-as-stages.md) | The eval set is built by a pipeline of stages on a CPU pod | Accepted (amended by [0049](0049-coding-eval-set-builder-as-built.md), [0054](0054-generate-stage.md) and [0055](0055-agree-stage.md)) |
 | [0044](0044-eval-stage-and-m2-scope.md) | The `eval` stage, and the rest of M2 | Accepted (amended by [0060](0060-eval-stage-as-built.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
 | [0045](0045-local-sandbox-as-built.md) | The local sandbox as built | Accepted |
@@ -73,3 +73,5 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0067](0067-teacher-calls-stream-and-say-who-served-them.md) | Teacher calls stream, ask only providers that take every parameter, and say who served them | Accepted |
 | [0068](0068-teachers-from-several-providers-as-built.md) | Teachers from several providers, as built | Accepted (amended by [0069](0069-a-spent-teacher-quota-stops-the-stage.md)) |
 | [0069](0069-a-spent-teacher-quota-stops-the-stage.md) | A spent teacher quota stops the stage for the user to resume | Accepted |
+| [0070](0070-training-problems-from-open-r1-codeforces.md) | Training problems from `open-r1/codeforces`, judged by its Python checkers | Accepted |
+| [0071](0071-training-set-stages.md) | The training set is built by `solve`, `verify`, `summarise` and `dataset` | Accepted |

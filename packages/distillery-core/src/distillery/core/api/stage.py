@@ -14,6 +14,11 @@ class StageKind(StrEnum):
     AGREE = "agree"
     FILTER = "filter"
     PUBLISH = "publish"
+    SELECT = "select"
+    SOLVE = "solve"
+    VERIFY = "verify"
+    SUMMARISE = "summarise"
+    DATASET = "dataset"
     TRAIN_SFT = "train_sft"
     EVAL = "eval"
 

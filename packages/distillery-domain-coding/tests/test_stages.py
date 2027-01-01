@@ -58,9 +58,21 @@ from distillery.domains.coding.records import (
     ValidatorJudge,
     python,
 )
-from distillery.domains.coding.stages import agree, collect, generate, input_set, publish
+from distillery.domains.coding.stages import (
+    Judged,
+    agree,
+    collect,
+    dataset,
+    generate,
+    input_set,
+    publish,
+    select,
+    solve,
+    summarise,
+    verify,
+)
 from distillery.domains.coding.stages import filter as filter_stage
-from distillery.domains.coding.stages.filter import FilterParams, Judged, decide
+from distillery.domains.coding.stages.filter import FilterParams, decide
 from distillery.domains.coding.stages.generate import BUDGET_SPENT, OUTSIDE_SAMPLE
 from distillery.domains.coding.stages.publish import (
     Published,
@@ -105,6 +117,11 @@ SANDBOX: dict[str, JsonValue] = {"kind": "local"}
         (StageKind.AGREE, agree.PROGRAM),
         (StageKind.FILTER, filter_stage.PROGRAM),
         (StageKind.PUBLISH, publish.PROGRAM),
+        (StageKind.SELECT, select.PROGRAM),
+        (StageKind.SOLVE, solve.PROGRAM),
+        (StageKind.VERIFY, verify.PROGRAM),
+        (StageKind.SUMMARISE, summarise.PROGRAM),
+        (StageKind.DATASET, dataset.PROGRAM),
     ],
 )
 def test_installs_the_builder_stages(kind: StageKind, program: StageProgram) -> None:
@@ -127,6 +144,11 @@ def test_a_builder_stage_reads_exactly_one_input(tmp_path: Path) -> None:
         (agree.PROGRAM, [StageKind.GENERATE], StageKind.COLLECT),
         (filter_stage.PROGRAM, [StageKind.AGREE], StageKind.GENERATE),
         (publish.PROGRAM, [StageKind.FILTER], StageKind.AGREE),
+        (select.PROGRAM, [], StageKind.COLLECT),
+        (solve.PROGRAM, [StageKind.SELECT], StageKind.VERIFY),
+        (verify.PROGRAM, [StageKind.SOLVE], StageKind.SELECT),
+        (summarise.PROGRAM, [StageKind.VERIFY], StageKind.SOLVE),
+        (dataset.PROGRAM, [StageKind.SUMMARISE], StageKind.VERIFY),
     ],
 )
 def test_each_builder_stage_takes_the_set_of_the_stage_before_it(

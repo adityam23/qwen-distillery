@@ -13,7 +13,7 @@ The user chose to resume such a run by hand each day rather than have the core w
 ## Decision
 
 - A teacher plugin raises `TeacherQuotaError`, a new `TeacherError` in `distillery.core.api`, when its provider refuses every request until a quota of the account resets. The `openai_compatible` plugin raises it at once, without retrying, for a `429` whose message names OpenRouter's `free-models-per-day` limit. Other `429`s are still retried as rate limits.
-- A stage that meets it starts no more calls, lets those in flight finish, checkpoints, and exits with the new `EXIT_QUOTA_SPENT` (76). The coding stages' shared asking loop (`distillery.domains.coding.asking`) does this for `generate`.
+- A stage that meets it starts no more calls, lets those in flight finish, checkpoints, and exits with the new `EXIT_QUOTA_SPENT` (76). The coding stages' shared asking loop (`distillery.domains.coding.asking`) does this for `generate`, `solve` and `summarise`.
 - The supervisor ends such an attempt `stopped:quota`, a new resumable stage status, with the reason "a teacher's quota is spent: resume the run once it resets". It does not restart it on another node.
 - Nothing else changes. With no stage able to move and none failed, the watcher settles the run `stopped`, as it does for `stopped:user`, and notifies. Once the quota resets, `distillery resume` puts the stage back to `pending`, and it carries on from its checkpoint. Completions already received are kept in the store (`CachedTeacher`, ADR-0066), so none is asked for twice.
 

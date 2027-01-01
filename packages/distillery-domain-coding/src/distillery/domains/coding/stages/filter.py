@@ -28,7 +28,6 @@ from pydantic import Field
 from distillery.core.api import (
     EXIT_RESUMABLE,
     CheckpointedParams,
-    Done,
     FixedDurationParams,
     SandboxParams,
     SandboxPool,
@@ -49,8 +48,10 @@ from distillery.domains.coding.records import (
     Program,
 )
 from distillery.domains.coding.stages import (
+    Judged,
     builder_program,
     input_set,
+    record_judged,
     write_set,
 )
 
@@ -68,15 +69,6 @@ PROGRAM: Final = builder_program(
     "distillery.domains.coding.stages.filter", FilterParams, one_input(StageKind.AGREE)
 )
 """What the ``filter`` entry point names."""
-
-
-class Judged(Done):
-    """How one reference did: ``id`` is ``<problem id>#<number>``."""
-
-    problem_id: str
-    passed: bool
-    detail: str
-    seconds: float
 
 
 def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | None = None) -> int:
@@ -98,18 +90,8 @@ def run(context: StageContext, channel: StageChannel, sandbox: SandboxPool | Non
         lambda submission: Limits(params.reference_seconds, memory[submission.problem_id]),
         lambda problem: list(given.read_tests(problem)),
     )
-    for submission, outcome in outcomes:
-        work.record(
-            Judged(
-                id=submission.id,
-                problem_id=submission.problem_id,
-                passed=outcome.passed,
-                detail=outcome.detail,
-                seconds=outcome.seconds,
-            )
-        )
-        if work.stop_requested():
-            return EXIT_RESUMABLE
+    if record_judged(work, outcomes):
+        return EXIT_RESUMABLE
     problems, excluded = decide(candidates, broken, work.done.values(), params)
     write_set(given, context.output_dir, channel, problems, excluded)
     return 0

@@ -1,12 +1,14 @@
 """Asking teachers for the completions of a stage's calls, within a budget, checkpointed in a
-``WorkLog``: the one loop of every coding stage that asks teachers, which ``generate`` is.
+``WorkLog``: the one loop of every coding stage that asks teachers (``generate``, ``solve`` and
+``summarise``).
 
 Up to ``concurrency`` completions are asked for at once. Once the completions have cost
 ``budget_usd``, no more are started; those in flight still finish, so the spend can pass the budget
 by what they cost. Each completion's cost is reported, failed ones included, under ``<teacher name>
 <model>`` before the completion is recorded, so a checkpoint never holds a completion whose cost was
 not reported. A completion cut short at its ``max_tokens`` counts as a failure, which names the
-provider and how many tokens it spent reasoning, and keeps no text. When a teacher's quota is spent
+provider and how many tokens it spent reasoning, and keeps neither text nor reasoning. A whole
+completion's reasoning is kept only for a stage that asks for it. When a teacher's quota is spent
 (``TeacherQuotaError``), no more calls are started, those in flight finish, and the stage
 checkpoints and exits with ``EXIT_QUOTA_SPENT`` for the user to resume once the quota resets
 (ADR-0069).
@@ -71,6 +73,7 @@ class Completion(Done):
 
     call: Call
     text: str
+    reasoning: str
     failure: str | None
     """Why the teacher gave no usable answer, such as a completion cut short."""
     cost_usd: Decimal
@@ -84,7 +87,7 @@ def no_follow_up(completion: Completion) -> Sequence[Call]:  # noqa: ARG001
 class Asking:
     """Asks ``teacher``, or else the teachers ``params`` builds on the node, for the completions
     of calls, each as ``request`` builds it, within the budget of ``params``, recording them in
-    ``work``."""
+    ``work``, with their reasoning if ``keep_reasoning``."""
 
     def __init__(
         self,
@@ -95,12 +98,14 @@ class Asking:
         follow_up: Callable[[Completion], Sequence[Call]] = no_follow_up,
         *,
         teacher: TeacherClient | None = None,
+        keep_reasoning: bool = False,
     ) -> None:
         self._teacher = params.node_teacher() if teacher is None else teacher
         self._params = params
         self._channel = channel
         self._request = request
         self._follow_up = follow_up
+        self._keep_reasoning = keep_reasoning
         self.work = WorkLog(context, channel, Completion, params.checkpoint_interval)
         done = self.work.done.values()
         self._spent = sum((completion.cost_usd for completion in done), Decimal())
@@ -168,6 +173,7 @@ class Asking:
             id=call.id,
             call=call,
             text=result.text,
+            reasoning=result.reasoning if self._keep_reasoning else "",
             failure=None,
             cost_usd=result.cost,
         )
@@ -185,4 +191,4 @@ class Asking:
 
 
 def _failed(call: Call, failure: str, cost: Decimal) -> Completion:
-    return Completion(id=call.id, call=call, text="", failure=failure, cost_usd=cost)
+    return Completion(id=call.id, call=call, text="", reasoning="", failure=failure, cost_usd=cost)

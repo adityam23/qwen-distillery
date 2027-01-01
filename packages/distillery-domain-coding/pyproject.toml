@@ -1,7 +1,7 @@
 [project]
 name = "distillery-domain-coding"
 version = "0.0.0"
-description = "Coding domain: the post-release coding eval set, its builder stages and its eval suite."
+description = "Coding domain: the post-release coding eval set, its builder stages and its eval suite, and the stages that build a training set."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
@@ -11,6 +11,7 @@ dependencies = [
     "httpx>=0.28",
     "huggingface-hub>=1.0",
     "pdfminer.six>=20260107",
+    "pyarrow>=22",
     "pydantic>=2.10",
     "pyyaml>=6.0",
 ]
@@ -28,6 +29,11 @@ generate = "distillery.domains.coding.stages.generate:PROGRAM"
 agree = "distillery.domains.coding.stages.agree:PROGRAM"
 filter = "distillery.domains.coding.stages.filter:PROGRAM"
 publish = "distillery.domains.coding.stages.publish:PROGRAM"
+select = "distillery.domains.coding.stages.select:PROGRAM"
+solve = "distillery.domains.coding.stages.solve:PROGRAM"
+verify = "distillery.domains.coding.stages.verify:PROGRAM"
+summarise = "distillery.domains.coding.stages.summarise:PROGRAM"
+dataset = "distillery.domains.coding.stages.dataset:PROGRAM"
 
 [project.entry-points."distillery.domains"]
 coding = "distillery.domains.coding.domain:PLUGIN"

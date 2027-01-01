@@ -13,6 +13,7 @@ from distillery.domains.coding.judge import (
     compare,
 )
 from distillery.domains.coding.records import (
+    CheckerJudge,
     DefaultJudge,
     Judge,
     Language,
@@ -22,6 +23,7 @@ from distillery.domains.coding.records import (
     python,
 )
 from distillery.domains.coding.testing import (
+    CHECKER,
     CPP_SOLUTION,
     GENERATOR,
     SAMPLE,
@@ -36,6 +38,7 @@ from distillery.domains.coding.testing import (
 DEFAULT = DefaultJudge()
 LIMITS = Limits(time_seconds=1.0, memory_bytes=256 * 2**20)
 VALIDATED = ValidatorJudge(sources={"validate.cpp": VALIDATOR})
+CHECKED = CheckerJudge(source=CHECKER)
 
 
 @pytest.mark.parametrize(
@@ -159,14 +162,18 @@ def test_checks_outputs_by_each_problem_judge_in_order() -> None:
             Check("default-wrong", "d", SAMPLE, b"4\n"),
             Check("validated-right", "v", SAMPLE, b"3"),
             Check("validated-wrong", "v", SAMPLE, b"5"),
+            Check("checked-right", "c", SAMPLE, b"3\n"),
+            Check("checked-wrong", "c", SAMPLE, b"5\n"),
         ],
-        {"d": DEFAULT, "v": VALIDATED},
+        {"d": DEFAULT, "v": VALIDATED, "c": CHECKED},
     )
     assert list(verdicts.items()) == [
         ("default-right", None),
         ("default-wrong", "wrong answer: token 1 is '4', expected '3'"),
         ("validated-right", None),
         ("validated-wrong", "wrong answer: expected 3"),
+        ("checked-right", None),
+        ("checked-wrong", "wrong answer: the checker printed '0'"),
     ]
 
 
@@ -200,6 +207,19 @@ def test_a_validator_that_crashes_fails_the_program() -> None:
     crashing = ValidatorJudge(sources={"validate.cpp": "int main() { return 1; }"})
     assert _judge({"right": SOLUTION}, crashing)["right"].detail == (
         "test 1: validator failed (exit 1)"
+    )
+
+
+def test_judges_with_a_python_checker() -> None:
+    outcomes = _judge({"right": SOLUTION, "wrong": WRONG_SOLUTION}, CHECKED)
+    assert outcomes["right"].passed
+    assert outcomes["wrong"].detail == "test 1: wrong answer: the checker printed '0'"
+
+
+def test_a_checker_that_crashes_fails_the_program() -> None:
+    crashing = CheckerJudge(source="raise SystemExit('no')")
+    assert _judge({"right": SOLUTION}, crashing)["right"].detail == (
+        "test 1: checker failed (exit 1): no"
     )
 
 

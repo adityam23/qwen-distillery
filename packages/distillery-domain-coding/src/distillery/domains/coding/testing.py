@@ -1,6 +1,7 @@
 """Stand-ins for the coding domain's tests: tiny ICPC packages in both versions of the format,
 contest archives, PDFs, and Codeforces, AtCoder, CodeChef, COCI and USACO served over a fake
-transport, doocs/leetcode in a local git repository, teachers' answers, and sample records.
+transport, doocs/leetcode in a local git repository, the open-r1/codeforces dataset in local
+parquet files, a Hub that serves a set on disk, teachers' answers, and sample records.
 
 Every problem is the same: print the sum of two integers.
 """
@@ -11,12 +12,15 @@ import json
 import tempfile
 import zipfile
 from collections.abc import Collection, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, BinaryIO, Final, Literal, cast
 
 import httpx
+import pyarrow as pa  # pyright: ignore[reportMissingTypeStubs]
+import pyarrow.parquet as pq  # pyright: ignore[reportMissingTypeStubs]
 import yaml
 from pydantic import JsonValue
 
@@ -26,6 +30,7 @@ from distillery.domains.coding.atcoder import SITE as ATCODER_SITE
 from distillery.domains.coding.coci import SITE as COCI_SITE
 from distillery.domains.coding.codechef import API as CODECHEF_API
 from distillery.domains.coding.codeforces import SITE
+from distillery.domains.coding.domain import CodingDomainSettings
 from distillery.domains.coding.generation import (
     CHECKER_FILE,
     FENCES,
@@ -36,6 +41,7 @@ from distillery.domains.coding.git import git
 from distillery.domains.coding.layout import SetFiles, Subsets
 from distillery.domains.coding.leetcode import LeetCodeSource, read_call
 from distillery.domains.coding.luogu import page_url as luogu_url
+from distillery.domains.coding.openr1 import GENERATED_FILES
 from distillery.domains.coding.records import (
     Call,
     Candidate,
@@ -82,6 +88,13 @@ int main(int argc, char** argv) {
 }
 """
 """An output validator that accepts the answer's integer and nothing else."""
+
+CHECKER: Final = """import sys
+a, b = map(int, open(sys.argv[1]).read().split())
+print(100 if open(sys.argv[3]).read().split() == [str(a + b)] else 0)
+"""
+"""A Python checker, as ``open-r1/codeforces`` publishes them, that accepts the sum of the
+input's two integers and nothing else."""
 
 CPP_SOLUTION: Final = """#include <iostream>
 int main() {
@@ -1132,3 +1145,86 @@ def _zip(files: Mapping[str, bytes]) -> bytes:
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+
+
+class LocalHub:
+    """Downloads the set in ``root`` for ``settings``, recording the patterns asked for."""
+
+    def __init__(self, root: Path, settings: CodingDomainSettings) -> None:
+        self.root = root
+        self.settings = settings
+        self.asked: list[list[str]] = []
+
+    def download(self, settings: CodingDomainSettings, patterns: Sequence[str]) -> Path:
+        assert settings == self.settings
+        self.asked.append(list(patterns))
+        return self.root
+
+
+OPENR1_STARTED: Final = date(2024, 8, 1)
+"""When the contests of ``openr1_row`` started."""
+
+
+def openr1_row(dataset_id: str = "2000/A", **changes: Any) -> dict[str, Any]:
+    """A row of the open-r1/codeforces dataset: a rated problem that reads standard input, with
+    one sample and every official test, ``TESTS``."""
+    row: dict[str, Any] = {
+        "id": dataset_id,
+        "contest_id": dataset_id.split("/")[0],
+        "contest_start": int(datetime.combine(OPENR1_STARTED, time(), UTC).timestamp()),
+        "rating": 800,
+        "title": "Addition",
+        "description": "Add two integers.",
+        "input_mode": "stdio",
+        "interaction_format": None,
+        "executable": True,
+        "official_tests_complete": True,
+        "generated_tests": 0,
+        "time_limit": 1.0,
+        "memory_limit": 256.0,
+        "input_format": "Two integers $a$ and $b$.",
+        "output_format": "Their sum.",
+        "note": None,
+        "examples": [{"input": SAMPLE.input, "output": SAMPLE.answer}],
+        "official_tests": [{"input": test.input, "output": test.answer} for test in TESTS],
+        "generated_checker": None,
+    }
+    return {**row, **changes}
+
+
+class LocalDataset:
+    """The open-r1/codeforces dataset in ``root``: ``rows`` in one file of row groups of
+    ``row_group_size``, and the ``generated`` tests of problems, by their dataset ids, in a file
+    per contest."""
+
+    def __init__(
+        self,
+        root: Path,
+        rows: Sequence[Mapping[str, Any]],
+        generated: Mapping[str, Sequence[Test]],
+        row_group_size: int = 2,
+    ) -> None:
+        self._root = root
+        _write_parquet(root / "verifiable/train-00000-of-00001.parquet", rows, row_group_size)
+        contests: dict[str, list[dict[str, Any]]] = {}
+        for dataset_id, tests in generated.items():
+            contest = dataset_id.split("/")[0]
+            contests.setdefault(contest, []).extend(
+                {"problem_id": dataset_id, "test_i": number, "input": t.input, "output": t.answer}
+                for number, t in reversed(list(enumerate(tests)))
+            )
+        for contest, tests in contests.items():
+            name = GENERATED_FILES.replace("*", f"{int(contest):04d}")
+            _write_parquet(root / name, tests, len(tests))
+
+    def names(self, pattern: str) -> list[str]:
+        return sorted(str(path.relative_to(self._root)) for path in self._root.glob(pattern))
+
+    def open(self, name: str) -> AbstractContextManager[BinaryIO]:
+        return (self._root / name).open("rb")
+
+
+def _write_parquet(path: Path, rows: Sequence[Mapping[str, Any]], row_group_size: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table = cast(Any, pa.Table.from_pylist(list(rows)))  # pyright: ignore[reportUnknownMemberType]
+    pq.write_table(table, path, row_group_size=row_group_size)  # pyright: ignore[reportUnknownMemberType]
