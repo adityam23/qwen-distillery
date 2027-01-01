@@ -23,7 +23,7 @@ Five more stage kinds build a training set from the `open-r1/codeforces` dataset
 - `solve` asks each teacher model in `models` for `samples` Python solutions of each problem, with the eval suite's question, and writes every completion in `completions.jsonl.gz`.
 - `verify` judges each completion's program on every test of its problem in the sandbox, keeps the `keep` shortest distinct programs that pass in `solutions.jsonl.gz`, and excludes the problems none passes.
 - `summarise` has its one model rewrite each kept solution's reasoning as the steps that lead to it, and drops the solutions it gets no summary of.
-- `dataset` writes `train.jsonl.gz`, one chat per summarised solution: the eval suite's question, and the summary in a `<think>` block followed by the program. A `train_sft` stage that needs it trains on these chats (ADR-0072).
+- `dataset` writes `train.jsonl.gz`, one chat per summarised solution: the eval suite's question, and the summary in a `<think>` block followed by the program. A `train_sft` stage that needs it trains on these chats (ADR-0072). With no summarised solution, the stage fails, rather than leave an empty set for `train_sft` to fail on its GPU node.
 
 ## The domain pack
 
