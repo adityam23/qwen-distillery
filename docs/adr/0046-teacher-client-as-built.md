@@ -1,6 +1,6 @@
 # ADR-0046: The teacher client as built
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0067](0067-teacher-calls-stream-and-say-who-served-them.md) and [ADR-0068](0068-teachers-from-several-providers-as-built.md)
 - **Date:** 2026-12-08
 - **Amends:** ADR-0005 (the `TeacherClient` sketch) and ADR-0013 (how the client retries and what it needs from an endpoint).
 

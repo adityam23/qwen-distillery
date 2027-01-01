@@ -11,7 +11,9 @@ never waits on them.
 
 ``SIGTERM``, which the backend sends ahead of the node's deadline, asks the stage to checkpoint
 and exit; the attempt then ends ``preempted`` and the stage goes back to ``pending`` to continue
-from that checkpoint, or ends ``failed`` if it saved none (ADR-0066).
+from that checkpoint, or ends ``failed`` if it saved none (ADR-0066). A stage that exits with
+``EXIT_QUOTA_SPENT`` has checkpointed because a teacher's quota is spent; the attempt ends
+``stopped:quota``, for the user to resume once it resets (ADR-0069).
 
 Every write to ``state.json`` is a transition on behalf of this attempt. If another actor has
 moved the stage on (for example the watcher declared this node lost), the transition raises
@@ -44,6 +46,7 @@ from distillery.core.api.clock import Clock, system_clock
 from distillery.core.api.execution import kill_session
 from distillery.core.api.ids import AttemptId, RunId, StageName
 from distillery.core.api.program import (
+    EXIT_QUOTA_SPENT,
     Carried,
     CheckpointSaved,
     Command,
@@ -78,6 +81,8 @@ STDERR_TAIL_LINES = 20
 """How many of the last lines a failed stage process wrote to stderr its attempt records."""
 STDERR_TAIL_WIDTH = 300
 """How many characters of each of those lines are kept."""
+QUOTA_SPENT = "a teacher's quota is spent: resume the run once it resets"
+"""Why an attempt whose stage exited with ``EXIT_QUOTA_SPENT`` ended ``stopped:quota``."""
 _EXIT_POLL_SECONDS = 0.05
 
 
@@ -328,6 +333,8 @@ class Supervisor:
                 except ValueError as error:
                     return await self._fail(f"cannot commit the outputs of {spec.name}: {error}")
                 return await self._end(StageStatus.SUCCEEDED)
+            if code == EXIT_QUOTA_SPENT:
+                return await self._end(StageStatus.STOPPED_QUOTA, reason=QUOTA_SPENT)
             crashes += 1
             _log.warning("stage process exited with %s (crash %s)", code, crashes)
             if crashes > self._settings.max_crash_retries:

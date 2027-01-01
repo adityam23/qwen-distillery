@@ -12,6 +12,7 @@ import pytest
 from pydantic import JsonValue, ValidationError
 
 from distillery.core.api import (
+    EXIT_QUOTA_SPENT,
     EXIT_RESUMABLE,
     Carried,
     CheckpointSaved,
@@ -22,6 +23,7 @@ from distillery.core.api import (
     StageProgram,
     TeacherCost,
     TeacherError,
+    TeacherQuotaError,
     TeacherRejectedError,
     files_under,
 )
@@ -79,6 +81,7 @@ from distillery.domains.coding.testing import (
     WRONG_SOLUTION,
     CodeforcesProblem,
     Package,
+    asked_models,
     codeforces_site,
     contest_archive,
     generated_candidate,
@@ -297,18 +300,30 @@ def _generate_input(tmp_path: Path, candidates: Sequence[Candidate]) -> Path:
     return given.root
 
 
-def _models(*names: str) -> dict[str, JsonValue]:
-    """Generate's ``models`` param, asking each of ``names`` at high effort."""
-    return {name: {"max_tokens": 65536, "reasoning": "high"} for name in names}
+def _teachers(models: Sequence[str]) -> dict[str, JsonValue]:
+    """Generate's ``teachers`` param: ``free`` serves the second solver among ``models``, and
+    ``paid`` the others."""
+    sections: dict[str, JsonValue] = {
+        name: {"plugin": {"kind": "openai_compatible"}, "models": list[JsonValue](served)}
+        for name, served in (
+            ("paid", [model for model in models if model != SOLVERS[1]]),
+            ("free", [model for model in models if model == SOLVERS[1]]),
+        )
+        if served
+    }
+    return sections
 
 
 def _generate_params(**params: JsonValue) -> dict[str, JsonValue]:
-    """Generate's params: ``params`` over a kit model, two solvers and a $10 budget."""
+    """Generate's params: ``params`` over a kit model, two solvers, the teachers that serve
+    ``models`` and a $10 budget."""
+    models = params.pop("models", asked_models(KIT_MODEL, *SOLVERS))
+    assert isinstance(models, dict)
     return {
-        "teacher": {"kind": "openai_compatible"},
+        "teachers": _teachers(list(models)),
         "kit_model": KIT_MODEL,
         "solvers": list(SOLVERS),
-        "models": _models(KIT_MODEL, *SOLVERS),
+        "models": models,
         "budget_usd": "10",
         "seed": 5,
         **params,
@@ -388,9 +403,9 @@ def test_generates_what_makes_the_tests_of_problems_without_official_ones(
     }
     assert len(teacher.requests) == 5 * 3 + 2
     assert _costs(messages) == {
-        f"openai_compatible {KIT_MODEL}": 4 * REPLY_COST,
-        f"openai_compatible {SOLVERS[0]}": 6 * REPLY_COST,
-        f"openai_compatible {SOLVERS[1]}": 6 * REPLY_COST,
+        f"paid {KIT_MODEL}": 4 * REPLY_COST,
+        f"paid {SOLVERS[0]}": 6 * REPLY_COST,
+        f"free {SOLVERS[1]}": 6 * REPLY_COST,
     }
 
 
@@ -449,7 +464,7 @@ def test_asks_each_model_with_its_own_max_tokens_and_effort(tmp_path: Path) -> N
 )
 def test_models_give_exactly_the_kit_model_and_solvers(names: tuple[str, ...]) -> None:
     with pytest.raises(ValidationError, match="exactly the kit model and solvers"):
-        generate.GenerateParams.model_validate(_generate_params(models=_models(*names)))
+        generate.GenerateParams.model_validate(_generate_params(models=asked_models(*names)))
 
 
 def test_generate_resumes_from_the_completions_it_received(tmp_path: Path) -> None:
@@ -458,9 +473,7 @@ def test_generate_resumes_from_the_completions_it_received(tmp_path: Path) -> No
     given = _generate_input(tmp_path, candidates)
     code, _, messages = _generate(tmp_path / "first", given, teacher, stopping=True, concurrency=1)
     assert code == EXIT_RESUMABLE
-    assert messages[0] == TeacherCost(
-        amount_usd=REPLY_COST, source=f"openai_compatible {KIT_MODEL}"
-    )
+    assert messages[0] == TeacherCost(amount_usd=REPLY_COST, source=f"paid {KIT_MODEL}")
     assert messages[1] == Progress(step=1)
     saved = messages[-1]
     assert isinstance(saved, CheckpointSaved)
@@ -490,7 +503,24 @@ def test_generate_checkpoints_and_fails_when_the_teacher_refuses_every_call(
     saved = messages[-1]
     assert isinstance(saved, CheckpointSaved)
     assert saved.step == 5
-    assert _costs(messages)[f"openai_compatible {KIT_MODEL}"] == 2 * REPLY_COST
+    assert _costs(messages)[f"paid {KIT_MODEL}"] == 2 * REPLY_COST
+
+
+def test_generate_checkpoints_and_stops_when_a_teacher_quota_is_spent(tmp_path: Path) -> None:
+    candidates = [_generated(f"codeforces-2290-{n}") for n in "ab"]
+    capped = TeacherQuotaError("free-models-per-day")
+    teacher = EchoTeacher({**_script(candidates[0]), **_script(candidates[1], kit=capped)})
+    given = _generate_input(tmp_path, candidates)
+    code, _, messages = _generate(tmp_path / "first", given, teacher, concurrency=1)
+    assert code == EXIT_QUOTA_SPENT
+    saved = messages[-1]
+    assert isinstance(saved, CheckpointSaved)
+    assert saved.step == 5
+    teacher = EchoTeacher({key: reply for c in candidates for key, reply in _script(c).items()})
+    code, files, _ = _generate(tmp_path / "second", given, teacher, resume_from=saved.path)
+    assert code == 0
+    assert len(teacher.requests) == 5
+    assert len(list(files.read_problems(Candidate))) == 2
 
 
 def _checker_script(candidate: Candidate, **replies: Reply) -> dict[tuple[str, str], Reply]:
@@ -551,7 +581,7 @@ def test_asks_each_model_for_one_checker_before_any_test_kit(tmp_path: Path) -> 
         given,
         teacher,
         solvers=[KIT_MODEL, SOLVERS[0]],
-        models=_models(KIT_MODEL, SOLVERS[0]),
+        models=asked_models(KIT_MODEL, SOLVERS[0]),
         budget_usd=str(2 * REPLY_COST),
         concurrency=1,
     )

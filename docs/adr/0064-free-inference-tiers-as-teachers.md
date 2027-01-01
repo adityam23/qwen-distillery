@@ -1,6 +1,6 @@
 # ADR-0064: Free inference tiers as extra teachers
 
-- **Status:** Proposed; not built yet
+- **Status:** Accepted; built as amended by [ADR-0068](0068-teachers-from-several-providers-as-built.md)
 - **Date:** 2026-12-13
 - **Amends:** ADR-0013 (which providers teachers come from) and ADR-0054 (one teacher plugin per `generate` stage).
 

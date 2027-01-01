@@ -7,8 +7,8 @@ ADR-0037).
 - Commands go to the stage's stdin, one JSON ``Command`` per line.
 - The stage reports on stdout, one JSON ``StageMessage`` per line. Logs go to stderr.
 - Exit code 0: finished, outputs are in ``output_dir``, with the input files the stage reported
-  ``Carried``. ``EXIT_RESUMABLE``: checkpointed and
-  exited on request. Anything else: a crash.
+  ``Carried``. ``EXIT_RESUMABLE``: checkpointed and exited on request. ``EXIT_QUOTA_SPENT``:
+  checkpointed and exited because a teacher's quota is spent. Anything else: a crash.
 - Once the stage reports a checkpoint directory, the directory belongs to the supervisor. The
   stage must not change or delete it: the supervisor uploads it while the stage runs on, and
   deletes it once a newer checkpoint is uploaded.
@@ -35,6 +35,9 @@ from distillery.core.api.stage import NonSemantic, StageKind
 
 EXIT_RESUMABLE: Final = 75
 """``EX_TEMPFAIL``: the stage saved a checkpoint and exited because it was asked to."""
+EXIT_QUOTA_SPENT: Final = 76
+"""The stage saved a checkpoint and exited because a teacher refuses every request until its
+quota resets (``TeacherQuotaError``). The stage ends ``stopped:quota``, for the user to resume."""
 
 
 class StageContext(ApiModel):

@@ -1,5 +1,5 @@
 """An in-process stand-in for the parts of OpenRouter's API the teacher uses: streamed chat
-completions and the cost of a generation."""
+completions and the cost of a generation. It also takes requests in the plain OpenAI dialect."""
 
 import json
 from collections import deque
@@ -141,12 +141,21 @@ def _stream(*chunks: dict[str, Any], done: bool = False) -> bytes:
     return "".join(f"{event}\n\n" for event in events).encode()
 
 
+def plain_completion(content: str, finish_reason: str | None = "stop") -> httpx.Response:
+    """A streamed chat completion in the plain OpenAI dialect of a vLLM-based server such as
+    NVIDIA NIM: its reasoning as ``reasoning_content``, its answer, and no usage; a
+    ``finish_reason`` of ``None`` leaves the end out, as a dropped stream does."""
+    chunks = [_chunk({"reasoning_content": "thought"}), _chunk({"content": content}, finish_reason)]
+    return httpx.Response(200, content=_stream(*chunks, done=finish_reason is not None))
+
+
 def _request(body: dict[str, Any]) -> GenerationRequest:
+    effort = body["reasoning"]["effort"] if "reasoning" in body else body.get("reasoning_effort")
     asked = {
         "model": body["model"],
         "messages": body["messages"],
         "max_tokens": body["max_tokens"],
-        "reasoning": body["reasoning"]["effort"],
+        "reasoning": effort or "none",
         "temperature": body["temperature"],
     }
     return GenerationRequest.model_validate_json(json.dumps(asked))

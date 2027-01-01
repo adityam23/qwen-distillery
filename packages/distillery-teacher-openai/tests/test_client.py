@@ -12,9 +12,17 @@ from distillery.core.api import (
     Role,
     TeacherClient,
     TeacherError,
+    TeacherParams,
+    TeacherQuotaError,
     TeacherRejectedError,
 )
-from distillery.core.testing import ECHO_MODEL, EchoTeacher, check_entry_point
+from distillery.core.testing import (
+    ECHO_MODEL,
+    EchoTeacher,
+    InMemoryStore,
+    check_entry_point,
+    node_environment,
+)
 from distillery.core.testing.contracts import TeacherClientContract
 from distillery.teachers.openai_compatible import PLUGIN
 from distillery.teachers.openai_compatible.client import COST_LOOKUP_SECONDS, MAX_BACKOFF_SECONDS
@@ -27,6 +35,7 @@ from distillery.teachers.openai_compatible.testing import (
     error_reply,
     failed_midway,
     not_found,
+    plain_completion,
 )
 
 REQUEST = GenerationRequest(
@@ -50,6 +59,16 @@ class TestOpenRouterContract(TeacherClientContract):
     @pytest.fixture
     def teacher(self, openrouter: FakeOpenRouter) -> TeacherClient:
         return openrouter.teacher()
+
+    @pytest.fixture
+    def model(self) -> str:
+        return ECHO_MODEL
+
+
+class TestPlainDialectContract(TeacherClientContract):
+    @pytest.fixture
+    def teacher(self, openrouter: FakeOpenRouter) -> TeacherClient:
+        return openrouter.teacher(api="openai")
 
     @pytest.fixture
     def model(self) -> str:
@@ -185,6 +204,15 @@ def test_failures_only_the_user_can_fix_are_rejected_at_once(
     assert openrouter.slept == []
 
 
+def test_a_spent_daily_cap_of_free_requests_raises_a_quota_error_at_once(
+    openrouter: FakeOpenRouter,
+) -> None:
+    openrouter.queued.append(error_reply(429, "Rate limit exceeded: free-models-per-day."))
+    with pytest.raises(TeacherQuotaError, match="free-models-per-day"):
+        openrouter.teacher().generate(REQUEST)
+    assert openrouter.slept == []
+
+
 def test_a_request_the_provider_refuses_fails_without_a_retry(
     openrouter: FakeOpenRouter,
 ) -> None:
@@ -199,3 +227,76 @@ def test_an_endpoint_that_does_not_report_costs_is_rejected(openrouter: FakeOpen
     openrouter.queued.append(completion("hi", cost=None))
     with pytest.raises(TeacherRejectedError, match="does not report the cost"):
         openrouter.teacher().generate(REQUEST)
+
+
+@pytest.mark.parametrize(
+    ("effort", "sent"),
+    [(ReasoningEffort.MEDIUM, {"reasoning_effort": "medium"}), (ReasoningEffort.NONE, {})],
+)
+def test_the_plain_dialect_sends_only_standard_parameters(
+    openrouter: FakeOpenRouter, effort: ReasoningEffort, sent: dict[str, str]
+) -> None:
+    openrouter.teacher(api="openai").generate(REQUEST.model_copy(update={"reasoning": effort}))
+    assert openrouter.requests == [
+        {
+            "model": ECHO_MODEL,
+            "messages": [
+                {"role": "system", "content": "Be brief."},
+                {"role": "user", "content": "hello there"},
+            ],
+            "max_tokens": 64,
+            "temperature": 0.6,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            **sent,
+        }
+    ]
+
+
+def test_a_plain_completion_without_usage_or_cost_is_read_and_costs_nothing(
+    openrouter: FakeOpenRouter,
+) -> None:
+    openrouter.queued.append(plain_completion("done", "length"))
+    result = openrouter.teacher(api="openai").generate(REQUEST)
+    assert (result.text, result.reasoning, result.truncated) == ("done", "thought", True)
+    assert (result.output_tokens, result.provider, result.cost) == (0, PROVIDER, Decimal(0))
+
+
+def test_a_plain_completion_cut_off_midway_is_retried_without_looking_up_its_cost(
+    openrouter: FakeOpenRouter,
+) -> None:
+    openrouter.queued.extend([plain_completion("partial", None), dropped_midway()])
+    result = openrouter.teacher(api="openai").generate(REQUEST)
+    assert (result.text, result.cost) == ("hello there", Decimal(0))
+    assert openrouter.lookups == []
+    assert len(openrouter.requests) == 3
+
+
+def test_a_stage_builds_its_teachers_on_the_node_from_their_sections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = InMemoryStore()
+    for variable, value in node_environment(store).secret_env.items():
+        monkeypatch.setenv(variable, value.get_secret_value())
+    monkeypatch.setenv("FREE_KEY", "sk-free")
+    params = TeacherParams.model_validate(
+        {
+            "teachers": {
+                "paid": {
+                    "plugin": {"kind": "openai_compatible", "api_key": "sk-paid"},
+                    "models": ["a"],
+                },
+                "free": {
+                    "plugin": {
+                        "kind": "openai_compatible",
+                        "api": "openai",
+                        "api_key": "secret://FREE_KEY",
+                    },
+                    "models": ["b"],
+                },
+            },
+            "models": {model: {"max_tokens": 64, "reasoning": "none"} for model in "ab"},
+        }
+    )
+    with pytest.raises(TeacherError, match="no teacher serves c"):
+        params.node_teacher().generate(REQUEST.model_copy(update={"model": "c"}))

@@ -18,6 +18,7 @@ from typing import Any, Final, Literal
 
 import httpx
 import yaml
+from pydantic import JsonValue
 
 from distillery.core.api import files_under
 from distillery.domains.coding.atcoder import LISTS as ATCODER_LISTS
@@ -99,6 +100,13 @@ SOLUTIONS: Final = {Language.PYTHON: SOLUTION, Language.CPP: CPP_SOLUTION}
 
 SOLVERS: Final = ("teacher/a", "teacher/b")
 """The teacher models that write solutions."""
+
+
+def asked_models(*names: str) -> dict[str, JsonValue]:
+    """The ``models`` param of a stage that asks teachers, asking each of ``names`` at high
+    effort."""
+    return {name: {"max_tokens": 65536, "reasoning": "high"} for name in names}
+
 
 NO_CHECKERS: Final = {"needs_checker": False, "checkers": ()}
 """What a candidate that needs no teacher-written checker holds."""
