@@ -5,7 +5,8 @@ Each chat is the eval suite's question about the problem (``distillery.domains.c
 prompt``) and an answer that thinks through the summary in a ``<think>`` block and then gives the
 program in one ``python`` code block, as Qwen's reasoning models answer. The chats are written in
 ``train.jsonl.gz``, which ``train_sft`` trains on (ADR-0072), in the order of the solutions' ids;
-the problems and their tests are not passed on.
+the problems and their tests are not passed on. With no solution to write, the stage fails, since
+Axolotl cannot load an empty training set and the run would otherwise fail only on the GPU node.
 """
 
 import sys
@@ -29,6 +30,10 @@ from distillery.domains.coding.stages import builder_program, input_set
 from distillery.domains.coding.suite import prompt
 from distillery.domains.coding.training import Chat, Solved, read_solutions
 
+NOTHING_TO_TRAIN_ON: Final = (
+    "no solution passed verify and was summarised, so there is nothing to train on"
+)
+
 
 class DatasetParams(FixedDurationParams):
     pass
@@ -47,6 +52,8 @@ def run(context: StageContext, channel: StageChannel) -> int:  # noqa: ARG001
     given = input_set(context)
     problems = {problem.id: problem for problem in given.read_problems(Problem)}
     solutions = sorted(read_solutions(given.root), key=lambda solution: solution.id)
+    if not solutions:
+        raise ValueError(NOTHING_TO_TRAIN_ON)
     write_records(
         context.output_dir / DATASET_FILE,
         [chat(problems[solution.problem_id], solution) for solution in solutions],

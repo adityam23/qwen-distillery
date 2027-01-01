@@ -39,7 +39,8 @@ def _eval_problems() -> list[Problem]:
 
 def _rows() -> list[dict[str, Any]]:
     """Two problems to choose, one rated harder with tests the dataset lacks, one with no
-    samples, and problems the eval set or the filter rules out."""
+    samples, and problems the eval set or the filter rules out, among them problems not stated
+    in text."""
     return [
         openr1_row("2000/A"),
         openr1_row(
@@ -57,6 +58,9 @@ def _rows() -> list[dict[str, Any]]:
         openr1_row("2000/H", input_mode="file"),
         openr1_row("2000/I", executable=False),
         openr1_row("2000/J", official_tests_complete=False),
+        openr1_row("2000/K", description=None),
+        openr1_row("2000/L", input_format=None),
+        openr1_row("2000/M", output_format=""),
         openr1_row(
             "2100/A",
             contest_start=openr1_row()["contest_start"] + 30 * 86400,

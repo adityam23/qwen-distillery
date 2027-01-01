@@ -32,6 +32,7 @@ from distillery.domains.coding.asking import Call, Completion
 from distillery.domains.coding.layout import SetFiles
 from distillery.domains.coding.records import Exclusion, Language, Problem
 from distillery.domains.coding.stages import dataset, solve, summarise, verify
+from distillery.domains.coding.stages.dataset import NOTHING_TO_TRAIN_ON
 from distillery.domains.coding.stages.summarise import UNSUMMARISED, summary_prompt
 from distillery.domains.coding.stages.verify import UNSOLVED
 from distillery.domains.coding.suite import prompt
@@ -307,6 +308,13 @@ def test_dataset_writes_a_chat_per_summarised_solution(tmp_path: Path) -> None:
         )
     )
     assert "second" in chats[1].messages[1].content
+
+
+def test_dataset_fails_without_a_solution_to_train_on(tmp_path: Path) -> None:
+    given = _given(tmp_path, [])
+    write_solutions(given.root, [])
+    with pytest.raises(ValueError, match=NOTHING_TO_TRAIN_ON):
+        _run(tmp_path, dataset.run, given, {})
 
 
 def test_dataset_refuses_a_solution_without_a_summary() -> None:

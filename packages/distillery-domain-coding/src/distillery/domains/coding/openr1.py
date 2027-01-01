@@ -41,13 +41,16 @@ GENERATED_FILES: Final = "generated_tests/test_cases_*.parquet"
 """One file per contest, named by its number with at least four digits."""
 NO_TESTS: Final = "the dataset holds none of its tests in full"
 
+_STATED: Final = ("description", "input_format", "output_format")
+"""The parts of a statement a problem must have in text, which some joke problems, stated in
+images, lack."""
 _CHOOSING: Final = (
     "id",
     "contest_id",
     "contest_start",
     "rating",
     "title",
-    "description",
+    *_STATED,
     "input_mode",
     "interaction_format",
     "executable",
@@ -112,8 +115,8 @@ class Listed:
 
 
 def listed(files: DatasetFiles) -> Iterator[Listed]:
-    """The dataset's problems that read standard input, are not interactive, have a rating and
-    are judged on tests: official ones it holds in full, or generated ones."""
+    """The dataset's problems that are stated in text, read standard input, are not interactive,
+    have a rating and are judged on tests: official ones it holds in full, or generated ones."""
     for name in files.names(PROBLEM_FILES):
         with files.open(name) as file:
             parquet = pq.ParquetFile(file)
@@ -170,7 +173,8 @@ def _rows(
 
 def _takes(row: Mapping[str, Any]) -> bool:
     return (
-        bool(row["executable"])
+        all(row[field] for field in _STATED)
+        and bool(row["executable"])
         and row["input_mode"] == "stdio"
         and not row["interaction_format"]
         and row["rating"] is not None
