@@ -55,7 +55,16 @@ class ValidatorJudge(FrozenModel):
     """The teacher model that wrote the validator, as a checker; ``None`` for the source's."""
 
 
-type Judge = Annotated[DefaultJudge | ValidatorJudge, Field(discriminator="kind")]
+class CheckerJudge(FrozenModel):
+    """A Python checker, as the ``open-r1/codeforces`` dataset publishes them (ADR-0070): run in
+    the sandbox as ``checker.py input answer output``, it prints ``1`` or ``100`` for a right
+    output."""
+
+    kind: Literal["checker"] = "checker"
+    source: str = Field(min_length=1)
+
+
+type Judge = Annotated[DefaultJudge | ValidatorJudge | CheckerJudge, Field(discriminator="kind")]
 
 
 MIN_SOLUTIONS: Final = 2

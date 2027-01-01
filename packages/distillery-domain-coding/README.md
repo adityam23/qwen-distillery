@@ -1,6 +1,6 @@
 # distillery-domain-coding
 
-The coding domain of [qwen-distillery](../../README.md): a private eval set of programming problems published after the student's release date, the stages that build it, and the eval suite that scores Python answers on it (ADR-0042, ADR-0043, ADR-0049, ADR-0052, ADR-0054, ADR-0055, ADR-0056, ADR-0057, ADR-0058).
+The coding domain of [qwen-distillery](../../README.md): a private eval set of programming problems published after the student's release date, the stages that build it, the eval suite that scores Python answers on it (ADR-0042, ADR-0043, ADR-0049, ADR-0052, ADR-0054, ADR-0055, ADR-0056, ADR-0057, ADR-0058), and the stages that build a training set of teacher solutions to older problems (ADR-0070, ADR-0071).
 
 ## The builder stages
 
@@ -14,6 +14,16 @@ Five stage kinds, registered under the `distillery.stages` entry point, build th
 - `publish` chooses the fixed and intermediate subsets, writes the dataset card and uploads the set to a private Hugging Face dataset with the `HF_TOKEN` in its environment.
 
 Each stage's output, like the published dataset, holds `problems/` (gzip JSONL shards), `tests/<problem id>.jsonl.gz` and `excluded.jsonl.gz`, which records every problem left out and why. `generate`, `agree` and `filter` pass on the tests they did not write by reference to the stage that stored them, so those tests are not uploaded again, and `publish` passes on its whole input the same way (ADR-0066).
+
+## The training set stages
+
+Five more stage kinds build a training set from the `open-r1/codeforces` dataset (CC BY 4.0) as a chain, each reading the one before it and passing the set on with its own file added. They run in the `coding-builder` image too.
+
+- `select` reads the dataset at a pinned `revision` through the Hub's ranged requests, and writes `size` problems that read standard input, are not interactive, have a rating and have tests, taken in turn from each difficulty in a seeded order. It excludes any problem the eval set named by `eval_set` could hold: one with the id of one of its problems, one from a contest that started on or after its earliest, or one whose statement shares 13 words in a row with one of its statements. A problem with a Python checker is judged by it.
+- `solve` asks each teacher model in `models` for `samples` Python solutions of each problem, with the eval suite's question, and writes every completion in `completions.jsonl.gz`.
+- `verify` judges each completion's program on every test of its problem in the sandbox, keeps the `keep` shortest distinct programs that pass in `solutions.jsonl.gz`, and excludes the problems none passes.
+- `summarise` has its one model rewrite each kept solution's reasoning as the steps that lead to it, and drops the solutions it gets no summary of.
+- `dataset` writes `train.jsonl.gz`, one chat per summarised solution: the eval suite's question, and the summary in a `<think>` block followed by the program.
 
 ## The domain pack
 

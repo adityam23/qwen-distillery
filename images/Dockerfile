@@ -77,7 +77,7 @@ RUN --mount=type=bind,source=tools/install_pandoc.py,target=/tmp/install_pandoc.
 # The coding eval set builder image, for collect, generate, agree, filter and publish
 # (ADR-0049, ADR-0054, ADR-0055): pandoc to convert statements, git to fetch sources, g++ to
 # compile output validators and C++ solutions in the sandbox, and the openai_compatible teacher
-# that generate asks.
+# that generate asks. The training set stages run in it too (ADR-0071).
 FROM node-base AS coding-builder
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates g++ git \

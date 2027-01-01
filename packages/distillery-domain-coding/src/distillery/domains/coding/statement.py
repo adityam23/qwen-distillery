@@ -67,8 +67,13 @@ def render(document: dict[str, JsonValue], *, title: str, samples: Sequence[Test
     figures = _Figures()
     document = {**document, "blocks": figures.rewrite(document["blocks"])}
     body = _pandoc(json.dumps(document), "json", _PANDOC_OUTPUT, "--shift-heading-level-by=1")
-    parts = [f"# {title}", body.strip(), *_samples(samples)]
-    return Statement(markdown="\n\n".join(parts) + "\n", figure=figures.found)
+    return Statement(markdown=assemble(title, body, samples), figure=figures.found)
+
+
+def assemble(title: str, body: str, samples: Sequence[Test]) -> str:
+    """A statement's Markdown: ``title`` as its level 1 heading, then the Markdown ``body``,
+    then ``samples`` as code blocks."""
+    return "\n\n".join([f"# {title}", body.strip(), *_samples(samples)]) + "\n"
 
 
 def strip_command(tex: str, name: str, *, arguments: int) -> str:

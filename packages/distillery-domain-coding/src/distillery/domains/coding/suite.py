@@ -48,7 +48,7 @@ class CodingSuite:
                 for key, answer in submissions.items()
             ],
             self._problems,
-            lambda submission: _limits(self._problems[submission.problem_id]),
+            lambda submission: limits(self._problems[submission.problem_id]),
             lambda problem: list(self._files.read_tests(problem)),
         )
         for submission, outcome in outcomes:
@@ -92,5 +92,6 @@ def _eval_problem(problem: Problem) -> EvalProblem:
     )
 
 
-def _limits(problem: Problem) -> Limits:
+def limits(problem: Problem) -> Limits:
+    """What an answer to ``problem`` may take per test."""
     return Limits(time_seconds=problem.time_seconds, memory_bytes=problem.memory_bytes)

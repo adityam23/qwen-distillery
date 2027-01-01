@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -12,33 +11,24 @@ from distillery.domains.coding.domain import (
     CodingDomain,
     CodingDomainSettings,
 )
-from distillery.domains.coding.testing import FIXED, sample_set
+from distillery.domains.coding.testing import FIXED, LocalHub, sample_set
 
 SETTINGS = CodingDomainSettings(repository="owner/set", revision="c" * 40)
 
 
-class _Hub:
-    """Downloads from a set already on disk, recording the patterns asked for."""
-
-    def __init__(self, root: Path) -> None:
-        sample_set(root)
-        self.root = root
-        self.asked: list[list[str]] = []
-
-    def download(self, settings: CodingDomainSettings, patterns: Sequence[str]) -> Path:
-        assert settings == SETTINGS
-        self.asked.append(list(patterns))
-        return self.root
+def _hub(root: Path) -> LocalHub:
+    sample_set(root)
+    return LocalHub(root, SETTINGS)
 
 
 class TestCodingDomain(DomainPackContract):
     @pytest.fixture
     def pack(self, tmp_path: Path) -> DomainPack:
-        return CodingDomain(SETTINGS, _Hub(tmp_path).download)
+        return CodingDomain(SETTINGS, _hub(tmp_path).download)
 
 
 def test_downloads_the_tests_of_the_fixed_subset_on_first_use_only(tmp_path: Path) -> None:
-    hub = _Hub(tmp_path)
+    hub = _hub(tmp_path)
     domain = CodingDomain(SETTINGS, hub.download)
     assert domain.suite_names() == (FIXED_SUITE,)
     assert hub.asked == []
