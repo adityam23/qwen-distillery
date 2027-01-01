@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from collections.abc import Sequence
 from datetime import timedelta
 from importlib.metadata import version
 from pathlib import Path
@@ -19,8 +20,8 @@ from distillery.core.api import (
 from distillery.core.testing import stage_context
 
 
-def _refuse_long(params: FixedDurationParams) -> None:
-    if params.estimated_duration > timedelta(hours=1):
+def _refuse_long(params: FixedDurationParams, inputs: Sequence[StageKind]) -> None:
+    if params.estimated_duration > timedelta(hours=len(inputs)):
         raise ValueError("too long")
 
 

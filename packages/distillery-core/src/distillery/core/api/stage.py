@@ -1,4 +1,5 @@
-"""Stage kinds, stage statuses and the non-semantic settings marker (ADR-0004, ADR-0010)."""
+"""Stage kinds, stage statuses, the non-semantic settings marker and the file a ``dataset``
+stage hands ``train_sft`` (ADR-0004, ADR-0010, ADR-0072)."""
 
 from enum import StrEnum
 from typing import Final
@@ -21,6 +22,11 @@ class StageKind(StrEnum):
     DATASET = "dataset"
     TRAIN_SFT = "train_sft"
     EVAL = "eval"
+
+
+DATASET_FILE: Final = "train.jsonl.gz"
+"""The file of a ``dataset`` stage's outputs that ``train_sft`` trains on: one chat per line,
+as a JSON object whose ``messages`` are role and content messages, gzipped (ADR-0072)."""
 
 
 class StageStatus(StrEnum):

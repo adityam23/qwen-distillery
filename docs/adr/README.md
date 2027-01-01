@@ -41,7 +41,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0035](0035-m1-as-delivered-and-roadmap.md) | M1 as delivered, and what moves to M2 | Accepted (amended by [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md)) |
 | [0036](0036-no-code-comments.md) | No code comments | Accepted |
 | [0037](0037-stage-programs-as-plugins-and-node-images-per-kind.md) | Stage programs as plugins, and a node image per stage kind | Accepted (amended by [0053](0053-teacher-costs-in-the-ledger.md) and [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md)) |
-| [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted |
+| [0038](0038-axolotl-train-sft-stage.md) | The Axolotl `train_sft` stage | Accepted (amended by [0072](0072-train-sft-on-a-dataset-stage.md)) |
 | [0039](0039-a-failed-stage-says-why.md) | A failed stage says why, and its processes end with it | Accepted |
 | [0040](0040-slice-1-student-and-data.md) | The student and the data of M2 slice 1 | Accepted |
 | [0041](0041-synchronous-sandbox-interface.md) | The sandbox interface is synchronous | Accepted |
@@ -64,7 +64,7 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0058](0058-coci-and-usaco-sources.md) | COCI and USACO as sources with official tests | Accepted (amended by [0059](0059-teacher-checkers-for-official-tests.md)) |
 | [0059](0059-teacher-checkers-for-official-tests.md) | Teacher-written checkers for problems with official tests | Accepted |
 | [0060](0060-eval-stage-as-built.md) | The `eval` stage as built | Accepted |
-| [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md) and [0066](0066-no-wasted-spend.md)) |
+| [0061](0061-work-logs-checkpoint-blobs-and-plan-time-checks.md) | One work loop, checkpoints stored by content, and plan-time checks of a stage's inputs | Accepted (amended by [0062](0062-collect-checkpoints-each-problem.md), [0066](0066-no-wasted-spend.md) and [0072](0072-train-sft-on-a-dataset-stage.md)) |
 | [0062](0062-collect-checkpoints-each-problem.md) | `collect` checkpoints each problem it reads | Accepted |
 | [0063](0063-generate-token-budget.md) | `generate` gives each completion room for a test kit | Accepted (amended by [0067](0067-teacher-calls-stream-and-say-who-served-them.md)) |
 | [0064](0064-free-inference-tiers-as-teachers.md) | Free inference tiers as extra teachers | Accepted (amended by [0068](0068-teachers-from-several-providers-as-built.md)) |
@@ -75,3 +75,4 @@ This directory holds the architecture decisions for qwen-distillery. See [ADR-00
 | [0069](0069-a-spent-teacher-quota-stops-the-stage.md) | A spent teacher quota stops the stage for the user to resume | Accepted |
 | [0070](0070-training-problems-from-open-r1-codeforces.md) | Training problems from `open-r1/codeforces`, judged by its Python checkers | Accepted |
 | [0071](0071-training-set-stages.md) | The training set is built by `solve`, `verify`, `summarise` and `dataset` | Accepted |
+| [0072](0072-train-sft-on-a-dataset-stage.md) | `train_sft` trains on the chats of a `dataset` stage | Accepted |

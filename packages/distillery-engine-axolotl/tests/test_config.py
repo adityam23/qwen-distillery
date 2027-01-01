@@ -1,9 +1,17 @@
 from pathlib import Path
 
+import pytest
+
+from distillery.core.api import DATASET_FILE
 from distillery.core.testing import stage_context
 from distillery.engines.axolotl.config import TRAINER_PLUGIN, axolotl_config
 from distillery.engines.axolotl.params import TrainSftParams
-from distillery.engines.axolotl.testing import DATASET_COMMIT, MODEL_COMMIT, sft_params
+from distillery.engines.axolotl.testing import (
+    DATASET_COMMIT,
+    MODEL_COMMIT,
+    sft_params,
+    staged_sft_params,
+)
 
 
 def _config(tmp_path: Path, resume_from: Path | None = None) -> dict[str, object]:
@@ -30,6 +38,27 @@ def test_pins_the_model_and_takes_the_first_examples_of_the_pinned_data_file(
         }
     ]
     assert config["dataset_prepared_path"] == str(tmp_path / "scratch" / "prepared")
+
+
+def test_takes_the_first_chats_of_the_dataset_stage_it_needs(tmp_path: Path) -> None:
+    params = TrainSftParams.model_validate(staged_sft_params(max_examples=20))
+    context = stage_context(tmp_path, inputs={"chats": tmp_path / "chats"})
+    assert axolotl_config(params, context, tmp_path / "scratch")["datasets"] == [
+        {
+            "path": str(tmp_path / "chats" / DATASET_FILE),
+            "ds_type": "json",
+            "split": "train[:20]",
+            "type": "chat_template",
+            "field_messages": "messages",
+            "roles_to_train": ["assistant"],
+        }
+    ]
+
+
+def test_without_a_hub_dataset_or_an_input_there_is_nothing_to_train_on(tmp_path: Path) -> None:
+    params = TrainSftParams.model_validate(staged_sft_params())
+    with pytest.raises(ValueError, match="needs a dataset stage"):
+        axolotl_config(params, stage_context(tmp_path), tmp_path / "scratch")
 
 
 def test_forks_no_workers_to_tokenize_or_load_batches(tmp_path: Path) -> None:

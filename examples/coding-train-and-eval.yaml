@@ -1,0 +1,81 @@
+stages:
+  - name: select
+    kind: select
+    params:
+      revision: fbe3f6e903ee854eec2e69e9d96d0306cde59baf
+      eval_set: &eval_set {repository: tripod3955/distillery-coding-eval, revision: 81803fa7e4004f8ce547229f88966713ae034611}
+      size: 250
+      seed: 1
+      estimated_duration: PT30M
+    resources: &cpu {gpu_count: 0, min_vcpus: 2, min_memory_gb: 8, disk_gb: 80}
+  - name: solve
+    kind: solve
+    needs: [select]
+    params:
+      teachers:
+        openrouter-free:
+          plugin: {kind: openai_compatible, api_key: "secret://OPENROUTER_FREE_API_KEY"}
+          models: [z-ai/glm-5.3:free, nvidia/nemotron-3-ultra-550b-a55b:free]
+      models:
+        z-ai/glm-5.3:free: {max_tokens: 131072, reasoning: high}
+        nvidia/nemotron-3-ultra-550b-a55b:free: {max_tokens: 65536, reasoning: high}
+      samples: 2
+      budget_usd: "1"
+      concurrency: 4
+      estimated_duration: PT240M
+    resources: *cpu
+  - name: verify
+    kind: verify
+    needs: [solve]
+    params:
+      sandbox: {kind: local}
+      keep: 2
+      estimated_duration: PT60M
+    resources: {gpu_count: 0, min_vcpus: 8, min_memory_gb: 16, disk_gb: 80}
+  - name: summarise
+    kind: summarise
+    needs: [verify]
+    params:
+      teachers:
+        openrouter-free:
+          plugin: {kind: openai_compatible, api_key: "secret://OPENROUTER_FREE_API_KEY"}
+          models: [z-ai/glm-5.3:free]
+      models:
+        z-ai/glm-5.3:free: {max_tokens: 32768, reasoning: medium}
+      budget_usd: "1"
+      concurrency: 4
+      estimated_duration: PT120M
+    resources: *cpu
+  - name: dataset
+    kind: dataset
+    needs: [summarise]
+    params:
+      estimated_duration: PT10M
+    resources: *cpu
+  - name: sft
+    kind: train_sft
+    needs: [dataset]
+    params:
+      base_model: &model Qwen/Qwen3.5-9B
+      base_model_revision: &model_revision c202236235762e1c871ad0ccb60c8ee5ba337b9a
+      chat_template: qwen3_5
+      max_examples: 500
+      sequence_len: 8192
+      save_steps: 10
+    resources: {gpu_count: 1, min_gpu_memory_gb: 48, min_vcpus: 4, min_memory_gb: 32, disk_gb: 80}
+  - name: baseline
+    kind: eval
+    params: &eval
+      base_model: *model
+      base_model_revision: *model_revision
+      domain: {kind: coding, <<: *eval_set}
+      suite: fixed
+      max_tokens: 32768
+      sandbox: {kind: local}
+      estimated_duration: PT90M
+    resources: &gpu {gpu_count: 1, min_gpu_memory_gb: 48, min_vcpus: 8, min_memory_gb: 48, disk_gb: 100}
+  - name: final
+    kind: eval
+    needs: [sft]
+    params: *eval
+    resources: *gpu

@@ -26,6 +26,16 @@ def sft_params(**overrides: JsonValue) -> dict[str, JsonValue]:
     return params | overrides
 
 
+def staged_sft_params(**overrides: JsonValue) -> dict[str, JsonValue]:
+    """The settings of ``sft_params`` without the Hub dataset, for a stage that trains on the
+    chats of the ``dataset`` stage it needs."""
+    return {
+        name: value
+        for name, value in sft_params(**overrides).items()
+        if name not in ("dataset", "dataset_revision", "dataset_file")
+    }
+
+
 ADAPTER_FILES: Final = ("adapter_config.json", "adapter_model.safetensors")
 """The files ``FakeAxolotl`` saves at the end of training, as Axolotl saves a LoRA adapter."""
 
